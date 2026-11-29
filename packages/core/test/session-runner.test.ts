@@ -40,11 +40,16 @@ import * as SessionRunnerLLM from "@opencode-ai/core/session/runner/llm"
 import { contextualImageInstruction, imageRoutingInstruction } from "@opencode-ai/core/session/runner/image-intent"
 import { illustrationInstruction, inventoryInstruction } from "@opencode-ai/core/session/runner/illustration-plan"
 import { ImageGenerationSettings } from "@opencode-ai/core/image-generation-settings"
+import { ImageEditPublication } from "@opencode-ai/core/image-edit-publication"
+import { MaskedImageEditTable } from "@opencode-ai/core/session/sql"
 import { ImageGeneration } from "@opencode-ai/schema/image-generation"
 import { ImageAttemptTable } from "@opencode-ai/core/session/sql"
 import { reserveImage } from "@opencode-ai/core/session/image-attempt"
 import { guardedImageTools, inventoryTools, inventoryPattern } from "@opencode-ai/core/tool/illustration-capability"
 import { SessionRunnerModel } from "@opencode-ai/core/session/runner/model"
+import { PluginStartup } from "@opencode-ai/core/plugin/startup"
+import { RelayAuth } from "@opencode-ai/core/relay-auth"
+import { RelayError } from "@opencode-ai/schema/relay-error"
 import { ToolRegistry } from "@opencode-ai/core/tool/registry"
 import { ApplicationTools } from "@opencode-ai/core/tool/application-tools"
 import { AgentV2 } from "@opencode-ai/core/agent"
@@ -65,13 +70,18 @@ import { ReferenceGuidance } from "@opencode-ai/core/reference/guidance"
 import { ModelV2 } from "@opencode-ai/core/model"
 import { Location } from "@opencode-ai/core/location"
 import { ProviderV2 } from "@opencode-ai/core/provider"
-import { Cause, DateTime, Deferred, Effect, Exit, Fiber, Layer, Schema, Stream } from "effect"
+import { Cause, DateTime, Deferred, Effect, Exit, Fiber, Layer, Logger, Schema, Stream } from "effect"
 import { asc, eq } from "drizzle-orm"
 import { testEffect } from "./lib/effect"
+import { dynamicResponse } from "../../llm/test/lib/http"
+import { deltaChunk } from "../../llm/test/lib/openai-chunks"
+import { sseEvents } from "../../llm/test/lib/sse"
 
 let titleGenerate: (() => Effect.Effect<LLMResponse, LLMError>) | undefined
+let nativeClient: LLMClientShape | undefined
 let imageDecision: "text" | "new" | "clarify" | "unframed" = "text"
 const requests: LLMRequest[] = []
+const imagePublicationWakes: SessionV2.ID[] = []
 let response: LLMEvent[] = []
 let responses: LLMEvent[][] | undefined
 let responseStream: Stream.Stream<LLMEvent, LLMError> | undefined
@@ -88,6 +98,9 @@ const client = Layer.succeed(
   LLMClient.Service.of({
     prepare: () => Effect.die("unused"),
     stream: ((request: LLMRequest) => {
+      if (nativeClient) {
+        return nativeClient.stream(request)
+      }
       requests.push(request)
       const source =
         responseStream ??
@@ -115,7 +128,12 @@ const client = Layer.succeed(
         ),
       )
     }) as unknown as LLMClientShape["stream"],
-    generate: () => (titleGenerate ? titleGenerate() : Effect.die("Unexpected extra model request")),
+    generate: (request) => {
+      if (nativeClient) {
+        return nativeClient.generate(request)
+      }
+      return titleGenerate ? titleGenerate() : Effect.die("Unexpected extra model request")
+    },
   }),
 )
 const model = Model.make({ id: "fake-model", provider: "fake", route: OpenAIChat.route })
@@ -175,6 +193,14 @@ const echo = Layer.effectDiscard(
 )
 const echoNode = makeLocationNode({ name: "test/session-runner-tools", layer: echo, deps: [ToolRegistry.node] })
 let modelResolveHook: Effect.Effect<void, SessionRunnerModel.Error> = Effect.void
+let startupWait: Effect.Effect<void, PluginStartup.StartupError> = Effect.void
+const startup = Layer.succeed(
+  PluginStartup.Service,
+  PluginStartup.Service.of({
+    await: Effect.suspend(() => startupWait),
+    complete: () => Effect.void,
+  }),
+)
 let currentModel = model
 const models = SessionRunnerModel.layerWith((session) =>
   modelResolveHook.pipe(Effect.as(session.model?.id === "replacement" ? replacementModel : currentModel)),
@@ -260,6 +286,7 @@ const imageSettings = Layer.mock(ImageGenerationSettings.Service, {
     }),
 })
 const runnerLayer = AppNodeBuilder.build(SessionRunnerLLM.node, [
+  [PluginStartup.node, startup],
   [ImageGenerationSettings.node, imageSettings],
   [Snapshot.node, Snapshot.noopLayer],
   [LayerNodePlatform.llmClient, client],
@@ -281,7 +308,10 @@ const execution = Layer.effect(
     return SessionExecution.Service.of({
       active: coordinator.active,
       resume: coordinator.run,
-      wake: coordinator.wake,
+      wake: (sessionID) => {
+        imagePublicationWakes.push(sessionID)
+        return coordinator.wake(sessionID)
+      },
       interrupt: coordinator.interrupt,
       withBarrier: coordinator.withBarrier,
     })
@@ -309,8 +339,10 @@ const it = testEffect(
       SessionRunnerLLM.node,
       SessionExecution.node,
       SessionV2.node,
+      ImageEditPublication.node,
     ]),
     [
+      [PluginStartup.node, startup],
       [LayerNodePlatform.llmClient, client],
       [ImageGenerationSettings.node, imageSettings],
       [PermissionV2.node, permission],
@@ -348,7 +380,9 @@ const insertSession = (id: SessionV2.ID) =>
 
 const setup = Effect.gen(function* () {
   const { db } = yield* Database.Service
+  requests.length = 0
   response = []
+  imagePublicationWakes.length = 0
   imageDecision = "text"
   automatic = false
   imageOverrides = {}
@@ -357,6 +391,8 @@ const setup = Effect.gen(function* () {
   systemUnavailable = false
   systemLoadHook = Effect.void
   modelResolveHook = Effect.void
+  startupWait = Effect.void
+  nativeClient = undefined
   currentModel = model
   skillBaselines.clear()
   responses = undefined
@@ -618,6 +654,220 @@ const verifyPartialFlushOnInterruption = (kind: FragmentKind) =>
   })
 
 describe("SessionRunnerLLM", () => {
+  for (const explicit of [false, true]) {
+    for (const category of ["startup-failed", "startup-timeout"] as const) {
+      it.effect(
+        `persists exactly one ${category} terminal without a ${explicit ? "selected" : "default"} model identity`,
+        () =>
+          Effect.gen(function* () {
+            yield* setup
+            const session = yield* SessionV2.Service
+            const runner = yield* SessionRunner.Service
+            const events = yield* EventV2.Service
+            const database = yield* Database.Service
+            if (explicit)
+              yield* events.publish(SessionEvent.ModelSwitched, {
+                sessionID,
+                timestamp: DateTime.makeUnsafe(1),
+                messageID: SessionMessage.ID.create(),
+                model: { id: ModelV2.ID.make("missing"), providerID: ProviderV2.ID.make("fake") },
+              })
+            const first = SessionMessage.ID.create()
+            yield* session.prompt({ id: first, sessionID, prompt: Prompt.make({ text: "first input" }), resume: false })
+            yield* session.prompt({
+              sessionID,
+              prompt: Prompt.make({ text: "later queue" }),
+              delivery: "queue",
+              resume: false,
+            })
+            const failure = new PluginStartup.StartupError({ category })
+            startupWait = Effect.fail(failure)
+            requests.length = 0
+            expect(yield* session.resume(sessionID).pipe(Effect.flip)).toBe(failure)
+            const context = yield* session.context(sessionID)
+            expect(context.filter((message) => message.type === "user")).toHaveLength(1)
+            expect(context.filter((message) => message.type === "request-failed")).toMatchObject([
+              { userMessageID: first, category },
+            ])
+            expect(context.some((message) => message.type === "assistant")).toBe(false)
+            expect(
+              yield* database.db
+                .select()
+                .from(SessionContextEpochTable)
+                .where(eq(SessionContextEpochTable.session_id, sessionID))
+                .all()
+                .pipe(Effect.orDie),
+            ).toHaveLength(0)
+            expect(yield* SessionInput.hasPending(database.db, sessionID, "queue")).toBe(true)
+            expect(requests).toHaveLength(0)
+            yield* replaySessionProjection(sessionID)
+            expect(
+              (yield* session.context(sessionID)).filter((message) => message.type === "request-failed"),
+            ).toHaveLength(1)
+            // A passive wake does not happen on readiness; a new deliberate drain may consume the queue.
+            startupWait = Effect.void
+            yield* runner.run({ sessionID, force: false })
+            expect(requests).toHaveLength(1)
+            expect(userTexts(requests[0])).toContain("later queue")
+          }),
+      )
+    }
+  }
+
+  it.effect("does not replay a failed default-model input after late readiness or explicit resume", () =>
+    Effect.gen(function* () {
+      yield* setup
+      const session = yield* SessionV2.Service
+      const runner = yield* SessionRunner.Service
+      yield* session.prompt({ sessionID, prompt: Prompt.make({ text: "fail once" }), resume: false })
+      startupWait = Effect.fail(new PluginStartup.StartupError({ category: "startup-timeout" }))
+      requests.length = 0
+      yield* session.resume(sessionID).pipe(Effect.flip)
+      startupWait = Effect.void
+      yield* runner.run({ sessionID, force: false })
+      yield* session.resume(sessionID)
+      expect(requests).toHaveLength(0)
+      const events = yield* EventV2.Service
+      yield* events.publish(SessionEvent.AgentSwitched, {
+        sessionID,
+        messageID: SessionMessage.ID.create(),
+        timestamp: DateTime.makeUnsafe(1),
+        agent: "reviewer",
+      })
+      yield* session.resume(sessionID)
+      expect(requests).toHaveLength(0)
+      yield* session.prompt({ sessionID, prompt: Prompt.make({ text: "new input" }), resume: false })
+      yield* session.resume(sessionID)
+      expect(requests).toHaveLength(1)
+    }),
+  )
+
+  it.effect("waits before selecting the first agent or initializing a context epoch", () =>
+    Effect.gen(function* () {
+      yield* setup
+      const session = yield* SessionV2.Service
+      const entered = yield* Deferred.make<void>()
+      const release = yield* Deferred.make<void>()
+      const events = yield* EventV2.Service
+      yield* events.publish(SessionEvent.AgentSwitched, {
+        sessionID,
+        messageID: SessionMessage.ID.create(),
+        timestamp: DateTime.makeUnsafe(1),
+        agent: "startup-reviewer",
+      })
+      startupWait = Deferred.succeed(entered, undefined).pipe(Effect.andThen(Deferred.await(release)))
+      yield* session.prompt({ sessionID, prompt: Prompt.make({ text: "first question" }), resume: false })
+      requests.length = 0
+      const running = yield* session.resume(sessionID).pipe(Effect.forkChild)
+      yield* Deferred.await(entered)
+      const database = yield* Database.Service
+      expect(
+        yield* database.db
+          .select()
+          .from(SessionContextEpochTable)
+          .where(eq(SessionContextEpochTable.session_id, sessionID))
+          .all()
+          .pipe(Effect.orDie),
+      ).toHaveLength(0)
+      expect(requests).toHaveLength(0)
+      expect(
+        (yield* session.context(sessionID)).filter(
+          (message) => message.type === "user" || message.type === "assistant",
+        ),
+      ).toHaveLength(0)
+      systemBaseline = "Materialized first agent context"
+      const agents = yield* AgentV2.Service
+      yield* agents.transform((editor) =>
+        editor.update(AgentV2.ID.make("startup-reviewer"), (agent) => {
+          agent.system = "Materialized reviewer instructions"
+          agent.steps = 2
+          agent.permissions = [{ action: "defect", resource: "*", effect: "deny" }]
+        }),
+      )
+      responses = [
+        [
+          LLMEvent.stepStart({ index: 0 }),
+          LLMEvent.toolCall({ id: "call-startup-reviewer", name: "echo", input: { text: "ready" } }),
+          LLMEvent.stepFinish({ index: 0, reason: "tool-calls" }),
+          LLMEvent.finish({ reason: "tool-calls" }),
+        ],
+        fragmentFixture("text", "startup-answer", ["Ready"]).completeEvents,
+      ]
+      yield* Deferred.succeed(release, undefined)
+      yield* Fiber.join(running)
+      expect(requests).toHaveLength(2)
+      expect(userTexts(requests[0])).toEqual(["first question"])
+      expect(requests[0].system.map((part) => part.text)).toContain("Materialized first agent context")
+      expect(requests[0].system.map((part) => part.text)).toContain("Materialized reviewer instructions")
+      expect(requests[0].tools.map((tool) => tool.name)).toEqual(["echo"])
+      expect(requests[1].tools).toEqual([])
+      expect(requests[1].toolChoice).toMatchObject({ type: "none" })
+    }),
+  )
+
+  it.effect("persists a default-model failure after readiness without starting a title or provider request", () =>
+    Effect.gen(function* () {
+      yield* setup
+      const session = yield* SessionV2.Service
+      const failure = new SessionRunnerModel.ModelNotSelectedError({ sessionID })
+      modelResolveHook = Effect.fail(failure)
+      yield* session.prompt({ sessionID, prompt: Prompt.make({ text: "No default model" }), resume: false })
+      expect(yield* session.resume(sessionID).pipe(Effect.flip)).toBe(failure)
+      expect(requests).toHaveLength(0)
+      yield* replaySessionProjection(sessionID)
+      expect(yield* session.context(sessionID)).toMatchObject([
+        { type: "user", text: "No default model" },
+        { type: "request-failed", category: "model-not-selected" },
+      ])
+      yield* session.resume(sessionID)
+      expect(requests).toHaveLength(0)
+    }),
+  )
+
+  for (const stage of ["system-secret", "receipt-key", "auth-lock"] as const) {
+    it.effect(`logs only safe resolution fields for ${stage}`, () =>
+      Effect.gen(function* () {
+        yield* setup
+        const session = yield* SessionV2.Service
+        const runner = yield* SessionRunner.Service
+        const secret = "synthetic-key-DO-NOT-LOG"
+        const logs: string[] = []
+        modelResolveHook = Effect.fail(
+          new RelayAuth.AuthError({
+            stage,
+            info: RelayError.Info.make({
+              code: "SECRET_STORE_UNAVAILABLE",
+              retryable: false,
+              requestId: "synthetic-request",
+              details: secret,
+            }),
+          }),
+        )
+        yield* session.prompt({ sessionID, prompt: Prompt.make({ text: secret }), resume: false })
+        yield* runner.run({ sessionID, force: true }).pipe(
+          Effect.exit,
+          Effect.provide(
+            Logger.layer([
+              Logger.make((options) => {
+                logs.push(Logger.formatJson.log(options))
+              }),
+            ]),
+          ),
+        )
+        const log = logs.filter((line) => line.includes("Session request initialization failed"))
+        expect(log).toHaveLength(1)
+        expect(log[0]).toContain(stage)
+        expect(log[0]).toContain("credential-store-unavailable")
+        expect(logs.join("\n")).not.toContain(secret)
+        expect(requests).toHaveLength(0)
+        expect((yield* session.context(sessionID)).at(-1)).toMatchObject({
+          type: "request-failed",
+          category: "credential-store-unavailable",
+        })
+      }),
+    )
+  }
+
   it.effect("advertises and executes a globally attached application tool", () =>
     Effect.gen(function* () {
       yield* setup
@@ -1928,6 +2178,71 @@ describe("SessionRunnerLLM", () => {
         },
       ])
     }),
+  )
+
+  it.effect(
+    "publishing an image during an active turn neither wakes the runner nor changes its next stream request",
+    () =>
+      Effect.gen(function* () {
+        yield* setup
+        yield* insertSession(otherSessionID)
+        const session = yield* SessionV2.Service
+        const publication = yield* ImageEditPublication.Service
+        const database = yield* Database.Service
+        const captures: LLMRequest[][] = []
+        for (const id of [sessionID, otherSessionID]) {
+          requests.length = 0
+          response = fragmentFixture("text", "identical-answer", ["Same answer"]).completeEvents
+          yield* session.prompt({ sessionID: id, prompt: Prompt.make({ text: "First question" }), resume: false })
+          streamGate = yield* Deferred.make<void>()
+          streamStarted = yield* Deferred.make<void>()
+          const running = yield* session.resume(id).pipe(Effect.forkChild)
+          yield* Deferred.await(streamStarted)
+          const admitted = yield* database.db.select().from(SessionInputTable).all()
+          const wakes = imagePublicationWakes.length
+          if (id === otherSessionID) {
+            const editID = crypto.randomUUID()
+            yield* database.db
+              .insert(MaskedImageEditTable)
+              .values({
+                id: editID,
+                session_id: id,
+                scope: JSON.stringify(["/project", undefined, "session", id]),
+                fingerprint: editID,
+                result: { mime: "image/png", data: "saved-receipt-not-model-input" },
+                message: Schema.encodeSync(SessionMessage.ImageEditResult)({
+                  id: SessionMessage.ID.make("msg_running_image_result"),
+                  type: "image-edit-result",
+                  sessionID: id,
+                  editID,
+                  prompt: "Presentation only — do not steer the assistant",
+                  source: { type: "upload", digest: "0".repeat(64) },
+                  time: { created: DateTime.nowUnsafe() },
+                }),
+              })
+              .run()
+            expect(yield* publication.publish(editID)).toBe(SessionMessage.ID.make("msg_running_image_result"))
+          }
+          expect(imagePublicationWakes).toHaveLength(wakes)
+          expect(yield* database.db.select().from(SessionInputTable).all()).toEqual(admitted)
+          expect(requests).toHaveLength(1)
+          yield* Deferred.succeed(streamGate, undefined)
+          yield* Fiber.join(running)
+          streamGate = undefined
+          streamStarted = undefined
+          yield* session.prompt({ sessionID: id, prompt: Prompt.make({ text: "Next question" }), resume: false })
+          yield* session.resume(id)
+          expect(requests).toHaveLength(2)
+          expect(imagePublicationWakes).toHaveLength(wakes)
+          captures.push([...requests])
+        }
+        // Independent Sessions allocate different message IDs; compare every model-visible field.
+        const messages = captures.map((capture) =>
+          capture.map((request) => request.messages.map((message) => ({ ...message, id: undefined }))),
+        )
+        expect(messages[1]).toEqual(messages[0])
+        expect(captures[1]?.map((request) => request.system)).toEqual(captures[0]?.map((request) => request.system))
+      }),
   )
 
   it.effect("joins concurrent resume calls into one active provider run", () =>
@@ -3352,13 +3667,8 @@ describe("SessionRunnerLLM", () => {
       expect((yield* session.context(sessionID)).slice(-2)).toMatchObject([
         { type: "user", text: "Draw a landscape" },
         {
-          type: "assistant",
-          finish: "error",
-          error: {
-            type: "unknown",
-            message:
-              "The selected conversation model could not be initialized. Check its availability and provider connection. No provider request was sent for this turn.",
-          },
+          type: "request-failed",
+          category: "model-unavailable",
         },
       ])
     }),
@@ -4420,6 +4730,112 @@ describe("SessionRunnerLLM", () => {
 })
 
 describe("SessionRunner automatic title integration", () => {
+  for (const protocol of [OpenAIChat, OpenAIResponses]) {
+    for (const named of [false, true]) {
+      for (const attachment of ["invalid", "valid", "text"] as const) {
+        it.effect(
+          `${protocol.route.id} ${named ? "named" : "new"} session ${attachment} PDF counts main and title transport separately`,
+          () =>
+            Effect.gen(function* () {
+              yield* setup
+              const sessions = yield* SessionV2.Service
+              const database = yield* Database.Service
+              const current = yield* sessions.get(sessionID)
+              if (!named)
+                yield* database.db
+                  .update(SessionTable)
+                  .set({
+                    title: `New session - ${new Date(DateTime.toEpochMillis(current.time.created)).toISOString()}`,
+                  })
+                  .where(eq(SessionTable.id, sessionID))
+                  .pipe(Effect.orDie)
+              currentModel = Model.make({
+                id: "pdf-fixture",
+                provider: "fake",
+                route: protocol.route.with({ endpoint: { baseURL: "https://pdf.invalid/v1" } }),
+              })
+              const calls = { main: 0, title: 0 }
+              const titled = yield* Deferred.make<void>()
+              const events = yield* EventV2.Service
+              yield* events.listen((event) =>
+                event.type === "session.updated"
+                  ? Deferred.succeed(titled, undefined).pipe(Effect.asVoid)
+                  : Effect.void,
+              )
+              const transport = (purpose: "main" | "title") =>
+                dynamicResponse((input) =>
+                  Effect.sync(() => {
+                    calls[purpose]++
+                    if (purpose === "title") {
+                      expect(input.text).not.toContain("file_data")
+                      expect(input.text).not.toContain("private.pdf")
+                    }
+                    if (purpose === "main" && attachment === "valid") expect(input.text).toContain("JVBERi0xLjc=")
+                    return input.respond(
+                      protocol === OpenAIChat
+                        ? sseEvents(
+                            deltaChunk({
+                              role: "assistant",
+                              content: purpose === "title" ? "Fixture title" : "[text]\nPDF accepted",
+                            }),
+                            deltaChunk({}, "stop"),
+                          )
+                        : sseEvents(
+                            {
+                              type: "response.output_text.delta",
+                              item_id: `msg_${purpose}`,
+                              delta: purpose === "title" ? "Fixture title" : "[text]\nPDF accepted",
+                            },
+                            { type: "response.completed", response: { id: `resp_${purpose}` } },
+                          ),
+                      { headers: { "content-type": "text/event-stream" } },
+                    )
+                  }),
+                )
+              const main = yield* LLMClient.Service.pipe(Effect.provide(transport("main")))
+              const title = yield* LLMClient.Service.pipe(Effect.provide(transport("title")))
+              nativeClient = { prepare: main.prepare, stream: main.stream, generate: title.generate }
+              yield* Effect.addFinalizer(() =>
+                Effect.sync(() => {
+                  nativeClient = undefined
+                }),
+              )
+              yield* sessions.prompt({
+                sessionID,
+                resume: false,
+                prompt: Prompt.make({
+                  text: "Read this report",
+                  files:
+                    attachment === "text"
+                      ? []
+                      : [
+                          {
+                            mime: "application/pdf",
+                            name: "private.pdf",
+                            uri:
+                              attachment === "valid"
+                                ? "data:application/pdf;base64,JVBERi0xLjc="
+                                : "data:application/pdf;base64,%%%%",
+                          },
+                        ],
+                }),
+              })
+              if (attachment === "invalid") yield* sessions.resume(sessionID).pipe(Effect.exit)
+              if (attachment !== "invalid") yield* sessions.resume(sessionID)
+              if (!named) yield* Deferred.await(titled)
+              expect(calls).toEqual({ main: attachment === "invalid" ? 0 : 1, title: named ? 0 : 1 })
+              const context = yield* sessions.context(sessionID)
+              if (attachment === "invalid") {
+                expect(JSON.stringify(context)).toContain("Local attachment validation failed")
+                expect(JSON.stringify(context)).not.toContain("Provider request failed")
+              }
+              if (attachment !== "invalid") expect(JSON.stringify(context)).toContain("PDF accepted")
+            }),
+        )
+      }
+    }
+  }
+
   it.effect("runs title generation without blocking the main response or adding transcript messages", () =>
     Effect.gen(function* () {
       yield* setup

@@ -52,7 +52,9 @@ const layer = Layer.effect(
         return row
           ? {
               sessionID: SessionSchema.ID.make(row.session_id),
-              message: yield* decodeMessage({ ...row.data, id: row.id, type: row.type }).pipe(Effect.orDie),
+              message: yield* decodeMessage({ ...row.data, id: row.id, type: row.type, seq: row.seq }).pipe(
+                Effect.orDie,
+              ),
             }
           : undefined
       }),

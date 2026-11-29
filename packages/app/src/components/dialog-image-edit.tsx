@@ -2,7 +2,7 @@ import "./dialog-image-edit.css"
 import { Dialog } from "@opencode-ai/ui/dialog"
 import { ImagePreview } from "@opencode-ai/ui/image-preview"
 import { useDialog } from "@opencode-ai/ui/context/dialog"
-import { createEffect, createResource, For, onCleanup, Show } from "solid-js"
+import { createEffect, createResource, For, onCleanup, Show, type JSX } from "solid-js"
 import { createStore } from "solid-js/store"
 import { useLanguage } from "@/context/language"
 import { useSDK } from "@/context/sdk"
@@ -11,10 +11,15 @@ import { useParams, useSearchParams } from "@solidjs/router"
 import { ClientError } from "@opencode-ai/client"
 import type { GeneratedApi } from "@/utils/server"
 import type { ImageEditSubmitInput } from "../../../client/src/generated/types"
+import { imageEditRecovery } from "@/utils/image-edit-recovery"
+import { imageBytes } from "@/utils/image-bytes"
+import { createDraftBlobURL } from "@/utils/draft-blob-url"
+import type { BlobReference } from "@/utils/draft-store"
+import { usePlatform } from "@/context/platform"
 
 type Source = ImageEditSubmitInput["source"]
 type Scope = ImageEditSubmitInput["scope"]
-type Preview = { src: string; alt?: string; mime?: string }
+type Preview = { src: string; alt?: string; mime?: string; editID?: string; sessionID?: string; blob?: BlobReference }
 type Generated = { sessionID: string; messageID: string; callID: string }
 type Point = { x: number; y: number }
 type Tool = "brush" | "eraser" | "rectangle" | "ellipse" | "line" | "arrow"
@@ -29,7 +34,7 @@ export function useImageEditor(session: () => string | undefined, directory?: ()
   const [search] = useSearchParams()
   return (preview: Preview, generated?: Generated) => {
     const context = sdk()
-    const sessionID = session()
+    const sessionID = preview.sessionID ?? session()
     const routeSession = params.id
     const draft = search.draftId
     const info = sessionID ? sync().session.get(sessionID) : undefined
@@ -37,37 +42,52 @@ export function useImageEditor(session: () => string | undefined, directory?: ()
     const workspace = info?.workspaceID
     if (
       preview.mime !== "image/png" ||
-      !(preview.src.startsWith(prefix) || (!generated && preview.src.startsWith("blob:"))) ||
+      !(preview.src.startsWith(prefix) || (!generated && (preview.blob || preview.src.startsWith("blob:")))) ||
       (generated && (!info || sessionID !== generated.sessionID))
     )
-      return dialog.show(() => <ImagePreview {...preview} />)
+      return dialog.show(() => <DraftPreview preview={preview}>{(value) => <ImagePreview {...value} />}</DraftPreview>)
     const scope: Scope = sessionID ? { type: "session", id: sessionID } : { type: "draft", id: crypto.randomUUID() }
     const lifetime = new AbortController()
+    const trigger = document.activeElement
     return dialog.show(
       () => (
-        <ImageEditor
-          preview={preview}
-          generated={generated}
-          api={context.api}
-          scope={scope}
-          location={{ directory: path, workspace }}
-          lifetime={lifetime}
-          active={() => {
-            const current = sessionID ? sync().session.get(sessionID) : undefined
-            return (
-              sdk().scope === context.scope &&
-              session() === sessionID &&
-              params.id === routeSession &&
-              search.draftId === draft &&
-              (current?.directory ?? directory?.() ?? sdk().directory) === path &&
-              current?.workspaceID === workspace
-            )
-          }}
-        />
+        <DraftPreview preview={preview}>
+          {(value) => (
+            <ImageEditor
+              preview={value}
+              generated={generated}
+              api={context.api}
+              scope={scope}
+              location={{ directory: path, workspace }}
+              recoveryKey={`image-edit-requests:${JSON.stringify([context.scope, path, workspace, scope])}`}
+              lifetime={lifetime}
+              trigger={trigger instanceof HTMLElement ? trigger : undefined}
+              active={() => {
+                const current = sessionID ? sync().session.get(sessionID) : undefined
+                return (
+                  sdk().scope === context.scope &&
+                  session() === sessionID &&
+                  (!sessionID || current !== undefined) &&
+                  params.id === routeSession &&
+                  search.draftId === draft &&
+                  (current?.directory ?? directory?.() ?? sdk().directory) === path &&
+                  current?.workspaceID === workspace
+                )
+              }}
+            />
+          )}
+        </DraftPreview>
       ),
       () => lifetime.abort(),
     )
   }
+}
+
+function DraftPreview(props: { preview: Preview; children: (preview: Preview) => JSX.Element }) {
+  if (!props.preview.blob) return props.children(props.preview)
+  const platform = usePlatform()
+  const url = createDraftBlobURL(props.preview.blob, platform.draftStore)
+  return <Show when={url()}>{(src) => props.children({ ...props.preview, src: src() })}</Show>
 }
 
 function ImageEditor(props: {
@@ -76,7 +96,9 @@ function ImageEditor(props: {
   api: GeneratedApi
   scope: Scope
   location: ImageEditSubmitInput["location"]
+  recoveryKey: string
   lifetime: AbortController
+  trigger?: HTMLElement
   active: () => boolean
 }) {
   const language = useLanguage()
@@ -93,6 +115,7 @@ function ImageEditor(props: {
       return props.api.imageEdit
         .target({ location }, options)
         .then((target) => ({
+          appendResults: undefined,
           generation: { state: "failed" as const, model: undefined },
           editor: target ? { state: "configured" as const, target } : { state: "legacyUnavailable" as const },
         }))
@@ -104,6 +127,21 @@ function ImageEditor(props: {
     const editor = status()?.editor
     if (editor?.state === "configured") return editor.target
   }
+  const recovery = imageEditRecovery(props.recoveryKey, {
+    getItem: (key) => localStorage.getItem(key),
+    setItem: (key, value) => localStorage.setItem(key, value),
+    removeItem: (key) => localStorage.removeItem(key),
+  })
+  const receipts = usePlatform().imageEditReceipts
+  const [pending, pendingActions] = createResource(async () => [
+    ...((await receipts?.list(props.recoveryKey)) ?? []),
+    ...recovery.read(), // Also reconcile IDs left by an older desktop renderer.
+  ])
+  async function forgetReceipt(id: string) {
+    await receipts?.remove(props.recoveryKey, id)
+    recovery.remove(id)
+    await pendingActions.refetch()
+  }
   const [state, set] = createStore({
     prompt: "",
     painting: false,
@@ -112,7 +150,8 @@ function ImageEditor(props: {
     review: false,
     busy: false,
     failure: undefined as "prepare" | "dispatch" | "cancelled" | undefined,
-    versions: [{ ...props.preview, id: undefined as string | undefined }],
+    versions: [{ ...props.preview, id: props.preview.editID as string | undefined }],
+    publication: undefined as "published" | "generated" | undefined,
     index: 0,
     tool: "brush" as Tool,
     size: 24,
@@ -128,6 +167,8 @@ function ImageEditor(props: {
   })
   const drag = { pointer: undefined as number | undefined, y: 0, moved: false, dock: "top" as "top" | "bottom" }
   const current = () => state.versions[state.index]
+  // Only results created in this dialog are owned here; the initial preview belongs to its caller.
+  const urls = new Set<string>()
   const work = {
     canvas: undefined as HTMLCanvasElement | undefined,
     request: undefined as AbortController | undefined,
@@ -138,7 +179,10 @@ function ImageEditor(props: {
     retry: undefined as ImageEditSubmitInput | undefined,
   }
 
-  onCleanup(() => lifetime.abort())
+  onCleanup(() => {
+    lifetime.abort()
+    urls.forEach((url) => URL.revokeObjectURL(url))
+  })
   createEffect(() => {
     if (!props.active()) {
       lifetime.abort()
@@ -298,7 +342,7 @@ function ImageEditor(props: {
   }
 
   async function submit() {
-    if (!props.active() || lifetime.signal.aborted || state.busy || !state.review) return
+    if (!props.active() || lifetime.signal.aborted || state.busy || pending.loading || pending.error || !state.review) return
     const chosen = target()
     const canvas = work.canvas
     const view = current()
@@ -353,16 +397,54 @@ function ImageEditor(props: {
         }
       }
       if (!props.active() || signal.aborted) return
-      const result = await props.api.imageEdit.submit(reconcile ? { ...work.retry, reconcile: true } : work.retry, {
-        signal,
-      })
+      if (!reconcile && status()?.appendResults) {
+        const id = work.retry.id
+        if (receipts) {
+          // A failed native commit is a preparation failure, not an ambiguous network send.
+          try {
+            await receipts.add(props.recoveryKey, id)
+          } catch (error) {
+            work.retry = undefined
+            throw error
+          }
+          if (!props.active() || signal.aborted) {
+            work.retry = undefined
+            await forgetReceipt(id)
+            return
+          }
+        } else recovery.add(id)
+        pendingActions.mutate((ids) => [...new Set([...(ids ?? []), id])])
+      }
+      const result =
+        reconcile && status()?.appendResults
+          ? (
+              await props.api.imageEdit.receipt(
+                { location, id: work.retry.id, scopeType: work.retry.scope.type, scopeID: work.retry.scope.id },
+                { signal },
+              )
+            ).result
+          : await props.api.imageEdit.submit(reconcile ? { ...work.retry, reconcile: true } : work.retry, { signal })
+      if (!result) throw new Error("Result is not confirmed")
       if (!props.active() || signal.aborted) return
-      set("versions", (versions) => [
-        ...versions,
-        { id: result.id, mime: result.mime, src: `data:${result.mime};base64,${result.data}`, alt: props.preview.alt },
-      ])
-      set("index", state.versions.length - 1)
+      if (!state.versions.some((version) => version.id === result.id))
+        set("versions", (versions) => [
+          ...versions,
+          {
+            id: result.id,
+            mime: result.mime,
+            src: resultURL(result),
+            alt: props.preview.alt,
+          },
+        ])
+      set(
+        "index",
+        state.versions.findIndex((version) => version.id === result.id),
+      )
       set("ready", false)
+      set("publication", result.messageID ? "published" : "generated")
+      if (result.messageID || props.scope.type === "draft") {
+        await forgetReceipt(result.id)
+      }
       set("prompt", "")
       clear()
     } catch {
@@ -374,8 +456,64 @@ function ImageEditor(props: {
     }
   }
 
+  async function recover() {
+    const id = pending()?.[0]
+    if (!id || state.busy) return
+    set("busy", true)
+    try {
+      const receipt = await props.api.imageEdit.receipt(
+        { location, scopeType: props.scope.type, scopeID: props.scope.id, id },
+        { signal: lifetime.signal },
+      )
+      if (!props.active() || lifetime.signal.aborted) return
+      if (!receipt.result) {
+        set("failure", "dispatch")
+        return
+      }
+      const result = receipt.result
+      if (!state.versions.some((version) => version.id === result.id))
+        set("versions", (versions) => [
+          ...versions,
+          {
+            id: result.id,
+            src: resultURL(result),
+            mime: result.mime,
+            alt: props.preview.alt,
+          },
+        ])
+      set(
+        "index",
+        state.versions.findIndex((version) => version.id === result.id),
+      )
+      set("publication", result.messageID ? "published" : "generated")
+      set("failure", undefined)
+      if (result.messageID || props.scope.type === "draft") {
+        await forgetReceipt(result.id)
+      }
+    } catch {
+      if (!lifetime.signal.aborted) set("failure", "dispatch")
+    } finally {
+      if (!lifetime.signal.aborted) set("busy", false)
+    }
+  }
+
+  function resultURL(result: { data: string; mime: string }) {
+    const url = URL.createObjectURL(new Blob([imageBytes(result.data)], { type: result.mime }))
+    urls.add(url)
+    return url
+  }
+
   return (
-    <Dialog title={<span>{language.t("imageEdit.title")}</span>} size="large" class="image-edit-dialog">
+    <Dialog
+      title={<span>{language.t("imageEdit.title")}</span>}
+      size="large"
+      class="image-edit-dialog"
+      onCloseAutoFocus={(event) => {
+        if (!props.active() || !props.trigger?.isConnected) return
+        event.preventDefault()
+        props.trigger.focus({ preventScroll: true })
+      }}
+    >
       <div
         data-component="masked-image-editor"
         onPointerDown={(event) => {
@@ -446,6 +584,9 @@ function ImageEditor(props: {
                   />
                   <canvas
                     ref={(element) => {
+                      // The mask is read back after each stroke. Select the readback context
+                      // before drawing so a later read doesn't change how history is rasterized.
+                      element.getContext("2d", { willReadFrequently: true })
                       work.canvas = element
                     }}
                     aria-hidden="true"
@@ -807,7 +948,12 @@ function ImageEditor(props: {
                     </p>
                   </div>
                   <div data-slot="image-edit-actions">
-                    <button type="button" data-primary="" disabled={state.busy} onClick={() => void submit()}>
+                    <button
+                      type="button"
+                      data-primary=""
+                      disabled={state.busy || pending.loading || Boolean(pending.error)}
+                      onClick={() => void submit()}
+                    >
                       {language.t(
                         state.busy
                           ? "imageEdit.working"
@@ -840,6 +986,18 @@ function ImageEditor(props: {
                 </Show>
               </Show>
             )}
+          </Show>
+          <Show when={state.publication}>{(value) => <p role="status">{language.t(`imageEdit.${value()}`)}</p>}</Show>
+          <Show when={pending.error}>
+            <p role="alert">{language.t("error.page.title")}</p>
+            <button type="button" disabled={pending.loading} onClick={() => void pendingActions.refetch()}>
+              {language.t("session.task.retry")}
+            </button>
+          </Show>
+          <Show when={!pending.error && pending()?.length}>
+            <button type="button" disabled={state.busy} onClick={() => void recover()}>
+              {language.t("imageEdit.check")}
+            </button>
           </Show>
         </div>
       </div>

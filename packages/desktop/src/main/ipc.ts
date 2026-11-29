@@ -146,6 +146,9 @@ export function registerIpcHandlers(deps: Deps) {
     const store = getStore(name)
     return Object.keys(store.store).length
   })
+  ipcMain.handle("image-edit-receipt-list", (_event, scope: string) => drafts.receiptList(scope))
+  ipcMain.handle("image-edit-receipt-add", (_event, scope: string, id: string) => drafts.receiptAdd(scope, id))
+  ipcMain.handle("image-edit-receipt-remove", (_event, scope: string, id: string) => drafts.receiptRemove(scope, id))
   ipcMain.handle("draft-get", (_event, key: string) => drafts.get(key))
   ipcMain.handle("draft-set", (_event, key: string, value: string) => drafts.set(key, value))
   ipcMain.handle("draft-delete", (_event, key: string) => drafts.set(key, null))

@@ -508,6 +508,83 @@ describe("server session", () => {
     )
   })
 
+  test("a missed deletion evicts the session and discards a late history page", async () => {
+    const page = deferredResponse()
+    const client = messageClient(page.promise)
+    const missing = { _tag: "SessionNotFoundError", sessionID: "child" }
+    client.session.get = async () => {
+      throw missing
+    }
+    const store = createServerSession(client)
+    store.remember(session("child"))
+    store.remember(session("other"))
+    const message = userMessage("cached")
+    store.apply({ type: "message.updated", properties: { info: message } })
+    store.apply({ type: "message.part.updated", properties: { sessionID: "child", part: textPart(message.id), time: 1 } })
+    const history = store.prefetch("child", 20)
+    await client.requested(1)
+    await expect(store.resolve("child", { force: true })).rejects.toEqual(missing)
+    expect(store.get("child")).toBeUndefined()
+    expect(store.data.part[message.id]).toBeUndefined()
+    page.resolve(response([{ info: message, parts: [textPart(message.id)] }]))
+    await history
+    expect(store.data.message.child).toBeUndefined()
+    expect(store.get("other")).toEqual(session("other"))
+  })
+
+  test.each([new TypeError("offline"), { status: 404 }, { _tag: "SessionNotFoundError", sessionID: "other" }])(
+    "an inconclusive session lookup preserves cached state: %p",
+    async (error) => {
+      const client = messageClient()
+      client.session.get = async () => {
+        throw error
+      }
+      const store = createServerSession(client)
+      store.remember(session("child"))
+      await expect(store.resolve("child", { force: true })).rejects.toEqual(error)
+      expect(store.get("child")).toEqual(session("child"))
+    },
+  )
+
+  test("an optimistic local edit does not supersede an authoritative session lookup", async () => {
+    const pending = Promise.withResolvers<never>()
+    const client = messageClient()
+    client.session.get = () => pending.promise
+    const store = createServerSession(client)
+    const lookup = store.resolve("child")
+    store.remember({ ...session("child"), title: "optimistic title" })
+    const missing = { _tag: "SessionNotFoundError", sessionID: "child" }
+    pending.reject(missing)
+    await expect(lookup).rejects.toEqual(missing)
+    expect(store.get("child")).toBeUndefined()
+  })
+
+  test("a not-found from the message page is not proof of session deletion", async () => {
+    const page = deferredResponse()
+    const client = messageClient(page.promise)
+    const store = createServerSession(client, { retry: (task) => task() })
+    store.remember(session("child", "root"))
+    store.pin("child")
+    const recovery = store.recover()
+    const missing = { _tag: "SessionNotFoundError", sessionID: "child" }
+    page.reject(missing)
+    await expect(recovery).rejects.toEqual(missing)
+    expect(store.get("child")).toEqual(session("child", "root"))
+  })
+
+  test("a late not-found cannot evict a session confirmed by a newer event", async () => {
+    const pending = Promise.withResolvers<never>()
+    const client = messageClient()
+    client.session.get = () => pending.promise
+    const store = createServerSession(client)
+    const lookup = store.resolve("child")
+    store.apply({ type: "session.created", properties: { info: session("child") } })
+    const missing = { _tag: "SessionNotFoundError", sessionID: "child" }
+    pending.reject(missing)
+    expect(await lookup).toEqual(session("child"))
+    expect(store.get("child")).toEqual(session("child"))
+  })
+
   test("marks unpinned histories dirty for their next sync without eagerly reading them", async () => {
     let reads = 0
     const store = createServerSession(

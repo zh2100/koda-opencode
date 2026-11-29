@@ -1,0 +1,9 @@
+{
+  "extends": "./tsconfig.json",
+  "compilerOptions": { "composite": false, "emitDeclarationOnly": false },
+  "include": [
+    "./regression/session-request-failure.spec.ts",
+    "./regression/playwright.request-failure.config.ts",
+    "./utils/**/*.ts"
+  ]
+}

@@ -12,6 +12,7 @@ export interface DialogProps extends ParentProps {
   classList?: ComponentProps<"div">["classList"]
   fit?: boolean
   transition?: boolean
+  onCloseAutoFocus?: ComponentProps<typeof Kobalte.Content>["onCloseAutoFocus"]
 }
 
 export function Dialog(props: DialogProps) {
@@ -39,6 +40,7 @@ export function Dialog(props: DialogProps) {
               autofocusEl.focus()
             }
           }}
+          onCloseAutoFocus={props.onCloseAutoFocus}
         >
           <Show when={props.title || props.action}>
             <div data-slot="dialog-header">

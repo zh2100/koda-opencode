@@ -1,8 +1,8 @@
 import { createHash } from "node:crypto"
 import { DatabaseSync } from "node:sqlite"
-import { eq } from "drizzle-orm"
+import { and, eq, sql } from "drizzle-orm"
 import { drizzle } from "drizzle-orm/node-sqlite"
-import { blob, sqliteTable, text } from "drizzle-orm/sqlite-core"
+import { blob, primaryKey, sqliteTable, text } from "drizzle-orm/sqlite-core"
 
 const documents = sqliteTable("document", {
   key: text().primaryKey(),
@@ -12,6 +12,11 @@ const blobs = sqliteTable("blob", {
   id: text().primaryKey(),
   data: blob({ mode: "buffer" }).notNull(),
 })
+const receipts = sqliteTable(
+  "image_edit_receipt",
+  { scope: text().notNull(), id: text().notNull() },
+  (table) => [primaryKey({ columns: [table.scope, table.id] })],
+)
 
 export function createDesktopDraftStore(filename: string) {
   const native = new DatabaseSync(filename)
@@ -19,6 +24,9 @@ export function createDesktopDraftStore(filename: string) {
     "PRAGMA journal_mode=WAL; CREATE TABLE IF NOT EXISTS document (key TEXT PRIMARY KEY, value TEXT NOT NULL); CREATE TABLE IF NOT EXISTS blob (id TEXT PRIMARY KEY, data BLOB NOT NULL);",
   )
   const db = drizzle({ client: native })
+  native.exec(
+    "CREATE TABLE IF NOT EXISTS image_edit_receipt (scope TEXT NOT NULL, id TEXT NOT NULL, PRIMARY KEY(scope, id))",
+  )
   const used = new Set<string>()
   db.select({ value: documents.value })
     .from(documents)
@@ -56,6 +64,20 @@ export function createDesktopDraftStore(filename: string) {
     if (!timer) timer = setTimeout(flush, 500)
   }
   return {
+    // Acknowledging these writes admits a provider request: unlike drafts, never debounce them.
+    receiptList: (scope: string) =>
+      db.select({ id: receipts.id })
+        .from(receipts)
+        .where(eq(receipts.scope, scope))
+        .orderBy(sql`rowid`)
+        .all()
+        .map((row) => row.id),
+    receiptAdd(scope: string, id: string) {
+      db.insert(receipts).values({ scope, id }).onConflictDoNothing().run()
+    },
+    receiptRemove(scope: string, id: string) {
+      db.delete(receipts).where(and(eq(receipts.scope, scope), eq(receipts.id, id))).run()
+    },
     get: (key: string) =>
       pending.has(key)
         ? (pending.get(key) ?? null)

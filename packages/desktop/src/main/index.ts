@@ -24,13 +24,8 @@ import {
   isFirstLaunchOnboardingPending,
   isOldLayoutEligible,
 } from "./onboarding"
-import {
-  getDefaultServerUrl,
-  preferAppEnv,
-  setDefaultServerUrl,
-  spawnLocalServer,
-  type SidecarListener,
-} from "./server"
+import { getDefaultServerUrl, preferAppEnv, setDefaultServerUrl, spawnLocalServer } from "./server"
+import { createSidecarLifecycle, deferQuit } from "./sidecar-lifecycle"
 import { setupAutoUpdater, showUpdaterDialog } from "./updater"
 import { safeWebContentsURL } from "./window-state"
 import {
@@ -72,7 +67,7 @@ const SIDECAR_VERSION = app.isPackaged || process.env.OPENCODE_SIDECAR_V2 === "1
 const jsCallStackFeature = "DocumentPolicyIncludeJSCallStacksInCrashReports"
 
 let logger: ReturnType<typeof initLogging>
-let server: SidecarListener | null = null
+const sidecars = createSidecarLifecycle()
 
 const pendingDeepLinks: string[] = []
 
@@ -92,19 +87,15 @@ function emitDeepLinks(urls: string[]) {
   if (win) sendDeepLinks(win, urls)
 }
 
-async function killSidecar() {
-  if (!server) return
-  const current = server
-  server = null
-  await current.stop()
-}
-
 async function restartSidecar() {
   if (SIDECAR_VERSION !== "v2") return
-  await killSidecar()
-  configureComputerUse()
-  const sidecar = await startBackgroundCli(logger, process.env.XDG_STATE_HOME)
-  server = { stop: sidecar.stop }
+  await sidecars.start(
+    () => {
+      configureComputerUse()
+      return startBackgroundCli(logger, process.env.XDG_STATE_HOME)
+    },
+    (cli) => cli,
+  )
 }
 
 function ensureLoopbackNoProxy() {
@@ -163,9 +154,7 @@ const main = Effect.gen(function* () {
   )
   if (onboardingTestRoot) app.setPath("sessionData", join(onboardingTestRoot, "session"))
   const migratedUserData =
-    onboardingTestRoot || !app.isPackaged || CHANNEL !== "prod"
-      ? []
-      : migrateLegacyUserData(app.getPath("userData"))
+    onboardingTestRoot || !app.isPackaged || CHANNEL !== "prod" ? [] : migrateLegacyUserData(app.getPath("userData"))
   initializeOldLayoutEligibility(app.getPath("userData"))
   logger = initLogging()
   if (migratedUserData.length > 0) {
@@ -188,16 +177,12 @@ const main = Effect.gen(function* () {
       },
     },
   )
-  const stopSidecars = async () => {
-    await killSidecar()
-    wslServers.stopAll()
-  }
+  let relaunching = false
   const relaunch = () => {
-    setAppQuitting()
-    void stopSidecars().finally(() => {
-      app.relaunch()
-      app.quit()
-    })
+    if (relaunching) return
+    relaunching = true
+    app.relaunch()
+    app.quit()
   }
 
   try {
@@ -247,14 +232,14 @@ const main = Effect.gen(function* () {
     emitDeepLinks([url])
   })
 
-  app.on("before-quit", () => {
+  const beforeQuit = deferQuit(
+    () => sidecars.close().finally(() => wslServers.stopAll()),
+    () => app.quit(),
+    (error) => logger.error("failed to stop sidecars before quit", error),
+  )
+  app.on("before-quit", (event) => {
     setAppQuitting()
-    void stopSidecars()
-  })
-
-  app.on("will-quit", () => {
-    setAppQuitting()
-    void stopSidecars()
+    beforeQuit(event)
   })
 
   app.on("child-process-gone", (_event, details) => {
@@ -270,10 +255,7 @@ const main = Effect.gen(function* () {
   })
 
   for (const signal of ["SIGINT", "SIGTERM"] as const) {
-    process.on(signal, () => {
-      setAppQuitting()
-      void stopSidecars().finally(() => app.quit())
-    })
+    process.on(signal, () => app.quit())
   }
 
   const serverReady = Deferred.makeUnsafe<ServerReadyData, unknown>()
@@ -297,7 +279,7 @@ const main = Effect.gen(function* () {
   app.setAsDefaultProtocolClient("opencode")
   registerRendererProtocol()
   setDockIcon()
-  const updater = setupAutoUpdater(stopSidecars)
+  const updater = setupAutoUpdater(() => sidecars.stop().finally(() => wslServers.stopAll()))
   const menuDeps = {
     trigger: (id: string) => {
       const win = getLastFocusedWindow()
@@ -307,7 +289,7 @@ const main = Effect.gen(function* () {
     relaunch,
   }
   registerIpcHandlers({
-    killSidecar: () => killSidecar(),
+    killSidecar: sidecars.stop,
     restartSidecar: () => restartSidecar(),
     relaunch,
     awaitInitialization: Effect.fnUntraced(
@@ -359,8 +341,12 @@ const main = Effect.gen(function* () {
 
     if (SIDECAR_VERSION === "v2") {
       logger.log("spawning v2 sidecar")
-      const sidecar = yield* Effect.promise(() => startBackgroundCli(logger, shellEnv?.XDG_STATE_HOME))
-      server = { stop: sidecar.stop }
+      const sidecar = yield* Effect.promise(() =>
+        sidecars.start(
+          () => startBackgroundCli(logger, shellEnv?.XDG_STATE_HOME),
+          (cli) => cli,
+        ),
+      )
       yield* Deferred.succeed(serverReady, {
         url: sidecar.url,
         username: sidecar.username,
@@ -403,15 +389,18 @@ const main = Effect.gen(function* () {
     const password = randomUUID()
 
     logger.log("spawning sidecar", { url })
-    const { listener, health } = yield* Effect.promise(() =>
-      spawnLocalServer(hostname, port, password, {
-        userDataPath: app.getPath("userData"),
-        onStdout: (message) => writeLog("server", "stdout", { message }),
-        onStderr: (message) => writeLog("server", "stderr", { message }, "warn"),
-        onExit: (code) => writeLog("utility", "sidecar exited", { code }, "warn"),
-      }),
+    const { health } = yield* Effect.promise(() =>
+      sidecars.start(
+        () =>
+          spawnLocalServer(hostname, port, password, {
+            userDataPath: app.getPath("userData"),
+            onStdout: (message) => writeLog("server", "stdout", { message }),
+            onStderr: (message) => writeLog("server", "stderr", { message }, "warn"),
+            onExit: (code) => writeLog("utility", "sidecar exited", { code }, "warn"),
+          }),
+        (sidecar) => sidecar.listener,
+      ),
     )
-    server = listener
     yield* Deferred.succeed(serverReady, {
       url,
       username: "opencode",

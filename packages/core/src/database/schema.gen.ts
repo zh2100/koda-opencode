@@ -203,6 +203,9 @@ export default {
           \`scope\` text NOT NULL,
           \`session_id\` text,
           \`fingerprint\` text NOT NULL,
+          \`message\` text,
+          \`published\` integer DEFAULT 0 NOT NULL,
+          \`failure\` text,
           \`result\` text,
           CONSTRAINT \`fk_masked_image_edit_session_id_session_id_fk\` FOREIGN KEY (\`session_id\`) REFERENCES \`session\`(\`id\`) ON DELETE CASCADE
         );

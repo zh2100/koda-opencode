@@ -13,6 +13,7 @@ import {
 } from "solid-js"
 import { createStore, produce } from "solid-js/store"
 import { Dynamic } from "solid-js/web"
+import { ImageEditResult } from "@/components/image-edit-result"
 import { useNavigate } from "@solidjs/router"
 import { useMutation } from "@tanstack/solid-query"
 import { createVirtualizer, defaultRangeExtractor, elementScroll, type VirtualItem } from "@tanstack/solid-virtual"
@@ -1093,6 +1094,14 @@ export function MessageTimeline(props: {
 
   const renderTimelineRow = (row: Accessor<TimelineRow.TimelineRow>, onSizeChange?: () => void) => {
     switch (row()._tag) {
+      case "ImageEditResult": {
+        const image = row as Accessor<TimelineRowByTag<"ImageEditResult">>
+        return (
+          <TimelineRowFrame row={image}>
+            <ImageEditResult message={image().message} onSizeChange={onSizeChange} />
+          </TimelineRowFrame>
+        )
+      }
       case "TurnGap":
         return <div data-timeline-row="TurnGap" aria-hidden="true" class="h-6" />
       case "CommentStrip": {
@@ -1246,11 +1255,15 @@ export function MessageTimeline(props: {
       }
       case "Error": {
         const errorRow = row as Accessor<TimelineRowByTag<"Error">>
+        const text = () => {
+          const category = errorRow().category
+          return category ? language.t(`session.requestFailure.${category}`) : errorRow().text
+        }
         return (
           <TimelineRowFrame row={errorRow}>
             <div data-slot="session-turn-message-container" class="w-full px-4 md:px-5">
               <Card variant="error" class="error-card">
-                {errorRow().text}
+                {text()}
               </Card>
             </div>
           </TimelineRowFrame>

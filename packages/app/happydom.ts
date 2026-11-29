@@ -1,6 +1,22 @@
 import { GlobalRegistrator } from "@happy-dom/global-registrator"
+import { plugin } from "bun"
 
 GlobalRegistrator.register()
+
+// Bun 1.3.14 on Windows ignores the JSX import source in --tsconfig-override.
+// Keep the test runtime explicit without changing production JSX or installing React.
+if (process.platform === "win32" && Bun.version === "1.3.14") {
+  plugin({
+    name: "solid-test-jsx",
+    setup(build) {
+      build.onLoad({ filter: /\.tsx$/ }, async (args) => ({
+        contents:
+          "/** @jsxImportSource solid-js/h */\n/** @jsxRuntime automatic */\n" + (await Bun.file(args.path).text()),
+        loader: "tsx",
+      }))
+    },
+  })
+}
 
 const originalGetContext = HTMLCanvasElement.prototype.getContext
 // @ts-expect-error - we're overriding with a simplified mock

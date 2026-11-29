@@ -1762,6 +1762,7 @@ export default function Page() {
       setFollowup("failed", input.sessionID, undefined)
 
       const ok = await sendFollowupDraft({
+        draftStore: platform.draftStore,
         protocol: sdk().protocol,
         api: sdk().client.session,
         sessions: sdk().api.sessions,

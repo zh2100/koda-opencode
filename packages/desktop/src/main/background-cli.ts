@@ -68,7 +68,12 @@ export async function startBackgroundCli(logger: Logger, shellStateHome?: string
     url,
     username: "opencode",
     password,
-    stop: () => run(binary, ["service", "stop"], logger, { stateHome: found?.stateHome ?? daemonStateHome }).then(() => undefined),
+    // Bound the command itself (and wait for execFile to close its pipes), not just the quit waiter.
+    stop: () =>
+      run(binary, ["service", "stop"], logger, {
+        stateHome: found?.stateHome ?? daemonStateHome,
+        timeout: 30_000,
+      }).then(() => undefined),
   }
 }
 
@@ -103,11 +108,11 @@ async function run(
   binary: string,
   args: string[],
   logger: Logger,
-  options: { redact?: boolean; stateHome?: string } = {},
+  options: { redact?: boolean; stateHome?: string; timeout?: number } = {},
 ) {
   logger.log("v2 CLI command started", { binary, args })
   const env = commandEnv(binary, options.stateHome)
-  return execFileAsync(binary, args, { env, windowsHide: true }).then(
+  return execFileAsync(binary, args, { env, windowsHide: true, timeout: options.timeout }).then(
     (result) => {
       const stdout = result.stdout.trim()
       const stderr = result.stderr.trim()

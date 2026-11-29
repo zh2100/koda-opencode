@@ -23,25 +23,29 @@ export type SessionMessageAssistantTool = {
   executed?: boolean
   providerState?: Record<string, JsonValue>
   providerResultState?: Record<string, JsonValue>
-  state: {
-    status: "streaming"
-    input: string
-  } | {
-    status: "running"
-    input: Record<string, JsonValue>
-    metadata: Record<string, JsonValue>
-  } | {
-    status: "completed"
-    input: Record<string, JsonValue>
-    content: Array<{ type: "text" | "file"; text?: string; uri?: string; mime?: string; name?: string }>
-    metadata?: Record<string, JsonValue>
-  } | {
-    status: "error"
-    input: Record<string, JsonValue>
-    content: Array<{ type: "text" | "file"; text?: string; uri?: string; mime?: string; name?: string }>
-    error: { type: string; message: string }
-    metadata?: Record<string, JsonValue>
-  }
+  state:
+    | {
+        status: "streaming"
+        input: string
+      }
+    | {
+        status: "running"
+        input: Record<string, JsonValue>
+        metadata: Record<string, JsonValue>
+      }
+    | {
+        status: "completed"
+        input: Record<string, JsonValue>
+        content: Array<{ type: "text" | "file"; text?: string; uri?: string; mime?: string; name?: string }>
+        metadata?: Record<string, JsonValue>
+      }
+    | {
+        status: "error"
+        input: Record<string, JsonValue>
+        content: Array<{ type: "text" | "file"; text?: string; uri?: string; mime?: string; name?: string }>
+        error: { type: string; message: string }
+        metadata?: Record<string, JsonValue>
+      }
   time: { created: number; ran?: number; completed?: number }
 }
 export type SessionMessageAssistant = {
@@ -86,19 +90,94 @@ export type SessionMessageShell = {
   exit?: number
   output?: string | { output: string; cursor: number; size: number; truncated: boolean }
 }
-export type SessionMessageInfo =
+export type SessionImageEditResult = {
+  id: string
+  type: "image-edit-result"
+  sessionID: string
+  editID: string
+  prompt: string
+  source:
+    | { type: "upload"; digest: string }
+    | { type: "generated"; messageID: string; callID: string; digest: string }
+    | { type: "edit"; id: string }
+  time: { created: number }
+}
+export type SessionMessageInfo = { seq?: number } & (
+  | {
+      id: string
+      type: "request-failed"
+      userMessageID: string
+      category:
+        | "startup-failed"
+        | "startup-timeout"
+        | "model-unavailable"
+        | "model-not-selected"
+        | "credential"
+        | "credential-missing"
+        | "credential-store-unavailable"
+        | "configuration"
+      time: { created: number }
+    }
+  | SessionImageEditResult
   | SessionMessageUser
   | SessionMessageAssistant
   | SessionMessageShell
-  | { id: string; type: "agent-switched"; agent: string; time: { created: number }; metadata?: Record<string, JsonValue> }
-  | { id: string; type: "model-switched"; model: { id: string; providerID: string; variant?: string }; time: { created: number }; metadata?: Record<string, JsonValue>; previous?: { id: string; providerID: string; variant?: string } }
-  | { id: string; type: "synthetic"; text: string; description?: string; time: { created: number }; metadata?: Record<string, JsonValue> }
+  | {
+      id: string
+      type: "agent-switched"
+      agent: string
+      time: { created: number }
+      metadata?: Record<string, JsonValue>
+    }
+  | {
+      id: string
+      type: "model-switched"
+      model: { id: string; providerID: string; variant?: string }
+      time: { created: number }
+      metadata?: Record<string, JsonValue>
+      previous?: { id: string; providerID: string; variant?: string }
+    }
+  | {
+      id: string
+      type: "synthetic"
+      text: string
+      description?: string
+      time: { created: number }
+      metadata?: Record<string, JsonValue>
+    }
   | { id: string; type: "system"; text: string; time: { created: number }; metadata?: Record<string, JsonValue> }
-  | { id: string; type: "skill"; skill: string; name: string; text: string; time: { created: number }; metadata?: Record<string, JsonValue> }
-  | { id: string; type: "compaction"; status: "running" | "completed" | "failed"; reason: "auto" | "manual"; summary: string; recent: string; time: { created: number }; metadata?: Record<string, JsonValue>; error?: { type: string; message: string } }
+  | {
+      id: string
+      type: "skill"
+      skill: string
+      name: string
+      text: string
+      time: { created: number }
+      metadata?: Record<string, JsonValue>
+    }
+  | {
+      id: string
+      type: "compaction"
+      status: "running" | "completed" | "failed"
+      reason: "auto" | "manual"
+      summary: string
+      recent: string
+      time: { created: number }
+      metadata?: Record<string, JsonValue>
+      error?: { type: string; message: string }
+    }
+)
 
 export type SessionPendingMessage =
-  | { type: "user"; data: { text: string; files?: SessionMessageUser["files"]; agents?: SessionMessageUser["agents"]; metadata?: Record<string, JsonValue> } }
+  | {
+      type: "user"
+      data: {
+        text: string
+        files?: SessionMessageUser["files"]
+        agents?: SessionMessageUser["agents"]
+        metadata?: Record<string, JsonValue>
+      }
+    }
   | { type: "synthetic"; data: { text: string; description?: string; metadata?: Record<string, JsonValue> } }
 
 export type SessionInfo = {

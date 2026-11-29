@@ -12,7 +12,11 @@ const emptyTokens = { input: 0, output: 0, reasoning: 0, cache: { read: 0, write
 const emptyModel: { id: string; providerID: string; variant?: string } = { id: "", providerID: "" }
 const decodeToolInput = Schema.decodeUnknownOption(Schema.UnknownFromJsonString)
 
-export function compareMessages(a: Pick<Message, "id" | "time">, b: Pick<Message, "id" | "time">) {
+export function compareMessages(
+  a: Pick<Message, "id" | "time"> & { seq?: number },
+  b: Pick<Message, "id" | "time"> & { seq?: number },
+) {
+  if (a.seq !== undefined && b.seq !== undefined) return a.seq - b.seq
   const left = messageKey(a)
   const right = messageKey(b)
   return left < right ? -1 : left > right ? 1 : 0
@@ -162,12 +166,12 @@ function shellPart(sessionID: string, message: SessionMessageShell): ToolPart {
       : {
           status: "completed",
           input,
-           output: typeof message.output === "string" ? message.output : message.output?.output ?? "",
+          output: typeof message.output === "string" ? message.output : (message.output?.output ?? ""),
           title: "Shell",
           metadata: {
             status: message.status,
             exit: message.exit,
-             truncated: typeof message.output === "string" ? undefined : message.output?.truncated,
+            truncated: typeof message.output === "string" ? undefined : message.output?.truncated,
           },
           time: { start, end: message.time.completed ?? start },
         }
@@ -335,9 +339,9 @@ function toolPart(sessionID: string, messageID: string, tool: SessionMessageAssi
               sessionID,
               messageID,
               type: "file",
-               mime: item.mime ?? "application/octet-stream",
-               filename: item.name ?? "attachment",
-               url: item.uri ?? "",
+              mime: item.mime ?? "application/octet-stream",
+              filename: item.name ?? "attachment",
+              url: item.uri ?? "",
             },
           ]
         : [],

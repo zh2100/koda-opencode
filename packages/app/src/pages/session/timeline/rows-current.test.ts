@@ -16,6 +16,86 @@ mock.module("@opencode-ai/session-ui/message-part", () => ({
 const { Timeline, TimelineRow } = await import("./rows")
 
 describe("current session timeline rows", () => {
+  test("shows a replayable terminal failure instead of thinking or retry, even while status catches up", () => {
+    const source = [
+      { id: "user", type: "user", text: "first question", time: { created: 1 } },
+      {
+        id: "failure",
+        type: "request-failed",
+        userMessageID: "user",
+        category: "credential-store-unavailable",
+        time: { created: 2 },
+      },
+    ] satisfies SessionMessageInfo[]
+    const normalized = normalizeSessionMessages("ses_1", source)
+    for (const status of ["busy", "retry", "idle"] as const) {
+      const result = Timeline.constructSessionMessageRows(
+        source,
+        (id) => normalized.messages.find((message) => message.id === id),
+        (id) => normalized.parts.get(id) ?? [],
+        true,
+        status,
+        true,
+        normalized.messages.filter((message) => message.role === "user"),
+      )
+      expect(result.rows.map((row) => row._tag)).toEqual(["UserMessage", "Error"])
+      expect(result.rows[1]).toMatchObject({ category: "credential-store-unavailable" })
+    }
+  })
+
+  test("renders saved edits at their own positions without requiring a parent on this page", () => {
+    const image = (id: string, seq: number) => ({
+      id,
+      seq,
+      type: "image-edit-result" as const,
+      sessionID: "ses_1",
+      editID: crypto.randomUUID(),
+      prompt: id,
+      source: { type: "edit" as const, id: crypto.randomUUID() },
+      time: { created: 1 },
+    })
+    const source = [
+      { id: "user", seq: 1, type: "user", text: "existing conversation", time: { created: 1 } },
+      {
+        id: "assistant",
+        seq: 2,
+        type: "assistant",
+        agent: "build",
+        model: { id: "m", providerID: "p" },
+        content: [{ type: "text", id: "text", text: "answer" }],
+        time: { created: 2, completed: 3 },
+      },
+      image("result_z", 3),
+      image("result_a", 4),
+    ] satisfies SessionMessageInfo[]
+    const normalized = normalizeSessionMessages("ses_1", source)
+    const result = Timeline.constructSessionMessageRows(
+      source,
+      (id) => normalized.messages.find((message) => message.id === id),
+      (id) => normalized.parts.get(id) ?? [],
+      true,
+      "idle",
+      true,
+      normalized.messages.filter((message) => message.role === "user"),
+    )
+    expect(result.rows.map(TimelineRow.key)).toEqual([
+      "user-message:user",
+      "assistant-part:user:assistant:text:0",
+      "image-edit-result:result_z",
+      "image-edit-result:result_a",
+    ])
+    expect(
+      Timeline.constructSessionMessageRows(
+        source.slice(2),
+        () => undefined,
+        () => [],
+        true,
+        "idle",
+        true,
+        [],
+      ).rows.map(TimelineRow.key),
+    ).toEqual(["image-edit-result:result_z", "image-edit-result:result_a"])
+  })
   test("derives turns and tagged rows from chronological current messages", () => {
     const source = [
       { id: "msg_1", type: "user", text: "first", time: { created: 1 } },
@@ -24,7 +104,7 @@ describe("current session timeline rows", () => {
         type: "assistant",
         agent: "build",
         model: { id: "model", providerID: "provider" },
-         content: [{ id: "part_2", type: "text", text: "answer" }],
+        content: [{ id: "part_2", type: "text", text: "answer" }],
         finish: "stop",
         time: { created: 2, completed: 3 },
       },
@@ -34,7 +114,7 @@ describe("current session timeline rows", () => {
         type: "assistant",
         agent: "build",
         model: { id: "model", providerID: "provider" },
-         content: [{ id: "part_4", type: "reasoning", text: "working" }],
+        content: [{ id: "part_4", type: "reasoning", text: "working" }],
         time: { created: 5 },
       },
     ] satisfies SessionMessageInfo[]
@@ -104,7 +184,7 @@ describe("current session timeline rows", () => {
         type: "assistant",
         agent: "build",
         model: { id: "model", providerID: "provider" },
-         content: [{ id: "part_assistant_1", type: "text", text: "first answer" }],
+        content: [{ id: "part_assistant_1", type: "text", text: "first answer" }],
         time: { created: 2, completed: 3 },
       },
       { id: "msg_user_2", type: "user", text: "second question", time: { created: 4 } },
@@ -113,7 +193,7 @@ describe("current session timeline rows", () => {
         type: "assistant",
         agent: "build",
         model: { id: "model", providerID: "provider" },
-         content: [{ id: "part_assistant_2", type: "text", text: "second answer" }],
+        content: [{ id: "part_assistant_2", type: "text", text: "second answer" }],
         time: { created: 5, completed: 6 },
       },
     ] satisfies SessionMessageInfo[]
@@ -147,15 +227,15 @@ describe("current session timeline rows", () => {
     const optimistic: Extract<Message, { role: "user" }> = {
       id: "msg_a",
       sessionID: "ses_1",
-       role: "user" as const,
+      role: "user" as const,
       time: { created: 2 },
       agent: "build",
-         model: { modelID: "model", providerID: "provider" },
+      model: { modelID: "model", providerID: "provider" },
     }
     const result = Timeline.constructSessionMessageRows(
       source,
       (messageID) =>
-         messageID === optimistic.id ? optimistic : normalized.messages.find((message) => message.id === messageID),
+        messageID === optimistic.id ? optimistic : normalized.messages.find((message) => message.id === messageID),
       () => [],
       true,
       "busy",
@@ -189,7 +269,7 @@ describe("current session timeline rows", () => {
         type: "assistant",
         agent: "build",
         model: { id: "model", providerID: "provider" },
-         content: [{ id: "part_recovery", type: "text", text: "streaming again" }],
+        content: [{ id: "part_recovery", type: "text", text: "streaming again" }],
         time: { created: 4 },
       },
     ] satisfies SessionMessageInfo[]
@@ -212,17 +292,27 @@ describe("current session timeline rows", () => {
   test("tracks the reply before its first token without borrowing a queued user's row", () => {
     const user = { id: "u1", type: "user", text: "hello", time: { created: 1 } } as const
     const assistant = {
-      id: "a1", type: "assistant", agent: "build", model: { id: "m", providerID: "p" },
-      content: [], time: { created: 2 },
+      id: "a1",
+      type: "assistant",
+      agent: "build",
+      model: { id: "m", providerID: "p" },
+      content: [],
+      time: { created: 2 },
     } satisfies SessionMessageInfo
     const queued = { ...user, id: "u2", time: { created: 3 } }
     const project = (reply: SessionMessageInfo, status: "busy" | "idle" | "retry", waiting = false) => {
       const source = [user, reply]
       const normalized = normalizeSessionMessages("s", [...source, queued])
-      return Timeline.constructSessionMessageRows(source, id => normalized.messages.find(m => m.id === id),
-        id => normalized.parts.get(id) ?? [], true, status, true,
-        normalized.messages.filter(m => m.role === "user"), waiting).rows.flatMap(row =>
-          row._tag === "TaskStatus" ? [[row.userMessageID, row.state]] : [])
+      return Timeline.constructSessionMessageRows(
+        source,
+        (id) => normalized.messages.find((m) => m.id === id),
+        (id) => normalized.parts.get(id) ?? [],
+        true,
+        status,
+        true,
+        normalized.messages.filter((m) => m.role === "user"),
+        waiting,
+      ).rows.flatMap((row) => (row._tag === "TaskStatus" ? [[row.userMessageID, row.state]] : []))
     }
     expect(project(assistant, "busy")).toEqual([["u1", "running"]])
     expect(project(assistant, "busy", true)).toEqual([])

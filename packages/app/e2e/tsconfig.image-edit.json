@@ -1,5 +1,10 @@
 {
   "extends": "./tsconfig.json",
   "compilerOptions": { "composite": false, "emitDeclarationOnly": false },
-  "include": ["./regression/masked-image-edit.spec.ts", "./utils/**/*.ts"]
+  "include": [
+    "./regression/masked-image-edit.spec.ts",
+    "./regression/masked-image-edit-live.spec.ts",
+    "./performance/image-edit/decode-cache/*.ts",
+    "./utils/**/*.ts"
+  ]
 }

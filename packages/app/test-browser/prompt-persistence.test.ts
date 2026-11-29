@@ -4,7 +4,7 @@ import { createEffect, createRoot } from "solid-js"
 import type { Platform } from "@/context/platform"
 import { createPromptReady, createPromptSession } from "@/context/prompt-state"
 import { ServerScope } from "@/utils/server-scope"
-import { createDraftStore } from "@/utils/draft-store"
+import { blobDataUrl, createDraftStore } from "@/utils/draft-store"
 
 let read: ((value: string | null) => void) | undefined
 
@@ -65,7 +65,7 @@ describe("prompt persistence", () => {
   })
 })
 
-test("moves legacy image data URLs into blobs and hydrates object URLs", async () => {
+test("moves legacy image data URLs into blobs without hydrating display URLs", async () => {
   const documents = new Map<string, string>()
   const blobs = new Map<string, Blob>()
   const store = createDraftStore({
@@ -82,9 +82,10 @@ test("moves legacy image data URLs into blobs and hydrates object URLs", async (
 
   await store.setItem("prompt", JSON.stringify({ prompt: [{ type: "image", dataUrl: "data:image/png;base64,YQ==" }] }))
   expect(documents.get("prompt")).not.toContain("dataUrl")
-  const value = JSON.parse((await store.getItem("prompt"))!)
+  const value = JSON.parse((await store.getItem("prompt")) ?? "null")
   expect(value.prompt[0].blob.id).toBe("1")
-  expect(value.prompt[0].blob.url).toStartWith("blob:")
+  expect(value.prompt[0].blob.url).toBe("")
+  expect(await blobDataUrl(value.prompt[0].blob, "image/png", store)).toBe("data:image/png;base64,YQ==")
 })
 
 test("does not let delayed blob migration overwrite a newer draft", async () => {

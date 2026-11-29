@@ -1,6 +1,16 @@
 import { DESKTOP_NATIVE_ENGLISH } from "./desktop-native"
 
 export const dict = {
+  "session.requestFailure.startup-failed": "Session initialization failed. No provider request was sent.",
+  "session.requestFailure.startup-timeout": "Session initialization timed out. No provider request was sent.",
+  "session.requestFailure.model-unavailable": "The selected model is unavailable. No provider request was sent.",
+  "session.requestFailure.model-not-selected": "No model is available. No provider request was sent.",
+  "session.requestFailure.credential": "The provider credentials could not be resolved. No provider request was sent.",
+  "session.requestFailure.credential-missing": "The provider key is missing. No provider request was sent.",
+  "session.requestFailure.credential-store-unavailable":
+    "The credential store is unavailable. No provider request was sent.",
+  "session.requestFailure.configuration":
+    "The model configuration could not be initialized. No provider request was sent.",
   ...DESKTOP_NATIVE_ENGLISH,
   "command.category.suggested": "Suggested",
   "command.category.view": "View",
@@ -1203,6 +1213,10 @@ export const dict = {
   "imageEdit.moveTools": "Move drawing tools",
   "imageEdit.moveView": "Move viewing controls",
   "imageEdit.title": "Edit image",
+  "imageEdit.published": "Image added to the original session",
+  "imageEdit.generated": "Image generated. It has not been added to a session.",
+  "imageEdit.readFailed": "Could not load the saved image. Reloading will not generate another image.",
+  "imageEdit.reload": "Reload saved image",
   "imageEdit.original": "Original",
   "imageEdit.version": "Edit {{number}}",
   "imageEdit.download": "Download image",
@@ -1217,8 +1231,10 @@ export const dict = {
   "imageEdit.brushSize": "Brush size (source pixels)",
   "imageEdit.pixels": "{{number}} px",
   "imageEdit.undo": "Undo last stroke",
-  "imageEdit.maskHint": "Colored areas will be edited. The eraser protects areas again. Rectangles and ellipses select their filled interiors.",
-  "imageEdit.arrowHint": "This arrow selects only its covered pixels; it is not a direction instruction. Describe the intended change below.",
+  "imageEdit.maskHint":
+    "Colored areas will be edited. The eraser protects areas again. Rectangles and ellipses select their filled interiors.",
+  "imageEdit.arrowHint":
+    "This arrow selects only its covered pixels; it is not a direction instruction. Describe the intended change below.",
   "imageEdit.zoom": "Zoom",
   "imageEdit.zoomPercent": "{{number}}%",
   "imageEdit.zoomOut": "Zoom out",
@@ -1227,7 +1243,8 @@ export const dict = {
   "imageEdit.clear": "Clear selection",
   "imageEdit.prompt": "What should change in the selected area?",
   "imageEdit.review": "Review request",
-  "imageEdit.consent": "This sends the selected image, mask, and instructions to the provider below and may incur charges. The result is saved separately from the original.",
+  "imageEdit.consent":
+    "This sends the selected image, mask, and instructions to the provider below and may incur charges. The result is saved separately from the original.",
   "imageEdit.unavailable": "No compatible masked image editor is configured on this server.",
   "imageEdit.refreshTarget": "Check available editor",
   "imageEdit.status.loading": "Checking image models…",
@@ -1238,12 +1255,15 @@ export const dict = {
   "imageEdit.generation.disabled": "Image generation is turned off.",
   "imageEdit.generation.unavailable": "The selected model or its connection is unavailable.",
   "imageEdit.generation.unknown": "Mask support has not been verified for this provider and model.",
-  "imageEdit.generation.documented": "OpenAI documents mask support for this model. No request was sent to verify access.",
+  "imageEdit.generation.documented":
+    "OpenAI documents mask support for this model. No request was sent to verify access.",
   "imageEdit.generation.failed": "Could not check the generation model on this server.",
-  "imageEdit.generation.compatible": "This model supports masks through the Images API. This relay's support and access are unverified; only your confirmed edit sends a request that may be billed.",
+  "imageEdit.generation.compatible":
+    "This model supports masks through the Images API. This relay's support and access are unverified; only your confirmed edit sends a request that may be billed.",
   "imageEdit.generation.unsupported": "The selected model or API is not supported by this masked image editor.",
   "imageEdit.editor.automatic": "Automatically using the model from image generation settings:",
-  "imageEdit.editor.notDetected": "No compatible masked editor was detected for the selected image generation settings.",
+  "imageEdit.editor.notDetected":
+    "No compatible masked editor was detected for the selected image generation settings.",
   "imageEdit.editor.unconfigured": "No separate masked editor is configured on this server.",
   "imageEdit.editor.unavailable": "The configured masked editor is unavailable:",
   "imageEdit.editor.configured": "Configured masked editor:",
@@ -1254,12 +1274,14 @@ export const dict = {
   "imageEdit.cancel": "Cancel request",
   "imageEdit.back": "Back to editing",
   "imageEdit.error.prepare": "Could not prepare this image or mask. No request was sent.",
-  "imageEdit.error.dispatch": "No verified result was received. The provider may have charged for this request. Checking the same request will not send it again.",
+  "imageEdit.error.dispatch":
+    "No verified result was received. The provider may have charged for this request. Checking the same request will not send it again.",
   "imageEdit.error.cancelled": "Request cancelled locally. The provider may still finish or charge for it.",
   "settings.imageGeneration.description":
     "Choose an image model for this server's image_generation tool without changing the conversation model. Project configuration can override these server defaults.",
   "settings.imageGeneration.enabled": "Enable the image generation tool",
-  "settings.imageGeneration.automatic": "V2: automatically generate missing illustrations for a task (may incur charges)",
+  "settings.imageGeneration.automatic":
+    "V2: automatically generate missing illustrations for a task (may incur charges)",
   "settings.imageGeneration.limit": "Requests per task before asking (1–10; not a monetary limit)",
   "settings.imageGeneration.catalog": "Connected models",
   "settings.imageGeneration.manual": "Enter a model ID manually",

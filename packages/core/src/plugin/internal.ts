@@ -3,7 +3,7 @@ export * as PluginInternal from "./internal"
 import { makeLocationNode } from "../effect/app-node"
 import { httpClient } from "../effect/app-node-platform"
 import type { PluginContext } from "@opencode-ai/plugin/v2/effect"
-import { Effect, Layer, Scope } from "effect"
+import { Effect, Exit, Layer, Scope } from "effect"
 import { AgentV2 } from "../agent"
 import { Catalog } from "../catalog"
 import { CommandV2 } from "../command"
@@ -31,6 +31,7 @@ import { AgentPlugin } from "./agent"
 import { CommandPlugin } from "./command"
 import { SkillPlugin } from "./skill"
 import { VariantPlugin } from "./variant"
+import { PluginStartup } from "./startup"
 
 export type Requirements =
   | AgentV2.Service
@@ -76,6 +77,7 @@ const layer = Layer.effectDiscard(
     const skill = yield* SkillV2.Service
     const reference = yield* Reference.Service
     const relay = yield* RelayCatalog.Service
+    const startup = yield* PluginStartup.Service
     const add = <R>(input: Plugin<R>) => {
       const loaded = {
         id: input.id,
@@ -120,11 +122,26 @@ const layer = Layer.effectDiscard(
         yield* add(ConfigExternalPlugin.Plugin)
         yield* add(VariantPlugin.Plugin)
       }),
-    ).pipe(Effect.withSpan("PluginInternal.boot"), Effect.forkScoped({ startImmediately: true }))
+    ).pipe(
+      Effect.onExit((exit) =>
+        startup
+          .complete(exit)
+          .pipe(
+            Effect.andThen(
+              Effect.logDebug("Location plugin initialization completed").pipe(
+                Effect.annotateLogs({ stage: "startup", outcome: Exit.isSuccess(exit) ? "ready" : "startup-failed" }),
+              ),
+            ),
+          ),
+      ),
+      Effect.withSpan("PluginInternal.boot"),
+      Effect.forkScoped({ startImmediately: true }),
+    )
   }),
 )
 
 export const locationLayer = layer.pipe(
+  Layer.provideMerge(PluginStartup.layer),
   Layer.provideMerge(Config.locationLayer),
   Layer.provideMerge(FetchHttpClient.layer),
 )
@@ -133,6 +150,7 @@ export const node = makeLocationNode({
   name: "plugin-internal",
   layer,
   deps: [
+    PluginStartup.node,
     Catalog.node,
     CommandV2.node,
     PluginV2.node,

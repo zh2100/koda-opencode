@@ -3,6 +3,7 @@ export * as ImageEdit from "./image-edit"
 import { Schema } from "effect"
 import { SessionID } from "./session-id"
 import { SessionMessage } from "./session-message"
+import { optional } from "./schema"
 
 export const MaxImageChars = 8 * 1024 * 1024
 const ID = Schema.String.check(Schema.isUUID())
@@ -21,14 +22,28 @@ export const Target = Schema.Struct({
 export type Target = typeof Target.Type
 
 export const Status = Schema.Struct({
+  appendResults: Schema.Literal(true).pipe(optional),
   generation: Schema.Struct({
     model: Schema.optional(Model),
-    state: Schema.Literals(["unconfigured", "disabled", "unavailable", "unknown", "documented", "compatible", "unsupported", "failed"]),
+    state: Schema.Literals([
+      "unconfigured",
+      "disabled",
+      "unavailable",
+      "unknown",
+      "documented",
+      "compatible",
+      "unsupported",
+      "failed",
+    ]),
   }),
   editor: Schema.Union([
     Schema.Struct({ state: Schema.Literal("unconfigured") }),
     Schema.Struct({ state: Schema.Literal("unavailable"), model: Model }),
-    Schema.Struct({ state: Schema.Literal("configured"), target: Target, source: Schema.optional(Schema.Literals(["generation", "explicit"])) }),
+    Schema.Struct({
+      state: Schema.Literal("configured"),
+      target: Target,
+      source: Schema.optional(Schema.Literals(["generation", "explicit"])),
+    }),
   ]),
 })
 export type Status = typeof Status.Type
@@ -66,5 +81,15 @@ export const Result = Schema.Struct({
   id: ID,
   mime: Schema.String,
   data: Schema.String,
+  messageID: SessionMessage.ID.pipe(optional),
 })
 export type Result = typeof Result.Type
+
+export const Lookup = Schema.Struct({ id: ID, scope: Scope })
+export type Lookup = typeof Lookup.Type
+export const Receipt = Schema.Struct({
+  id: ID,
+  state: Schema.Literals(["unknown", "failed", "generated", "published"]),
+  result: Result.pipe(optional),
+})
+export type Receipt = typeof Receipt.Type

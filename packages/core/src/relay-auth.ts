@@ -17,6 +17,17 @@ import { createHmac, randomBytes, randomUUID } from "crypto"
 
 export class AuthError extends Schema.TaggedErrorClass<AuthError>()("Relay.AuthError", {
   info: RelayError.Info,
+  stage: Schema.optional(
+    Schema.Literals([
+      "auth-lock",
+      "preparing-recovery",
+      "auth-config",
+      "receipt-key",
+      "secret-lock",
+      "system-secret",
+      "file-fallback",
+    ]),
+  ),
 }) {}
 
 const EntityID = Schema.String.check(Schema.isPattern(/^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/))
@@ -121,8 +132,9 @@ export class Service extends Context.Service<Service, Interface>()("@opencode/Re
 // Service-scoped evidence is bounded; durable creation receipts have their own limit.
 export const ReplayLimit = Context.Reference<number>("@opencode/RelayAuth/ReplayLimit", { defaultValue: () => 1024 })
 
-const fail = (code: RelayError.Code, retryable = false, details?: string) =>
+const fail = (code: RelayError.Code, retryable = false, details?: string, stage?: AuthError["stage"]) =>
   new AuthError({
+    ...(stage ? { stage } : {}),
     info: RelayError.Info.make({
       code,
       retryable,
@@ -153,7 +165,7 @@ const layer = Layer.effect(
     const read = Effect.fn("RelayAuth.read")(function* () {
       const data = yield* fs.readJson(file).pipe(
         Effect.catchReason("PlatformError", "NotFound", () => Effect.succeed(empty())),
-        Effect.mapError(() => fail("SECRET_STORE_UNAVAILABLE", true)),
+        Effect.mapError(() => fail("SECRET_STORE_UNAVAILABLE", true, undefined, "auth-config")),
       )
       try {
         const stored = decode(data)
@@ -161,15 +173,16 @@ const layer = Layer.effect(
           ...Object.fromEntries(Object.entries(stored.vendors).map(([id, vendor]) => [id, { ...vendor }])),
         }
         const identities = Object.values(vendors).flatMap((vendor) => (vendor.entityId ? [vendor.entityId] : []))
-        if (new Set(identities).size !== identities.length) return yield* fail("SECRET_STORE_UNAVAILABLE", false)
+        if (new Set(identities).size !== identities.length)
+          return yield* fail("SECRET_STORE_UNAVAILABLE", false, undefined, "auth-config")
         const receipts = stored.creationReceipts ?? []
         if (
           new Set(receipts.map((item) => item.operationId)).size !== receipts.length ||
           receipts.some((item) => !item.operationId || item.committedRevision > stored.revision)
         )
-          return yield* fail("SECRET_STORE_UNAVAILABLE", false)
+          return yield* fail("SECRET_STORE_UNAVAILABLE", false, undefined, "auth-config")
         if (initialized && Object.values(vendors).some((vendor) => !vendor.entityId))
-          return yield* fail("SECRET_STORE_UNAVAILABLE", false)
+          return yield* fail("SECRET_STORE_UNAVAILABLE", false, undefined, "auth-config")
         if (initialized && receipts.length) yield* receiptKey(true)
         return {
           unified: stored.unified,
@@ -181,7 +194,7 @@ const layer = Layer.effect(
           creationReceipts: stored.creationReceipts?.map((item) => ({ ...item })),
         } satisfies Draft
       } catch {
-        return yield* fail("SECRET_STORE_UNAVAILABLE", true)
+        return yield* fail("SECRET_STORE_UNAVAILABLE", true, undefined, "auth-config")
       }
     })
 
@@ -253,21 +266,21 @@ const layer = Layer.effect(
     const receiptKey = Effect.fn("RelayAuth.receiptKey")(function* (required: boolean) {
       const raw = yield* fs.readJson(receiptKeyFile).pipe(
         Effect.catchReason("PlatformError", "NotFound", () => Effect.succeed(undefined)),
-        Effect.mapError(() => fail("SECRET_STORE_UNAVAILABLE", true)),
+        Effect.mapError(() => fail("SECRET_STORE_UNAVAILABLE", true, undefined, "receipt-key")),
       )
       if (raw !== undefined) {
         return (yield* Schema.decodeUnknownEffect(ReceiptKey)(raw).pipe(
-          Effect.mapError(() => fail("SECRET_STORE_UNAVAILABLE", false)),
+          Effect.mapError(() => fail("SECRET_STORE_UNAVAILABLE", false, undefined, "receipt-key")),
         )).key
       }
-      if (required) return yield* fail("SECRET_STORE_UNAVAILABLE", false)
+      if (required) return yield* fail("SECRET_STORE_UNAVAILABLE", false, undefined, "receipt-key")
       const key = randomBytes(32).toString("hex")
       const temporary = `${receiptKeyFile}.${randomUUID()}.tmp`
       yield* fs.writeWithDirs(temporary, JSON.stringify({ version: 1, key }, null, 2), 0o600).pipe(
         SettledIO.drain,
         Effect.andThen(fs.rename(temporary, receiptKeyFile).pipe(SettledIO.drain)),
         SettledIO.ensuring(fs.remove(temporary, { force: true }).pipe(SettledIO.drain)),
-        Effect.mapError(() => fail("SECRET_STORE_UNAVAILABLE", true)),
+        Effect.mapError(() => fail("SECRET_STORE_UNAVAILABLE", true, undefined, "receipt-key")),
       )
       return key
     })
@@ -288,7 +301,9 @@ const layer = Layer.effect(
 
     const getSecret = Effect.fn("RelayAuth.getSecret")(function* (ref: string | undefined) {
       if (!ref) return
-      return yield* secrets.get(ref).pipe(Effect.mapError(() => fail("SECRET_STORE_UNAVAILABLE", true)))
+      return yield* secrets
+        .get(ref)
+        .pipe(Effect.mapError((error) => fail("SECRET_STORE_UNAVAILABLE", true, error.reason, error.stage)))
     })
 
     const replayLimit = yield* ReplayLimit
@@ -425,7 +440,10 @@ const layer = Layer.effect(
       if (!refs.length) return
       const active = usedRefs(yield* read())
       for (const ref of refs) if (!active.has(ref)) yield* removeSecret(ref)
-      yield* fs.remove(preparingFile).pipe(SettledIO.drain, Effect.mapError(() => fail("SECRET_STORE_UNAVAILABLE", true)))
+      yield* fs.remove(preparingFile).pipe(
+        SettledIO.drain,
+        Effect.mapError(() => fail("SECRET_STORE_UNAVAILABLE", true)),
+      )
     })
 
     const replaceSecret = Effect.fn("RelayAuth.replaceSecret")(function* (previous: string | undefined, key: string) {
@@ -455,21 +473,27 @@ const layer = Layer.effect(
                     "SECRET_STORE_UNAVAILABLE",
                     true,
                     error._tag === "LockTimeoutError" ? error.diagnosis?.reason : undefined,
+                    "auth-lock",
                   ),
                 ),
               )
             // Staging names belong to the writer protected by this lock.
             const files = yield* fs
               .readDirectory(data)
-              .pipe(Effect.mapError(() => fail("SECRET_STORE_UNAVAILABLE", true)))
+              .pipe(Effect.mapError(() => fail("SECRET_STORE_UNAVAILABLE", true, undefined, "preparing-recovery")))
             for (const name of files.filter((name) =>
               /^relay-auth(?:-preparing)?\.json\.[0-9a-f]{40}\.(?:tmp|next)$/.test(name),
             )) {
-              yield* fs
-                .remove(path.join(data, name))
-                .pipe(SettledIO.drain, Effect.mapError(() => fail("SECRET_STORE_UNAVAILABLE", true)))
+              yield* fs.remove(path.join(data, name)).pipe(
+                SettledIO.drain,
+                Effect.mapError(() => fail("SECRET_STORE_UNAVAILABLE", true, undefined, "preparing-recovery")),
+              )
             }
-            yield* recoverPreparing
+            yield* recoverPreparing.pipe(
+              Effect.mapError(
+                (error) => new AuthError({ info: error.info, stage: error.stage ?? "preparing-recovery" }),
+              ),
+            )
             return yield* effect.pipe(SettledIO.ensuring(recoverPreparing))
           }),
         ),
@@ -645,9 +669,7 @@ const layer = Layer.effect(
               stored,
               created ? [created.previous] : [],
               command && input.operationId ? () => remember(input.operationId!, command) : undefined,
-            ).pipe(
-              Effect.map((state) => (operationReceipt ? { ...state, operationReceipt } : state)),
-            )
+            ).pipe(Effect.map((state) => (operationReceipt ? { ...state, operationReceipt } : state)))
           }),
         ),
       ),
@@ -704,9 +726,10 @@ const layer = Layer.effect(
               stored,
               [previous],
               operationId
-                ? () => entityId !== undefined
-                  ? void deletedCommands.set(operationId, command)
-                  : remember(operationId, command)
+                ? () =>
+                    entityId !== undefined
+                      ? void deletedCommands.set(operationId, command)
+                      : remember(operationId, command)
                 : undefined,
             )
           }),

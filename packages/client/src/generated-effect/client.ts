@@ -685,19 +685,31 @@ type Endpoint12_1Input = { readonly location?: Endpoint12_1Request["query"]["loc
 const Endpoint12_1 = (raw: RawClient["server.imageEdit"]) => (input?: Endpoint12_1Input) =>
   raw["imageEdit.status"]({ query: { location: input?.["location"] } }).pipe(Effect.mapError(mapClientError))
 
-type Endpoint12_2Request = Parameters<RawClient["server.imageEdit"]["imageEdit.submit"]>[0]
+type Endpoint12_2Request = Parameters<RawClient["server.imageEdit"]["imageEdit.receipt"]>[0]
 type Endpoint12_2Input = {
   readonly location?: Endpoint12_2Request["query"]["location"]
-  readonly id: Endpoint12_2Request["payload"]["id"]
-  readonly scope: Endpoint12_2Request["payload"]["scope"]
-  readonly source: Endpoint12_2Request["payload"]["source"]
-  readonly target: Endpoint12_2Request["payload"]["target"]
-  readonly confirmed: Endpoint12_2Request["payload"]["confirmed"]
-  readonly reconcile?: Endpoint12_2Request["payload"]["reconcile"]
-  readonly mask: Endpoint12_2Request["payload"]["mask"]
-  readonly prompt: Endpoint12_2Request["payload"]["prompt"]
+  readonly id: Endpoint12_2Request["query"]["id"]
+  readonly scopeType: Endpoint12_2Request["query"]["scopeType"]
+  readonly scopeID: Endpoint12_2Request["query"]["scopeID"]
 }
 const Endpoint12_2 = (raw: RawClient["server.imageEdit"]) => (input: Endpoint12_2Input) =>
+  raw["imageEdit.receipt"]({
+    query: { location: input["location"], id: input["id"], scopeType: input["scopeType"], scopeID: input["scopeID"] },
+  }).pipe(Effect.mapError(mapClientError))
+
+type Endpoint12_3Request = Parameters<RawClient["server.imageEdit"]["imageEdit.submit"]>[0]
+type Endpoint12_3Input = {
+  readonly location?: Endpoint12_3Request["query"]["location"]
+  readonly id: Endpoint12_3Request["payload"]["id"]
+  readonly scope: Endpoint12_3Request["payload"]["scope"]
+  readonly source: Endpoint12_3Request["payload"]["source"]
+  readonly target: Endpoint12_3Request["payload"]["target"]
+  readonly confirmed: Endpoint12_3Request["payload"]["confirmed"]
+  readonly reconcile?: Endpoint12_3Request["payload"]["reconcile"]
+  readonly mask: Endpoint12_3Request["payload"]["mask"]
+  readonly prompt: Endpoint12_3Request["payload"]["prompt"]
+}
+const Endpoint12_3 = (raw: RawClient["server.imageEdit"]) => (input: Endpoint12_3Input) =>
   raw["imageEdit.submit"]({
     query: { location: input["location"] },
     payload: {
@@ -715,7 +727,8 @@ const Endpoint12_2 = (raw: RawClient["server.imageEdit"]) => (input: Endpoint12_
 const adaptGroup12 = (raw: RawClient["server.imageEdit"]) => ({
   target: Endpoint12_0(raw),
   status: Endpoint12_1(raw),
-  submit: Endpoint12_2(raw),
+  receipt: Endpoint12_2(raw),
+  submit: Endpoint12_3(raw),
 })
 
 type Endpoint13_0Request = Parameters<RawClient["server.permission"]["permission.request.list"]>[0]

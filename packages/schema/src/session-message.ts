@@ -23,9 +23,24 @@ export const UnknownError = Schema.Struct({
 
 const Base = {
   id: ID,
+  seq: Schema.Int.pipe(optional),
   metadata: Schema.Record(Schema.String, Schema.Unknown).pipe(optional),
   time: Schema.Struct({ created: DateTimeUtcFromMillis }),
 }
+
+export interface ImageEditResult extends Schema.Schema.Type<typeof ImageEditResult> {}
+export const ImageEditResult = Schema.Struct({
+  ...Base,
+  type: Schema.Literal("image-edit-result"),
+  sessionID: SessionID,
+  editID: Schema.String.check(Schema.isUUID()),
+  prompt: Schema.String,
+  source: Schema.Union([
+    Schema.Struct({ type: Schema.Literal("upload"), digest: Schema.String }),
+    Schema.Struct({ type: Schema.Literal("generated"), messageID: ID, callID: Schema.String, digest: Schema.String }),
+    Schema.Struct({ type: Schema.Literal("edit"), id: Schema.String.check(Schema.isUUID()) }),
+  ]),
+}).annotate({ identifier: "Session.Message.ImageEditResult" })
 
 export interface AgentSwitched extends Schema.Schema.Type<typeof AgentSwitched> {}
 export const AgentSwitched = Schema.Struct({
@@ -49,6 +64,24 @@ export const User = Schema.Struct({
   agents: Prompt.fields.agents,
   type: Schema.Literal("user"),
 }).annotate({ identifier: "Session.Message.User" })
+
+export const RequestFailureCategory = Schema.Literals([
+  "startup-failed",
+  "startup-timeout",
+  "model-unavailable",
+  "model-not-selected",
+  "credential",
+  "credential-missing",
+  "credential-store-unavailable",
+  "configuration",
+])
+export interface RequestFailed extends Schema.Schema.Type<typeof RequestFailed> {}
+export const RequestFailed = Schema.Struct({
+  ...Base,
+  type: Schema.Literal("request-failed"),
+  userMessageID: ID,
+  category: RequestFailureCategory,
+}).annotate({ identifier: "Session.Message.RequestFailed" })
 
 export interface Synthetic extends Schema.Schema.Type<typeof Synthetic> {}
 export const Synthetic = Schema.Struct({
@@ -198,6 +231,8 @@ export const Compaction = Schema.Struct({
 }).annotate({ identifier: "Session.Message.Compaction" })
 
 export const Message = Schema.Union([
+  RequestFailed,
+  ImageEditResult,
   AgentSwitched,
   ModelSwitched,
   User,
@@ -209,5 +244,15 @@ export const Message = Schema.Union([
 ])
   .pipe(Schema.toTaggedUnion("type"))
   .annotate({ identifier: "Session.Message" })
-export type Message = AgentSwitched | ModelSwitched | User | Synthetic | System | Shell | Assistant | Compaction
+export type Message =
+  | RequestFailed
+  | ImageEditResult
+  | AgentSwitched
+  | ModelSwitched
+  | User
+  | Synthetic
+  | System
+  | Shell
+  | Assistant
+  | Compaction
 export type Type = Message["type"]

@@ -1,3 +1,4 @@
+import { checkPDFBody } from "../../protocols/utils/pdf"
 import { Effect, Stream } from "effect"
 import { Headers, HttpClientRequest, HttpClientResponse } from "effect/unstable/http"
 import { Auth } from "../auth"
@@ -92,6 +93,7 @@ export const jsonRequestParts = <Body>(input: JsonRequestInput<Body>) =>
       input.request.http?.query,
     )
     const body = yield* bodyWithOverlay(input.body, input.request, input.encodeBody)
+    yield* checkPDFBody(input.request, body.bodyText)
     const headers = yield* Auth.toEffect(input.auth)({
       request: input.request,
       method: "POST",
@@ -149,11 +151,7 @@ export const httpJson = <Body, Frame>(input: HttpJsonInput<Body, Frame>): HttpJs
     ),
 })
 
-const streamReadMessage = (
-  request: LLMRequest,
-  response: HttpClientResponse.HttpClientResponse,
-  error: unknown,
-) => {
+const streamReadMessage = (request: LLMRequest, response: HttpClientResponse.HttpClientResponse, error: unknown) => {
   const route = `${request.model.provider}/${request.model.route.id}`
   const contentType = response.headers["content-type"]
   const requestID = response.headers["x-request-id"] ?? response.headers["request-id"]

@@ -15,6 +15,7 @@ import { ModelV2 } from "../../model"
 import { ProviderV2 } from "../../provider"
 import { RelayAuth } from "../../relay-auth"
 import { RelayCatalog } from "../../relay-catalog"
+import { PluginStartup } from "../../plugin/startup"
 import { Relay } from "@opencode-ai/schema/relay"
 import { SessionSchema } from "../schema"
 
@@ -68,6 +69,8 @@ export class UnsupportedApiError extends Schema.TaggedErrorClass<UnsupportedApiE
 }
 
 export type Error =
+  | PluginStartup.StartupError
+  | RelayAuth.AuthError
   | ModelNotSelectedError
   | ModelUnavailableError
   | VariantUnavailableError
@@ -190,8 +193,10 @@ export const locationLayer = Layer.effect(
     const integrations = yield* Integration.Service
     const relay = yield* RelayAuth.Service
     const relayCatalog = yield* RelayCatalog.Service
+    const startup = yield* PluginStartup.Service
     return Service.of({
       resolve: Effect.fn("SessionRunnerModel.resolve")(function* (session) {
+        yield* startup.await
         // Location plugins populate and filter the catalog asynchronously during layer startup.
         const defaultModel = session.model ? undefined : yield* catalog.model.default()
         const selected = session.model
@@ -212,13 +217,7 @@ export const locationLayer = Layer.effect(
           selected.family &&
           relayCatalog.visible(selected.id)
         ) {
-          const credential = yield* relay
-            .resolve(Relay.VendorID.make(selected.family))
-            .pipe(
-              Effect.mapError(
-                () => new ModelUnavailableError({ providerID: selected.providerID, modelID: selected.id }),
-              ),
-            )
+          const credential = yield* relay.resolve(Relay.VendorID.make(selected.family))
           return yield* resolve(
             session,
             produce(selected, (draft) => {
@@ -247,5 +246,5 @@ export const locationLayer = Layer.effect(
 export const node = makeLocationNode({
   service: Service,
   layer: locationLayer,
-  deps: [Catalog.node, Integration.node, RelayAuth.node, RelayCatalog.node],
+  deps: [Catalog.node, Integration.node, RelayAuth.node, RelayCatalog.node, PluginStartup.node],
 })

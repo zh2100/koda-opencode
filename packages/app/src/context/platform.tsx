@@ -68,6 +68,13 @@ type PlatformBase = {
   /** Prompt drafts, history, and their blobs. */
   draftStore?: DraftStore
 
+  /** Pending picture-edit confirmations committed before desktop dispatch. */
+  imageEditReceipts?: {
+    list(scope: string): Promise<string[]>
+    add(scope: string, id: string): Promise<void>
+    remove(scope: string, id: string): Promise<void>
+  }
+
   /** Stable platform window identity for window-scoped persistence */
   windowID?: string
 

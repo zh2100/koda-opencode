@@ -109,6 +109,8 @@ import type {
   ImageEditTargetOutput,
   ImageEditStatusInput,
   ImageEditStatusOutput,
+  ImageEditReceiptInput,
+  ImageEditReceiptOutput,
   ImageEditSubmitInput,
   ImageEditSubmitOutput,
   PermissionsListRequestsInput,
@@ -1095,6 +1097,23 @@ export function make(options: ClientOptions) {
             query: { location: input?.["location"] },
             successStatus: 200,
             declaredStatuses: [401, 400],
+            empty: false,
+          },
+          requestOptions,
+        ),
+      receipt: (input: ImageEditReceiptInput, requestOptions?: RequestOptions) =>
+        request<ImageEditReceiptOutput>(
+          {
+            method: "GET",
+            path: `/api/image-edit/receipt`,
+            query: {
+              location: input["location"],
+              id: input["id"],
+              scopeType: input["scopeType"],
+              scopeID: input["scopeID"],
+            },
+            successStatus: 200,
+            declaredStatuses: [400, 401],
             empty: false,
           },
           requestOptions,

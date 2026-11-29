@@ -1,10 +1,15 @@
 import type { SnapshotFileDiff } from "@opencode-ai/sdk/v2"
 import type { PartGroup } from "@opencode-ai/session-ui/message-part"
 import { Data, Equal } from "effect"
+import type { SessionImageEditResult, SessionMessageInfo } from "@/utils/protocol-types"
 
 export type SummaryDiff = SnapshotFileDiff & { file: string }
 
 export namespace TimelineRow {
+  export class ImageEditResult extends Data.TaggedClass("ImageEditResult")<{
+    userMessageID: string
+    message: SessionImageEditResult
+  }> {}
   export class TurnGap extends Data.TaggedClass("TurnGap")<{
     userMessageID: string
   }> {}
@@ -35,6 +40,7 @@ export namespace TimelineRow {
   export class Error extends Data.TaggedClass("Error")<{
     userMessageID: string
     text: string
+    category?: Extract<SessionMessageInfo, { type: "request-failed" }>["category"]
   }> {}
   export class Retry extends Data.TaggedClass("Retry")<{
     userMessageID: string
@@ -45,6 +51,7 @@ export namespace TimelineRow {
   }> {}
 
   export type TimelineRow =
+    | ImageEditResult
     | TurnGap
     | CommentStrip
     | UserMessage
@@ -58,6 +65,8 @@ export namespace TimelineRow {
 
   export const key = (row: TimelineRow) => {
     switch (row._tag) {
+      case "ImageEditResult":
+        return `image-edit-result:${row.message.id}`
       case "TurnGap":
         return `turn-gap:${row.userMessageID}`
       case "CommentStrip":

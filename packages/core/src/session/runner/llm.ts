@@ -23,6 +23,7 @@ import { Location } from "../../location"
 import { ModelV2 } from "../../model"
 import { PermissionV2 } from "../../permission"
 import { ProviderV2 } from "../../provider"
+import { PluginStartup } from "../../plugin/startup"
 import { QuestionV2 } from "../../question"
 import { SystemContext } from "../../system-context/index"
 import { SystemContextRegistry } from "../../system-context/registry"
@@ -108,6 +109,7 @@ const layer = Layer.effect(
     const agents = yield* AgentV2.Service
     const tools = yield* ToolRegistry.Service
     const models = yield* SessionRunnerModel.Service
+    const startup = yield* PluginStartup.Service
     const store = yield* SessionStore.Service
     const location = yield* Location.Service
     const systemContext = yield* SystemContextRegistry.Service
@@ -232,6 +234,63 @@ const layer = Layer.effect(
       }).pipe(Effect.map(SystemContext.combine))
 
     type Inventory = { user: SessionMessage.ID; empty: boolean }
+    const promote = Effect.fn("SessionRunner.promote")(function* (
+      sessionID: SessionSchema.ID,
+      delivery: SessionInput.Delivery | undefined,
+      promoted: SessionMessage.ID[],
+    ) {
+      if (!delivery) return
+      const cutoff = yield* EventV2.latestSequence(db, sessionID)
+      if (delivery === "queue") yield* SessionInput.promoteNextQueued(db, events, sessionID, promoted)
+      yield* SessionInput.promoteSteers(db, events, sessionID, cutoff, promoted)
+    })
+    const failResolution = Effect.fn("SessionRunner.failResolution")(function* (
+      sessionID: SessionSchema.ID,
+      error: SessionRunnerModel.Error,
+    ) {
+      const category =
+        error instanceof PluginStartup.StartupError
+          ? error.category
+          : error instanceof SessionRunnerModel.ModelNotSelectedError
+            ? "model-not-selected"
+            : error instanceof SessionRunnerModel.ModelUnavailableError
+              ? "model-unavailable"
+              : error._tag === "Relay.AuthError"
+                ? error.info.code === "KEY_MISSING"
+                  ? "credential-missing"
+                  : error.info.code === "SECRET_STORE_UNAVAILABLE"
+                    ? "credential-store-unavailable"
+                    : "credential"
+                : error._tag === "Integration.Authorization"
+                  ? "credential"
+                  : "configuration"
+      const context = yield* getContext(sessionID)
+      const user = context.findLast((message) => message.type === "user")
+      if (!user || context.some((message) => message.type === "request-failed" && message.userMessageID === user.id))
+        return
+      yield* events.publish(SessionEvent.RequestFailed, {
+        sessionID,
+        messageID: SessionMessage.ID.create(),
+        userMessageID: user.id,
+        timestamp: yield* DateTime.now,
+        category,
+      })
+      yield* Effect.logWarning("Session request initialization failed").pipe(
+        Effect.annotateLogs({
+          sessionID,
+          category,
+          stage:
+            error._tag === "Relay.AuthError"
+              ? (error.stage ?? "auth-config")
+              : error instanceof PluginStartup.StartupError
+                ? "startup"
+                : error instanceof SessionRunnerModel.ModelUnavailableError ||
+                    error instanceof SessionRunnerModel.ModelNotSelectedError
+                  ? "catalog-lookup"
+                  : "model-configuration",
+        }),
+      )
+    })
     const runTurnAttempt = Effect.fn("SessionRunner.runTurn")(function* (
       sessionID: SessionSchema.ID,
       promotion: SessionInput.Delivery | undefined,
@@ -242,6 +301,11 @@ const layer = Layer.effect(
       const session = yield* getSession(sessionID)
       if (session.location.directory !== location.directory || session.location.workspaceID !== location.workspaceID)
         return yield* Effect.interrupt
+      yield* startup.await.pipe(
+        Effect.tapError((error) =>
+          promote(session.id, promotion, []).pipe(Effect.andThen(failResolution(session.id, error))),
+        ),
+      )
       const agent = yield* agents.select(session.agent)
       const initialized = yield* SessionContextEpoch.initialize(db, loadSystemContext(agent), session.id)
       const toolFibers = yield* FiberSet.make<void, ToolOutputStore.Error>()
@@ -251,33 +315,11 @@ const layer = Layer.effect(
       let emptyInventory = false
       const promotedMessages: SessionMessage.ID[] = []
       let currentStep = step
-      if (promotion) {
-        const cutoff = yield* EventV2.latestSequence(db, session.id)
-        let promoted = 0
-        if (promotion === "steer")
-          promoted = yield* SessionInput.promoteSteers(db, events, session.id, cutoff, promotedMessages)
-        if (promotion === "queue") {
-          promoted += Number(yield* SessionInput.promoteNextQueued(db, events, session.id, promotedMessages))
-          promoted += yield* SessionInput.promoteSteers(db, events, session.id, cutoff, promotedMessages)
-        }
-        if (promoted > 0) currentStep = 1
-      }
+      yield* promote(session.id, promotion, promotedMessages)
+      if (promotedMessages.length > 0) currentStep = 1
       const system =
         initialized ?? (yield* SessionContextEpoch.prepare(db, events, loadSystemContext(agent), session.id))
-      const model = yield* models.resolve(session).pipe(
-        Effect.tapError(() => {
-          if (!session.model) return Effect.void
-          // Resolution happens before the provider publisher exists. Persist a safe terminal
-          // failure here so an admitted prompt cannot remain visually unanswered forever.
-          return createLLMEventPublisher(events, {
-            sessionID: session.id,
-            agent: agent.id,
-            model: session.model,
-          }).failAssistant(
-            "The selected conversation model could not be initialized. Check its availability and provider connection. No provider request was sent for this turn.",
-          )
-        }),
-      )
+      const model = yield* models.resolve(session).pipe(Effect.tapError((error) => failResolution(session.id, error)))
       if (promotedMessages.length > 0)
         yield* title({
           session,
@@ -652,6 +694,13 @@ const layer = Layer.effect(
       const hasSteer = yield* SessionInput.hasPending(db, input.sessionID, "steer")
       const hasQueue = hasSteer ? false : yield* SessionInput.hasPending(db, input.sessionID, "queue")
       if (!input.force && !hasSteer && !hasQueue) return
+      // Late readiness or an idle explicit resume must not replay an already failed input.
+      if (!hasSteer && !hasQueue) {
+        const context = yield* getContext(input.sessionID)
+        const user = context.findLast((message) => message.type === "user")
+        if (user && context.some((message) => message.type === "request-failed" && message.userMessageID === user.id))
+          return
+      }
       yield* failInterruptedTools(input.sessionID)
       let promotion: SessionInput.Delivery | undefined = hasSteer ? "steer" : hasQueue ? "queue" : undefined
       let shouldRun = input.force || hasSteer || hasQueue
@@ -687,6 +736,7 @@ export const node = makeLocationNode({
     AgentV2.node,
     ToolRegistry.node,
     SessionRunnerModel.node,
+    PluginStartup.node,
     SessionStore.node,
     Location.node,
     SystemContextRegistry.node,

@@ -84,6 +84,10 @@ export function project(input: {
 
 export function assistant(error: LLMError) {
   switch (error.reason._tag) {
+    case "InvalidRequest":
+      return error.reason.parameter?.startsWith("attachment.")
+        ? "Local attachment validation failed. No provider request was sent for this turn."
+        : providerMessage
     case "RateLimit":
       return "Provider rate limit reached"
     case "Authentication":

@@ -1,9 +1,9 @@
 {
   "version": "7",
   "dialect": "sqlite",
-  "id": "c2763a97-83b4-48f6-8d86-9ac9f2811e17",
+  "id": "844dbf2e-ed84-4fcb-bbef-72b79663aa51",
   "prevIds": [
-    "6b97440a-3ac4-4e4a-824b-7f9315de4b7d"
+    "c2763a97-83b4-48f6-8d86-9ac9f2811e17"
   ],
   "ddl": [
     {
@@ -1375,6 +1375,36 @@
       "default": null,
       "generated": null,
       "name": "fingerprint",
+      "entityType": "columns",
+      "table": "masked_image_edit"
+    },
+    {
+      "type": "text",
+      "notNull": false,
+      "autoincrement": false,
+      "default": null,
+      "generated": null,
+      "name": "message",
+      "entityType": "columns",
+      "table": "masked_image_edit"
+    },
+    {
+      "type": "integer",
+      "notNull": true,
+      "autoincrement": false,
+      "default": "0",
+      "generated": null,
+      "name": "published",
+      "entityType": "columns",
+      "table": "masked_image_edit"
+    },
+    {
+      "type": "text",
+      "notNull": false,
+      "autoincrement": false,
+      "default": null,
+      "generated": null,
+      "name": "failure",
       "entityType": "columns",
       "table": "masked_image_edit"
     },

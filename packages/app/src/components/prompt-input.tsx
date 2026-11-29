@@ -1524,7 +1524,7 @@ export const PromptInput: Component<PromptInputProps> = (props) => {
         />
         <PromptImageAttachments
           attachments={imageAttachments()}
-          onOpen={(attachment) => openImageEditor({ src: attachment.blob.url, alt: attachment.filename, mime: attachment.mime })}
+          onOpen={(attachment) => openImageEditor({ src: attachment.blob.url, blob: attachment.blob, alt: attachment.filename, mime: attachment.mime })}
           onRemove={removeAttachment}
           removeLabel={language.t("prompt.attachment.remove")}
           fileLabel={language.t("ui.common.file")}

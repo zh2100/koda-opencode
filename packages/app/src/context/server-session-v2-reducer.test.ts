@@ -7,11 +7,67 @@ const event = (input: object) => input as OpenCodeEvent
 const base = { created: 1, location: { directory: "/repo" }, durable: { aggregateID: "ses_1", seq: 1, version: 1 } }
 
 describe("v2 session reducer", () => {
+  test("replays a safe request failure once without manufacturing an assistant or model", () => {
+    const reducer = createV2SessionReducer()
+    const normalized = adaptV2SessionEvent(
+      event({
+        ...base,
+        id: "evt_failure",
+        type: "session.next.request.failed",
+        data: {
+          sessionID: "ses_1",
+          timestamp: 2,
+          messageID: "msg_failure",
+          userMessageID: "msg_user",
+          category: "startup-timeout",
+        },
+      }),
+    )
+    if (!normalized) throw new Error("Request failure not recognized")
+    const first = reducer.reduce([], normalized)
+    if (!first) throw new Error("Request failure not projected")
+    expect(first.messages).toHaveLength(1)
+    expect(first.messages[0]).toMatchObject({
+      type: "request-failed",
+      id: "msg_failure",
+      userMessageID: "msg_user",
+      category: "startup-timeout",
+    })
+    expect(first.messages[0]).not.toHaveProperty("model")
+    expect(first.messages[0]).not.toHaveProperty("agent")
+    expect(reducer.reduce(first.messages, normalized)?.messages ?? first.messages).toEqual(first.messages)
+  })
+
+  test("merges replayed image results by stable message ID and retains durable order", () => {
+    const reducer = createV2SessionReducer()
+    const message = {
+      type: "image-edit-result" as const,
+      id: "msg_image",
+      sessionID: "ses_1",
+      editID: crypto.randomUUID(),
+      prompt: "edit",
+      source: { type: "upload" as const, digest: "0".repeat(64) },
+      time: { created: 1 },
+    }
+    const normalized = adaptV2SessionEvent(
+      event({
+        ...base,
+        id: "evt_image",
+        type: "session.next.image.edit.result",
+        data: { sessionID: "ses_1", timestamp: 1, message },
+      }),
+    )
+    if (!normalized) throw new Error("Image event not recognized")
+    const first = reducer.reduce([], normalized)
+    if (!first) throw new Error("Image event not projected")
+    expect(first.messages).toEqual([{ ...message, seq: 1 }])
+    expect(reducer.reduce(first.messages, normalized)?.messages ?? first.messages).toEqual(first.messages)
+  })
   test("projects promoted input and streaming assistant content", () => {
     const reducer = createV2SessionReducer()
     let messages: SessionMessageInfo[] = []
     const apply = (input: object) => {
-       const result = reducer.reduce(messages, adaptV2SessionEvent(event(input))!)
+      const result = reducer.reduce(messages, adaptV2SessionEvent(event(input))!)
       if (result) messages = result.messages
       return result
     }
@@ -74,7 +130,7 @@ describe("v2 session reducer", () => {
     const reducer = createV2SessionReducer()
     let messages: SessionMessageInfo[] = []
     const apply = (input: object) => {
-       const result = reducer.reduce(messages, adaptV2SessionEvent(event(input))!)
+      const result = reducer.reduce(messages, adaptV2SessionEvent(event(input))!)
       if (result) messages = result.messages
     }
 
@@ -144,12 +200,14 @@ describe("v2 session reducer", () => {
   test("requests hydration when promotion admission was missed", () => {
     const result = createV2SessionReducer().reduce(
       [],
-       adaptV2SessionEvent(event({
-        ...base,
-        id: "evt_promoted",
-        type: "session.input.promoted",
-        data: { sessionID: "ses_1", inputID: "msg_user" },
-       }))!,
+      adaptV2SessionEvent(
+        event({
+          ...base,
+          id: "evt_promoted",
+          type: "session.input.promoted",
+          data: { sessionID: "ses_1", inputID: "msg_user" },
+        }),
+      )!,
     )
 
     expect(result).toMatchObject({ sessionID: "ses_1", missing: "msg_user", touched: [] })
@@ -159,7 +217,7 @@ describe("v2 session reducer", () => {
     const reducer = createV2SessionReducer()
     let messages: SessionMessageInfo[] = []
     const apply = (input: object) => {
-       const result = reducer.reduce(messages, adaptV2SessionEvent(event(input))!)
+      const result = reducer.reduce(messages, adaptV2SessionEvent(event(input))!)
       if (result) messages = result.messages
     }
 

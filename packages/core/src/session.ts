@@ -211,7 +211,7 @@ const layer = Layer.effect(
     const decodeMessage = Schema.decodeUnknownEffect(SessionMessage.Message)
     const isDurableSessionEvent = Schema.is(SessionEvent.Durable)
     const decode = (row: typeof SessionMessageTable.$inferSelect) =>
-      decodeMessage({ ...row.data, id: row.id, type: row.type }).pipe(
+      decodeMessage({ ...row.data, id: row.id, type: row.type, seq: row.seq }).pipe(
         Effect.mapError(
           () =>
             new MessageDecodeError({

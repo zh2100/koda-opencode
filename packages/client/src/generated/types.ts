@@ -647,6 +647,38 @@ export type SessionsContextOutput = {
   readonly data: ReadonlyArray<
     | {
         readonly id: string
+        readonly seq?: number
+        readonly metadata?: { readonly [x: string]: JsonValue }
+        readonly time: { readonly created: number }
+        readonly type: "request-failed"
+        readonly userMessageID: string
+        readonly category:
+          | "startup-failed"
+          | "startup-timeout"
+          | "model-unavailable"
+          | "model-not-selected"
+          | "credential"
+          | "credential-missing"
+          | "credential-store-unavailable"
+          | "configuration"
+      }
+    | {
+        readonly id: string
+        readonly seq?: number
+        readonly metadata?: { readonly [x: string]: JsonValue }
+        readonly time: { readonly created: number }
+        readonly type: "image-edit-result"
+        readonly sessionID: string
+        readonly editID: string
+        readonly prompt: string
+        readonly source:
+          | { readonly type: "upload"; readonly digest: string }
+          | { readonly type: "generated"; readonly messageID: string; readonly callID: string; readonly digest: string }
+          | { readonly type: "edit"; readonly id: string }
+      }
+    | {
+        readonly id: string
+        readonly seq?: number
         readonly metadata?: { readonly [x: string]: JsonValue }
         readonly time: { readonly created: number }
         readonly type: "agent-switched"
@@ -654,6 +686,7 @@ export type SessionsContextOutput = {
       }
     | {
         readonly id: string
+        readonly seq?: number
         readonly metadata?: { readonly [x: string]: JsonValue }
         readonly time: { readonly created: number }
         readonly type: "model-switched"
@@ -661,6 +694,7 @@ export type SessionsContextOutput = {
       }
     | {
         readonly id: string
+        readonly seq?: number
         readonly metadata?: { readonly [x: string]: JsonValue }
         readonly time: { readonly created: number }
         readonly text: string
@@ -679,6 +713,7 @@ export type SessionsContextOutput = {
       }
     | {
         readonly id: string
+        readonly seq?: number
         readonly metadata?: { readonly [x: string]: JsonValue }
         readonly time: { readonly created: number }
         readonly sessionID: string
@@ -687,6 +722,7 @@ export type SessionsContextOutput = {
       }
     | {
         readonly id: string
+        readonly seq?: number
         readonly metadata?: { readonly [x: string]: JsonValue }
         readonly time: { readonly created: number }
         readonly type: "system"
@@ -694,6 +730,7 @@ export type SessionsContextOutput = {
       }
     | {
         readonly id: string
+        readonly seq?: number
         readonly metadata?: { readonly [x: string]: JsonValue }
         readonly time: { readonly created: number; readonly completed?: number }
         readonly type: "shell"
@@ -703,6 +740,7 @@ export type SessionsContextOutput = {
       }
     | {
         readonly id: string
+        readonly seq?: number
         readonly metadata?: { readonly [x: string]: JsonValue }
         readonly time: { readonly created: number; readonly completed?: number }
         readonly type: "assistant"
@@ -791,6 +829,7 @@ export type SessionsContextOutput = {
         readonly summary: string
         readonly recent: string
         readonly id: string
+        readonly seq?: number
         readonly metadata?: { readonly [x: string]: JsonValue }
         readonly time: { readonly created: number }
       }
@@ -805,6 +844,58 @@ export type SessionsHistoryInput = {
 
 export type SessionsHistoryOutput = {
   readonly data: ReadonlyArray<
+    | {
+        readonly id: string
+        readonly metadata?: { readonly [x: string]: JsonValue }
+        readonly type: "session.next.request.failed"
+        readonly durable?: { readonly aggregateID: string; readonly seq: number; readonly version: number }
+        readonly location?: { readonly directory: string; readonly workspaceID?: string }
+        readonly data: {
+          readonly timestamp: number
+          readonly sessionID: string
+          readonly messageID: string
+          readonly userMessageID: string
+          readonly category:
+            | "startup-failed"
+            | "startup-timeout"
+            | "model-unavailable"
+            | "model-not-selected"
+            | "credential"
+            | "credential-missing"
+            | "credential-store-unavailable"
+            | "configuration"
+        }
+      }
+    | {
+        readonly id: string
+        readonly metadata?: { readonly [x: string]: JsonValue }
+        readonly type: "session.next.image.edit.result"
+        readonly durable?: { readonly aggregateID: string; readonly seq: number; readonly version: number }
+        readonly location?: { readonly directory: string; readonly workspaceID?: string }
+        readonly data: {
+          readonly timestamp: number
+          readonly sessionID: string
+          readonly message: {
+            readonly id: string
+            readonly seq?: number
+            readonly metadata?: { readonly [x: string]: JsonValue }
+            readonly time: { readonly created: number }
+            readonly type: "image-edit-result"
+            readonly sessionID: string
+            readonly editID: string
+            readonly prompt: string
+            readonly source:
+              | { readonly type: "upload"; readonly digest: string }
+              | {
+                  readonly type: "generated"
+                  readonly messageID: string
+                  readonly callID: string
+                  readonly digest: string
+                }
+              | { readonly type: "edit"; readonly id: string }
+          }
+        }
+      }
     | {
         readonly id: string
         readonly metadata?: { readonly [x: string]: JsonValue }
@@ -1263,6 +1354,58 @@ export type SessionsEventsInput = {
 }
 
 export type SessionsEventsOutput =
+  | {
+      readonly id: string
+      readonly metadata?: { readonly [x: string]: unknown }
+      readonly type: "session.next.request.failed"
+      readonly durable?: { readonly aggregateID: string; readonly seq: number; readonly version: number }
+      readonly location?: { readonly directory: string; readonly workspaceID?: string }
+      readonly data: {
+        readonly timestamp: number
+        readonly sessionID: string
+        readonly messageID: string
+        readonly userMessageID: string
+        readonly category:
+          | "startup-failed"
+          | "startup-timeout"
+          | "model-unavailable"
+          | "model-not-selected"
+          | "credential"
+          | "credential-missing"
+          | "credential-store-unavailable"
+          | "configuration"
+      }
+    }
+  | {
+      readonly id: string
+      readonly metadata?: { readonly [x: string]: unknown }
+      readonly type: "session.next.image.edit.result"
+      readonly durable?: { readonly aggregateID: string; readonly seq: number; readonly version: number }
+      readonly location?: { readonly directory: string; readonly workspaceID?: string }
+      readonly data: {
+        readonly timestamp: number
+        readonly sessionID: string
+        readonly message: {
+          readonly id: string
+          readonly seq?: number
+          readonly metadata?: { readonly [x: string]: unknown }
+          readonly time: { readonly created: number }
+          readonly type: "image-edit-result"
+          readonly sessionID: string
+          readonly editID: string
+          readonly prompt: string
+          readonly source:
+            | { readonly type: "upload"; readonly digest: string }
+            | {
+                readonly type: "generated"
+                readonly messageID: string
+                readonly callID: string
+                readonly digest: string
+              }
+            | { readonly type: "edit"; readonly id: string }
+        }
+      }
+    }
   | {
       readonly id: string
       readonly metadata?: { readonly [x: string]: unknown }
@@ -1729,6 +1872,38 @@ export type SessionsMessageOutput = {
   readonly data:
     | {
         readonly id: string
+        readonly seq?: number
+        readonly metadata?: { readonly [x: string]: JsonValue }
+        readonly time: { readonly created: number }
+        readonly type: "request-failed"
+        readonly userMessageID: string
+        readonly category:
+          | "startup-failed"
+          | "startup-timeout"
+          | "model-unavailable"
+          | "model-not-selected"
+          | "credential"
+          | "credential-missing"
+          | "credential-store-unavailable"
+          | "configuration"
+      }
+    | {
+        readonly id: string
+        readonly seq?: number
+        readonly metadata?: { readonly [x: string]: JsonValue }
+        readonly time: { readonly created: number }
+        readonly type: "image-edit-result"
+        readonly sessionID: string
+        readonly editID: string
+        readonly prompt: string
+        readonly source:
+          | { readonly type: "upload"; readonly digest: string }
+          | { readonly type: "generated"; readonly messageID: string; readonly callID: string; readonly digest: string }
+          | { readonly type: "edit"; readonly id: string }
+      }
+    | {
+        readonly id: string
+        readonly seq?: number
         readonly metadata?: { readonly [x: string]: JsonValue }
         readonly time: { readonly created: number }
         readonly type: "agent-switched"
@@ -1736,6 +1911,7 @@ export type SessionsMessageOutput = {
       }
     | {
         readonly id: string
+        readonly seq?: number
         readonly metadata?: { readonly [x: string]: JsonValue }
         readonly time: { readonly created: number }
         readonly type: "model-switched"
@@ -1743,6 +1919,7 @@ export type SessionsMessageOutput = {
       }
     | {
         readonly id: string
+        readonly seq?: number
         readonly metadata?: { readonly [x: string]: JsonValue }
         readonly time: { readonly created: number }
         readonly text: string
@@ -1761,6 +1938,7 @@ export type SessionsMessageOutput = {
       }
     | {
         readonly id: string
+        readonly seq?: number
         readonly metadata?: { readonly [x: string]: JsonValue }
         readonly time: { readonly created: number }
         readonly sessionID: string
@@ -1769,6 +1947,7 @@ export type SessionsMessageOutput = {
       }
     | {
         readonly id: string
+        readonly seq?: number
         readonly metadata?: { readonly [x: string]: JsonValue }
         readonly time: { readonly created: number }
         readonly type: "system"
@@ -1776,6 +1955,7 @@ export type SessionsMessageOutput = {
       }
     | {
         readonly id: string
+        readonly seq?: number
         readonly metadata?: { readonly [x: string]: JsonValue }
         readonly time: { readonly created: number; readonly completed?: number }
         readonly type: "shell"
@@ -1785,6 +1965,7 @@ export type SessionsMessageOutput = {
       }
     | {
         readonly id: string
+        readonly seq?: number
         readonly metadata?: { readonly [x: string]: JsonValue }
         readonly time: { readonly created: number; readonly completed?: number }
         readonly type: "assistant"
@@ -1873,6 +2054,7 @@ export type SessionsMessageOutput = {
         readonly summary: string
         readonly recent: string
         readonly id: string
+        readonly seq?: number
         readonly metadata?: { readonly [x: string]: JsonValue }
         readonly time: { readonly created: number }
       }
@@ -1901,6 +2083,38 @@ export type MessagesListOutput = {
   readonly data: ReadonlyArray<
     | {
         readonly id: string
+        readonly seq?: number
+        readonly metadata?: { readonly [x: string]: JsonValue }
+        readonly time: { readonly created: number }
+        readonly type: "request-failed"
+        readonly userMessageID: string
+        readonly category:
+          | "startup-failed"
+          | "startup-timeout"
+          | "model-unavailable"
+          | "model-not-selected"
+          | "credential"
+          | "credential-missing"
+          | "credential-store-unavailable"
+          | "configuration"
+      }
+    | {
+        readonly id: string
+        readonly seq?: number
+        readonly metadata?: { readonly [x: string]: JsonValue }
+        readonly time: { readonly created: number }
+        readonly type: "image-edit-result"
+        readonly sessionID: string
+        readonly editID: string
+        readonly prompt: string
+        readonly source:
+          | { readonly type: "upload"; readonly digest: string }
+          | { readonly type: "generated"; readonly messageID: string; readonly callID: string; readonly digest: string }
+          | { readonly type: "edit"; readonly id: string }
+      }
+    | {
+        readonly id: string
+        readonly seq?: number
         readonly metadata?: { readonly [x: string]: JsonValue }
         readonly time: { readonly created: number }
         readonly type: "agent-switched"
@@ -1908,6 +2122,7 @@ export type MessagesListOutput = {
       }
     | {
         readonly id: string
+        readonly seq?: number
         readonly metadata?: { readonly [x: string]: JsonValue }
         readonly time: { readonly created: number }
         readonly type: "model-switched"
@@ -1915,6 +2130,7 @@ export type MessagesListOutput = {
       }
     | {
         readonly id: string
+        readonly seq?: number
         readonly metadata?: { readonly [x: string]: JsonValue }
         readonly time: { readonly created: number }
         readonly text: string
@@ -1933,6 +2149,7 @@ export type MessagesListOutput = {
       }
     | {
         readonly id: string
+        readonly seq?: number
         readonly metadata?: { readonly [x: string]: JsonValue }
         readonly time: { readonly created: number }
         readonly sessionID: string
@@ -1941,6 +2158,7 @@ export type MessagesListOutput = {
       }
     | {
         readonly id: string
+        readonly seq?: number
         readonly metadata?: { readonly [x: string]: JsonValue }
         readonly time: { readonly created: number }
         readonly type: "system"
@@ -1948,6 +2166,7 @@ export type MessagesListOutput = {
       }
     | {
         readonly id: string
+        readonly seq?: number
         readonly metadata?: { readonly [x: string]: JsonValue }
         readonly time: { readonly created: number; readonly completed?: number }
         readonly type: "shell"
@@ -1957,6 +2176,7 @@ export type MessagesListOutput = {
       }
     | {
         readonly id: string
+        readonly seq?: number
         readonly metadata?: { readonly [x: string]: JsonValue }
         readonly time: { readonly created: number; readonly completed?: number }
         readonly type: "assistant"
@@ -2045,6 +2265,7 @@ export type MessagesListOutput = {
         readonly summary: string
         readonly recent: string
         readonly id: string
+        readonly seq?: number
         readonly metadata?: { readonly [x: string]: JsonValue }
         readonly time: { readonly created: number }
       }
@@ -3339,8 +3560,9 @@ export type ImageEditStatusInput = {
 }
 
 export type ImageEditStatusOutput = {
+  readonly appendResults?: true
   readonly generation: {
-    readonly model?: string | undefined
+    readonly model?: string | null
     readonly state:
       | "unconfigured"
       | "disabled"
@@ -3362,8 +3584,41 @@ export type ImageEditStatusOutput = {
           readonly endpoint: string
           readonly binding: string
         }
-        readonly source?: "generation" | "explicit" | undefined
+        readonly source?: "generation" | "explicit" | null
       }
+}
+
+export type ImageEditReceiptInput = {
+  readonly location?: {
+    readonly location?: { readonly directory?: string | undefined; readonly workspace?: string | undefined } | undefined
+    readonly id: string
+    readonly scopeType: "session" | "draft"
+    readonly scopeID: string
+  }["location"]
+  readonly id: {
+    readonly location?: { readonly directory?: string | undefined; readonly workspace?: string | undefined } | undefined
+    readonly id: string
+    readonly scopeType: "session" | "draft"
+    readonly scopeID: string
+  }["id"]
+  readonly scopeType: {
+    readonly location?: { readonly directory?: string | undefined; readonly workspace?: string | undefined } | undefined
+    readonly id: string
+    readonly scopeType: "session" | "draft"
+    readonly scopeID: string
+  }["scopeType"]
+  readonly scopeID: {
+    readonly location?: { readonly directory?: string | undefined; readonly workspace?: string | undefined } | undefined
+    readonly id: string
+    readonly scopeType: "session" | "draft"
+    readonly scopeID: string
+  }["scopeID"]
+}
+
+export type ImageEditReceiptOutput = {
+  readonly id: string
+  readonly state: "unknown" | "failed" | "generated" | "published"
+  readonly result?: { readonly id: string; readonly mime: string; readonly data: string; readonly messageID?: string }
 }
 
 export type ImageEditSubmitInput = {
@@ -3516,7 +3771,12 @@ export type ImageEditSubmitInput = {
   }["prompt"]
 }
 
-export type ImageEditSubmitOutput = { readonly id: string; readonly mime: string; readonly data: string }
+export type ImageEditSubmitOutput = {
+  readonly id: string
+  readonly mime: string
+  readonly data: string
+  readonly messageID?: string
+}
 
 export type PermissionsListRequestsInput = {
   readonly location?: {

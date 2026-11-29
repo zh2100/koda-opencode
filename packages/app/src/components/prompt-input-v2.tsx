@@ -31,6 +31,7 @@ import { useSDK } from "@/context/sdk"
 import { useSync } from "@/context/sync"
 import { createSessionTabs } from "@/pages/session/helpers"
 import { showToast } from "@/utils/toast"
+import { createDraftAttachmentURLs } from "@/utils/draft-blob-url"
 import { ACCEPTED_FILE_EXTENSIONS, ACCEPTED_FILE_TYPES } from "@/constants/file-picker"
 import { recognizeSpeech, speechSupported } from "@/components/prompt-input/speech"
 import { PromptInputV2, type PromptInputV2Suggestion } from "@opencode-ai/session-ui/v2/prompt-input"
@@ -395,7 +396,12 @@ export function usePromptInputV2Controller(props: PromptInputV2ControllerProps):
       if (item?.commentID) comments.remove(item.path, item.commentID)
     },
     openAttachment: (attachment) =>
-      openImageEditor({ src: attachment.blob.url, alt: attachment.filename, mime: attachment.mime }),
+      openImageEditor({
+        src: attachment.blob.url,
+        blob: attachment.blob,
+        alt: attachment.filename,
+        mime: attachment.mime,
+      }),
     openContext(key) {
       const item = controller.contextItem(key)
       if (item) openComment(item, props, sync, layout, files, comments)
@@ -469,6 +475,8 @@ export function usePromptInputV2Controller(props: PromptInputV2ControllerProps):
       },
     },
   })
+  const displayedAttachments = createDraftAttachmentURLs(controller.attachments, platform.draftStore)
+  controller.attachments = displayedAttachments
   Object.defineProperty(controller, "model", { get: () => props.controls.model })
   Object.defineProperty(controller, "project", { get: () => props.project })
 

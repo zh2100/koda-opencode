@@ -49,6 +49,28 @@ function zip(entries: Record<string, string>) {
 }
 
 describe("toLLMMessages", () => {
+  test("saved image edits do not change the next provider request context", () => {
+    const history = [
+      SessionMessage.User.make({ id: id("before"), type: "user", text: "Previous prompt", time: { created } }),
+    ]
+    const next = SessionMessage.User.make({
+      id: id("after"),
+      type: "user",
+      text: "Continue with the same context",
+      time: { created },
+    })
+    const image = SessionMessage.ImageEditResult.make({
+      id: id("image"),
+      type: "image-edit-result",
+      sessionID: SessionV2.ID.make("ses_translate"),
+      editID: crypto.randomUUID(),
+      prompt: "Display only",
+      source: { type: "upload", digest: "0".repeat(64) },
+      time: { created },
+    })
+    expect(toLLMMessages([...history, image, next], model)).toEqual(toLLMMessages([...history, next], model))
+  })
+
   test("omits empty assistant turns", () => {
     const assistant = (value: string, content: SessionMessage.Assistant["content"]) =>
       SessionMessage.Assistant.make({

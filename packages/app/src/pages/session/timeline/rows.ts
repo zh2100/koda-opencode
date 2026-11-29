@@ -85,21 +85,73 @@ export namespace Timeline {
     const latest = turns.findLast((turn) => turn.assistants.length)?.assistants.at(-1)
     const activeMessageID =
       status !== "idle" && latest && latest.time.completed === undefined ? latest.parentID : turns.at(-1)?.user.id
+    const failures = new Map(
+      messages.flatMap((message) =>
+        message.type === "request-failed" ? [[message.userMessageID, message] as const] : [],
+      ),
+    )
+    const rows = turns.flatMap((turn, index) => {
+      const rows = constructMessageRows(
+        turn.user,
+        getMessageParts,
+        turn.assistants,
+        index,
+        showReasoning,
+        status,
+        turn.user.id === activeMessageID,
+        inlineComments,
+        waiting,
+      )
+      const failure = failures.get(turn.user.id)
+      if (!failure) return rows
+      return [
+        ...rows.filter((row) => row._tag !== "Thinking" && row._tag !== "Retry"),
+        new TimelineRow.Error({
+          userMessageID: turn.user.id,
+          text: "",
+          category: failure.category,
+        }),
+      ]
+    })
+    if (!messages.some((message) => message.type === "image-edit-result")) return { activeMessageID, rows }
+    const positions = new Map(messages.map((message, index) => [message.id, index]))
+    const turnPositions = new Map(
+      turns.map((turn) => [
+        turn.user.id,
+        {
+          start: positions.get(turn.user.id) ?? (positions.get(turn.assistants[0]?.id ?? "") ?? messages.length) - 0.5,
+          end: positions.get(turn.assistants.at(-1)?.id ?? turn.user.id),
+        },
+      ]),
+    )
+    const cursor = { position: -1 }
+    const ordered = rows.map((row, index) => {
+      const messageID =
+        row._tag === "AssistantPart"
+          ? row.group.type === "part"
+            ? row.group.ref.messageID
+            : row.group.refs[0]?.messageID
+          : undefined
+      const turn = turnPositions.get(row.userMessageID)
+      const order = messageID
+        ? positions.get(messageID)
+        : ["TurnGap", "UserMessage", "CommentStrip"].includes(row._tag)
+          ? turn?.start
+          : turn?.end
+      cursor.position = Math.max(cursor.position, order ?? turn?.start ?? messages.length)
+      return { row, order: cursor.position, index }
+    })
+    messages.forEach((message, index) => {
+      if (message.type !== "image-edit-result") return
+      ordered.push({
+        row: new TimelineRow.ImageEditResult({ userMessageID: message.id, message }),
+        order: index,
+        index: rows.length + index,
+      })
+    })
     return {
       activeMessageID,
-      rows: turns.flatMap((turn, index) =>
-        constructMessageRows(
-          turn.user,
-          getMessageParts,
-          turn.assistants,
-          index,
-          showReasoning,
-          status,
-          turn.user.id === activeMessageID,
-          inlineComments,
-          waiting,
-        ),
-      ),
+      rows: ordered.sort((a, b) => a.order - b.order || a.index - b.index).map((item) => item.row),
     }
   }
 
@@ -197,7 +249,8 @@ export namespace Timeline {
     })
 
     const last = assistantMessages.at(-1)
-    const running = last && !last.error && isActive && status === "busy" && !waiting && last.time.completed === undefined
+    const running =
+      last && !last.error && isActive && status === "busy" && !waiting && last.time.completed === undefined
     // A tool-bearing step can still require a provider continuation, even if the tool itself succeeded.
     const completed =
       last &&
@@ -206,7 +259,15 @@ export namespace Timeline {
       last.time.completed !== undefined &&
       !getMessageParts(last.id).some((part) => part.type === "tool")
 
-    if (!running && !waiting && !completed && isActive && status === "busy" && !latestError && (!showReasoning || !assistantPartRefs.length)) {
+    if (
+      !running &&
+      !waiting &&
+      !completed &&
+      isActive &&
+      status === "busy" &&
+      !latestError &&
+      (!showReasoning || !assistantPartRefs.length)
+    ) {
       const heading = assistantMessages
         .flatMap((message) => getMessageParts(message.id))
         .map((part) => (part.type === "reasoning" && part.text ? reasoningHeading(part.text) : undefined))
@@ -245,7 +306,9 @@ export namespace Timeline {
     }
 
     if (!compaction && (running || completed)) {
-      rows.push(new TimelineRow.TaskStatus({ userMessageID: userMessage.id, state: completed ? "completed" : "running" }))
+      rows.push(
+        new TimelineRow.TaskStatus({ userMessageID: userMessage.id, state: completed ? "completed" : "running" }),
+      )
     }
     return rows
   }

@@ -11,6 +11,7 @@ import { SettledIO } from "./util/settled-io"
 
 export class UnavailableError extends Schema.TaggedErrorClass<UnavailableError>()("Relay.SecretStoreUnavailable", {
   reason: Schema.optional(Schema.String),
+  stage: Schema.optional(Schema.Literals(["secret-lock", "system-secret", "file-fallback"])),
 }) {}
 
 export interface Interface {
@@ -66,13 +67,19 @@ export const makeLayer = (secrets: SystemSecrets | undefined) =>
               Effect.mapError(
                 (error) =>
                   new UnavailableError({
+                    stage: "secret-lock",
                     reason: error._tag === "LockTimeoutError" ? error.diagnosis?.reason : undefined,
                   }),
               ),
             )
-            const files = yield* fs.readDirectory(data).pipe(Effect.mapError(() => new UnavailableError()))
+            const files = yield* fs
+              .readDirectory(data)
+              .pipe(Effect.mapError(() => new UnavailableError({ stage: "file-fallback" })))
             for (const name of files.filter((name) => /^relay-secrets\.json\.[0-9a-f-]{36}\.tmp$/.test(name))) {
-              yield* fs.remove(path.join(data, name)).pipe(SettledIO.drain, Effect.mapError(() => new UnavailableError()))
+              yield* fs.remove(path.join(data, name)).pipe(
+                SettledIO.drain,
+                Effect.mapError(() => new UnavailableError({ stage: "file-fallback" })),
+              )
             }
             return yield* effect
           }),
@@ -83,9 +90,11 @@ export const makeLayer = (secrets: SystemSecrets | undefined) =>
       const read = Effect.fn("RelaySecretStore.read")(function* () {
         const data = yield* fs.readJson(file).pipe(
           Effect.catchReason("PlatformError", "NotFound", () => Effect.succeed({})),
-          Effect.mapError(() => new UnavailableError()),
+          Effect.mapError(() => new UnavailableError({ stage: "file-fallback" })),
         )
-        return { ...(yield* decode(data).pipe(Effect.mapError(() => new UnavailableError()))) }
+        return {
+          ...(yield* decode(data).pipe(Effect.mapError(() => new UnavailableError({ stage: "file-fallback" })))),
+        }
       })
 
       const write = Effect.fn("RelaySecretStore.write")(function* (next: Record<string, string>) {
@@ -94,7 +103,7 @@ export const makeLayer = (secrets: SystemSecrets | undefined) =>
           SettledIO.drain,
           Effect.andThen(fs.rename(temporary, file).pipe(SettledIO.drain)),
           SettledIO.ensuring(fs.remove(temporary, { force: true }).pipe(SettledIO.drain)),
-          Effect.mapError(() => new UnavailableError()),
+          Effect.mapError(() => new UnavailableError({ stage: "file-fallback" })),
         )
       })
 
@@ -102,7 +111,7 @@ export const makeLayer = (secrets: SystemSecrets | undefined) =>
         locked(
           Effect.gen(function* () {
             const value = (yield* read())[ref]
-            if (value !== undefined && !value.trim()) return yield* new UnavailableError()
+            if (value !== undefined && !value.trim()) return yield* new UnavailableError({ stage: "file-fallback" })
             return value
           }),
         ),
@@ -162,21 +171,26 @@ export const makeLayer = (secrets: SystemSecrets | undefined) =>
           const result = yield* Effect.tryPromise({
             try: () => secrets.get({ service: "opencode-relay", name: ref }),
             // Only an explicit adapter code confirms absence. Never retain the raw error.
-            catch: (error) => error && typeof error === "object" && "code" in error && error.code === "NotFound"
-              ? "missing" as const : "unavailable" as const,
+            catch: (error) =>
+              error && typeof error === "object" && "code" in error && error.code === "NotFound"
+                ? ("missing" as const)
+                : ("unavailable" as const),
           }).pipe(Effect.result)
           if (Result.isSuccess(result) && result.success?.trim()) return result.success
           const fallback = yield* fileGet(ref)
           if (fallback !== undefined) return fallback
           if (Result.isSuccess(result) ? result.success !== null : result.failure !== "missing")
-            return yield* new UnavailableError()
+            return yield* new UnavailableError({ stage: "system-secret" })
           return undefined
         }),
         put: Effect.fn("RelaySecretStore.put")(function* (ref, secret) {
           const stored = yield* Effect.tryPromise({
             try: () => secrets.set({ service: "opencode-relay", name: ref, value: secret }).then(() => true),
             catch: () => new UnavailableError(),
-          }).pipe(SettledIO.drain, Effect.catch(() => Effect.succeed(false)))
+          }).pipe(
+            SettledIO.drain,
+            Effect.catch(() => Effect.succeed(false)),
+          )
           if (!stored) {
             yield* filePut(ref, secret)
             return

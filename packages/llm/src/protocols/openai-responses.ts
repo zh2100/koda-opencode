@@ -1,3 +1,4 @@
+import { checkPDFBudget, isPDF, pdfFile } from "./utils/pdf"
 import { ToolErrorProjection } from "../tool-error-projection"
 import { Effect, Schema } from "effect"
 import { Route } from "../route/client"
@@ -41,7 +42,11 @@ const OpenAIResponsesInputImage = Schema.Struct({
   type: Schema.tag("input_image"),
   image_url: Schema.String,
 })
-const OpenAIResponsesInputContent = Schema.Union([OpenAIResponsesInputText, OpenAIResponsesInputImage])
+const OpenAIResponsesInputContent = Schema.Union([
+  OpenAIResponsesInputText,
+  OpenAIResponsesInputImage,
+  Schema.Struct({ type: Schema.tag("input_file"), filename: Schema.String, file_data: Schema.String }),
+])
 type OpenAIResponsesInputContent = Schema.Schema.Type<typeof OpenAIResponsesInputContent>
 
 const OpenAIResponsesOutputText = Schema.Struct({
@@ -315,6 +320,7 @@ const lowerUserContent = Effect.fn("OpenAIResponses.lowerUserContent")(function*
 ) {
   if (part.type === "text") return { type: "input_text" as const, text: part.text }
   if (part.type === "media") {
+    if (isPDF(part)) return { type: "input_file" as const, ...(yield* pdfFile(part)) }
     const media = yield* ProviderShared.validateMedia(
       "OpenAI Responses",
       part,
@@ -491,6 +497,7 @@ const lowerOptions = Effect.fn("OpenAIResponses.lowerOptions")(function* (reques
 })
 
 const fromRequest = Effect.fn("OpenAIResponses.fromRequest")(function* (request: LLMRequest) {
+  yield* checkPDFBudget(request)
   const generation = request.generation
   const options = yield* lowerOptions(request)
   const toolSchemaCompatibility = request.model.compatibility?.toolSchema

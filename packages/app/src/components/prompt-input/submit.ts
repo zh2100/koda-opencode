@@ -30,7 +30,7 @@ import { ScopedKey } from "@/utils/server-scope"
 import { createPromptSubmissionState } from "./submission-state"
 import { normalizeSessionInfo } from "@/utils/session"
 import { Event } from "@opencode-ai/schema/event"
-import { blobDataUrl } from "@/utils/draft-store"
+import { blobDataUrl, type DraftStore } from "@/utils/draft-store"
 import { useServerSDK } from "@/context/server-sdk"
 import { usePlatform } from "@/context/platform"
 
@@ -52,6 +52,7 @@ export type FollowupDraft = {
 }
 
 type FollowupSendInput = {
+  draftStore?: DraftStore
   protocol?: Promise<"v1" | "v2"> | "v1" | "v2"
   api: DirectorySDK["client"]["session"]
   sessions: GeneratedApi["sessions"]
@@ -171,7 +172,7 @@ export async function sendFollowupDraft(input: FollowupSendInput) {
   const encodedImages = await Promise.all(
     images.map(async (attachment) => ({
       ...attachment,
-      dataUrl: await blobDataUrl(attachment.blob, attachment.mime),
+      dataUrl: await blobDataUrl(attachment.blob, attachment.mime, input.draftStore),
     })),
   )
   const { requestParts, optimisticParts } = buildRequestParts({
@@ -754,6 +755,7 @@ export function createPromptSubmit(input: PromptSubmitInput) {
     }
 
     void sendFollowupDraft({
+      draftStore: platform.draftStore,
       protocol: submissionDirectorySDK.protocol,
       api: submissionDirectorySDK.client.session,
       sessions: submissionDirectorySDK.api.sessions,

@@ -1,3 +1,4 @@
+import { PluginStartup } from "../src/plugin/startup"
 import { ReadToolFileSystem } from "@opencode-ai/core/tool/read-filesystem"
 import { SkillV2 } from "@opencode-ai/core/skill"
 import { SessionTodo } from "@opencode-ai/core/session/todo"
@@ -103,8 +104,8 @@ for (const scenario of scenarios) {
                   port: 0,
                   async fetch(request) {
                     // Count only task turns. Automatic titling can use the same streaming endpoint.
-                    const body=await request.text()
-                    const title=body.includes('Generate a concise session title')
+                    const body = await request.text()
+                    const title = body.includes("Generate a concise session title")
                     if (!title) control.requests++
                     if (!title && scenario === "rate-limit" && control.requests <= 3)
                       return Response.json(
@@ -245,12 +246,14 @@ for (const scenario of scenarios) {
               : LLMClient.layer.pipe(Layer.provide(RequestExecutor.fetchLayer))
             const systemContext = AppNodeBuilder.build(SystemContextRegistry.node)
             const models = SessionRunnerModel.locationLayer.pipe(
+              Layer.provide(PluginStartup.readyLayer),
               Layer.provide(catalog),
               Layer.provide(integrations),
               Layer.provide(relayCatalog),
               Layer.provide(authLayer),
             )
             const replacements = [
+              [PluginStartup.node, PluginStartup.readyLayer],
               [Database.node, Database.layerFromPath(path.join(tmp.path, "task.db"))],
               [Global.node, Global.layerWith({ data: tmp.path })],
               [Snapshot.node, Snapshot.noopLayer],
@@ -411,7 +414,7 @@ for (const scenario of scenarios) {
               const expected =
                 scenario === "rate-limit"
                   ? "UPSTREAM_RATE_LIMITED"
-                  : scenario === "store-failure"
+                  : scenario === "store-failure" || scenario === "resolver-store-failure"
                     ? "SECRET_STORE_UNAVAILABLE"
                     : scenario === "store-missing"
                       ? "KEY_MISSING"

@@ -81,7 +81,7 @@ for (const layout of ["legacy", "v2"]) {
         ]
       }, png(mask)),
     ).toEqual([128, 64, 0, 255])
-    await expect(editor.getByRole("link", { name: "Download image" })).toHaveAttribute("href", png(edited))
+    await expect(editor.getByRole("link", { name: "Download image" })).toHaveAttribute("href", /^blob:/)
     const download = page.waitForEvent("download")
     await editor.getByRole("link", { name: "Download image" }).click()
     const stream = await (await download).createReadStream()
@@ -810,6 +810,309 @@ test("layout: ordinary preview and public settings keep their geometry and Escap
   expect(requests).toHaveLength(0)
 })
 
+for (const scenario of [
+  { locale: "en", direction: "ltr" },
+  { locale: "en", direction: "rtl" },
+  { locale: "ar", direction: "rtl" },
+  { locale: "zh", direction: "ltr" },
+]) {
+  test(`append: saved cards survive reload, branch from A and re-edit B (${scenario.locale}, ${scenario.direction})`, async ({
+    page,
+  }, testInfo) => {
+    const { requests } = await setup(page, true, true, scenario.locale, true)
+    const labels =
+      scenario.locale === "zh"
+        ? {
+            paint: "涂抹要修改的区域",
+            review: "下一步：核对修改",
+            confirm: "确认并开始修改",
+            published: "图片已加入原会话",
+            reload: "重新加载已保存的图片",
+            title: "编辑图片",
+          }
+        : {
+            paint: "Paint area to edit",
+            review: "Review request",
+            confirm: "Send image edit",
+            published: "Image added to the original session",
+            reload: "Reload saved image",
+            title: "Edit image",
+          }
+    const editor = page.locator('[data-component="masked-image-editor"]')
+    const generated = page.locator('[data-component="tool-image-attachments"]').getByRole("button", { name: filename })
+    const cards = page.locator('[data-component="image-edit-result"]')
+    const reload = async () => {
+      await page.reload()
+      await expect(generated).toBeEnabled()
+      await page.locator("html").evaluate((element, dir) => element.setAttribute("dir", dir), scenario.direction)
+      await expect(page.locator("html")).toHaveAttribute("lang", new RegExp(`^${scenario.locale}`))
+      await expect(page.locator("html")).toHaveAttribute("dir", scenario.direction)
+    }
+    const submit = async (description: string) => {
+      await expect(editor.getByRole("button", { name: labels.paint, exact: true })).toBeEnabled()
+      await editor.getByRole("button", { name: labels.paint, exact: true }).click()
+      await paint(page, editor)
+      await editor.getByRole("textbox").fill(description)
+      await editor.getByRole("button", { name: labels.review, exact: true }).click()
+      await editor.getByRole("button", { name: labels.confirm, exact: true }).click()
+      await expect(editor.getByText(labels.published, { exact: true })).toBeVisible()
+      await page.keyboard.press("Escape")
+      await expect(editor).toHaveCount(0)
+    }
+    await page.locator("html").evaluate((element, dir) => element.setAttribute("dir", dir), scenario.direction)
+    await generated.click()
+    await submit("B — العربية 12%")
+    await expect(cards).toHaveCount(1)
+    await reload()
+    const b = cards.filter({ hasText: "B — العربية 12%" })
+    await expect(b).toHaveCount(1)
+    await expect(b.getByRole("img")).toHaveJSProperty("naturalWidth", 128)
+    const reopen = b.getByRole("button", { name: labels.title, exact: true }).first()
+    await expect(b.getByRole("link")).toHaveAttribute("download", `${requests[0]?.id}.png`)
+    await reopen.focus()
+    await expect(reopen).toBeFocused()
+    await page.keyboard.press("Tab")
+    await expect(b.getByRole("button", { name: labels.title, exact: true }).nth(1)).toBeFocused()
+    await page.keyboard.press("Tab")
+    await expect(b.getByRole("link")).toBeFocused()
+    await page.keyboard.press("Shift+Tab")
+    await page.keyboard.press("Shift+Tab")
+    await expect(reopen).toBeFocused()
+    await page.keyboard.press("Enter")
+    await expect(editor).toBeVisible()
+    await expect(page.getByRole("dialog")).toHaveAccessibleName(labels.title)
+    for (let index = 0; index < 30; index++) {
+      await page.keyboard.press("Tab")
+      expect(await page.getByRole("dialog").evaluate((element) => element.contains(document.activeElement))).toBe(true)
+    }
+    for (let index = 0; index < 3; index++) {
+      await page.keyboard.press("Shift+Tab")
+      expect(await page.getByRole("dialog").evaluate((element) => element.contains(document.activeElement))).toBe(true)
+    }
+    await page.keyboard.press("Escape")
+    await expect(editor).toHaveCount(0)
+    await expect(reopen).toBeFocused()
+    await page.keyboard.press("Enter")
+    await expect(editor).toBeVisible()
+    await submit("C from historical B")
+    await expect(cards).toHaveCount(2)
+    expect(requests[1]?.source).toEqual({ type: "edit", id: requests[0]?.id })
+    await reload()
+    await generated.click()
+    await submit("D from original A")
+    await expect(cards).toHaveCount(3)
+    expect(requests[2]?.source).toEqual(requests[0]?.source)
+    await reload()
+    await expect(cards).toHaveCount(3)
+    await expect(cards.locator("p.whitespace-pre-wrap")).toHaveText([
+      "B — العربية 12%",
+      "C from historical B",
+      "D from original A",
+    ])
+    await expect(generated).toBeEnabled()
+    await page.screenshot({ path: testInfo.outputPath("saved-image-cards.png"), fullPage: true })
+    await page.locator("html").evaluate((element) => (element.style.zoom = "2"))
+    await expect(b.getByRole("img")).toHaveJSProperty("naturalWidth", 128)
+    expect(
+      await b.evaluate((element) => {
+        const image = element.querySelector("img")?.getBoundingClientRect()
+        const card = element.getBoundingClientRect()
+        return !!image && image.left >= card.left && image.right <= card.right
+      }),
+    ).toBe(true)
+    await page.screenshot({ path: testInfo.outputPath("saved-image-cards-200-percent.png"), fullPage: true })
+    await page.locator("html").evaluate((element) => (element.style.zoom = ""))
+
+    // A transient image read error keeps the saved message and retries only its receipt.
+    const reads: string[] = []
+    await page.route(/\/api\/image-edit\/receipt\?/, (route) => {
+      const id = new URL(route.request().url()).searchParams.get("id") ?? ""
+      reads.push(id)
+      if (id === requests[0]?.id && reads.filter((value) => value === id).length === 1)
+        return route.fulfill({ status: 503, headers: { "access-control-allow-origin": "*" } })
+      return route.fallback()
+    })
+    await reload()
+    await expect(b.getByRole("alert")).toBeVisible()
+    await expect(b).toContainText("B — العربية 12%")
+    await b.getByRole("button", { name: labels.reload, exact: true }).click()
+    await expect(b.getByRole("img")).toHaveJSProperty("naturalWidth", 128)
+    await b.getByRole("img").click()
+    await submit("B after cold reload")
+    expect(requests[3]?.source).toEqual({ type: "edit", id: requests[0]?.id })
+    expect(requests).toHaveLength(4)
+  })
+}
+
+for (const timing of ["after failure", "before failure", "event recovery", "http rejection"]) {
+  test(`append: saved receipt recovery (${timing}) never sends another edit`, async ({ page }) => {
+    const { requests } = await setup(page, true, true, "en", true)
+    const editor = page.locator('[data-component="masked-image-editor"]')
+    const card = page.locator('[data-component="image-edit-result"]')
+    await page.locator('[data-component="tool-image-attachments"]').getByRole("button", { name: filename }).click()
+    await editor.getByRole("button", { name: "Paint area to edit", exact: true }).click()
+    await paint(page, editor)
+    await editor.getByRole("textbox").fill("saved before disconnect")
+    await editor.getByRole("button", { name: "Review request", exact: true }).click()
+    await editor.getByRole("button", { name: "Send image edit", exact: true }).click()
+    await expect(editor.getByText("Image added to the original session", { exact: true })).toBeVisible()
+    await page.keyboard.press("Escape")
+    await expect(card.getByRole("img")).toHaveJSProperty("naturalWidth", 128)
+
+    const reads: string[] = []
+    await page.route(/\/api\/image-edit\/receipt\?/, async (route) => {
+      reads.push(new URL(route.request().url()).searchParams.get("id") ?? "")
+      if (reads.length !== 1) return route.fallback()
+      if (timing === "http rejection")
+        return route.fulfill({ status: 403, headers: { "access-control-allow-origin": "*" } })
+      if (timing === "event recovery") return route.abort("connectionfailed")
+      // History has arrived, but the receipt fetch loses connectivity before returning.
+      await page.context().setOffline(true)
+      if (timing === "before failure") await page.context().setOffline(false)
+      await route.abort("internetdisconnected")
+    })
+    await page.reload()
+    if (timing === "after failure") {
+      await expect(card.getByRole("alert")).toBeVisible()
+      await expect(card).toContainText("saved before disconnect")
+      expect(await page.evaluate(() => navigator.onLine)).toBe(false)
+      await page.context().setOffline(false)
+    }
+    if (timing === "http rejection") {
+      await expect(card.getByRole("alert")).toBeVisible()
+      await page.evaluate(() => window.dispatchEvent(new Event("online")))
+      await expect(card.getByRole("alert")).toBeVisible()
+      expect(reads).toHaveLength(1)
+      await card.getByRole("button", { name: "Reload saved image", exact: true }).click()
+    }
+    await expect(card.getByRole("img")).toHaveJSProperty("naturalWidth", 128)
+    await expect(card.getByRole("alert")).toHaveCount(0)
+    expect(reads).toEqual([requests[0]?.id, requests[0]?.id])
+    expect(requests).toHaveLength(1)
+  })
+}
+
+test("editor result URLs are owned by the dialog, while the attachment URL remains usable", async ({ page }) => {
+  const { requests } = await setup(page, true)
+  await page.locator('[data-action="prompt-attach"]').click()
+  const chooser = page.waitForEvent("filechooser")
+  await page.getByRole("menuitem", { name: /^Images and files/ }).click()
+  await (await chooser).setFiles({ name: filename, mimeType: "image/png", buffer: Buffer.from(original, "base64") })
+  const attachment = page.getByRole("img", { name: filename, exact: true })
+  await expect(attachment).toHaveAttribute("src", /^blob:/)
+  const borrowed = await attachment.getAttribute("src")
+  if (!borrowed) throw new Error("Missing attachment URL")
+  await attachment.click()
+  const editor = page.locator('[data-component="masked-image-editor"]')
+  const link = editor.getByRole("link", { name: "Download image", exact: true })
+  await expect(link).toHaveAttribute("href", /^blob:/)
+  const initial = await link.getAttribute("href")
+  if (!initial) throw new Error("Missing original URL")
+  expect(initial).not.toBe(borrowed)
+  const owned: string[] = []
+  for (const description of ["first owned result", "second owned result"]) {
+    await expect(editor.getByRole("button", { name: "Brush", exact: true })).toBeEnabled()
+    await editor.getByRole("button", { name: "Brush", exact: true }).click()
+    await paint(page, editor)
+    await editor.getByRole("textbox").fill(description)
+    await editor.getByRole("button", { name: "Review request", exact: true }).click()
+    await editor.getByRole("button", { name: "Send image edit", exact: true }).click()
+    await expect(editor.locator('[data-slot="image-edit-versions"] > summary')).toHaveText(`Edit ${owned.length + 1}`)
+    await expect(link).toHaveAttribute("href", /^blob:/)
+    const url = await link.getAttribute("href")
+    if (!url) throw new Error("Missing result URL")
+    owned.push(url)
+    await expect(editor.getByRole("img")).toHaveJSProperty("naturalWidth", 128)
+    expect(
+      await page.evaluate(async (url) => {
+        const response = await fetch(url)
+        return {
+          type: response.headers.get("content-type"),
+          bytes: Array.from(new Uint8Array(await response.arrayBuffer())),
+        }
+      }, url),
+    ).toEqual({ type: "image/png", bytes: Array.from(Buffer.from(edited, "base64")) })
+  }
+  expect(new Set(owned).size).toBe(2)
+  expect(requests[1]?.source).toEqual({ type: "edit", id: requests[0]?.id })
+  await editor.locator('[data-slot="image-edit-versions"] > summary').click()
+  await editor.getByRole("button", { name: "Edit 1", exact: true }).click()
+  await expect(link).toHaveAttribute("href", owned[0])
+  await expect(editor.getByRole("img")).toHaveJSProperty("naturalWidth", 128)
+  await page.keyboard.press("Escape")
+  await expect(editor).toHaveCount(0)
+  expect(
+    await page.evaluate(
+      (urls) =>
+        Promise.all(
+          urls.map((url) =>
+            fetch(url).then(
+              () => true,
+              () => false,
+            ),
+          ),
+        ),
+      [...owned, initial],
+    ),
+  ).toEqual([false, false, false])
+  expect(await page.evaluate((url) => fetch(url).then((response) => response.ok), borrowed)).toBe(true)
+  await attachment.click()
+  await expect(link).toHaveAttribute("href", /^blob:/)
+  expect(await link.getAttribute("href")).not.toBe(initial)
+  await expect(editor.getByRole("img")).toHaveJSProperty("naturalWidth", 128)
+  await page.keyboard.press("Escape")
+  expect(requests).toHaveLength(2)
+})
+
+for (const layout of ["legacy", "v2"]) {
+  test(`${layout}: draft attachment reload and removal preserve bytes without retaining display URLs`, async ({
+    page,
+  }) => {
+    const { requests } = await setup(page, layout === "v2")
+    const add = page.locator('[data-action="prompt-attach"]')
+    if (layout === "v2") await add.click()
+    const chooser = page.waitForEvent("filechooser")
+    await (layout === "v2" ? page.getByRole("menuitem", { name: /^Images and files/ }) : add).click()
+    await (await chooser).setFiles({ name: filename, mimeType: "image/png", buffer: Buffer.from(original, "base64") })
+    const attachment = page.getByRole("img", { name: filename, exact: true })
+    await expect(attachment).toHaveJSProperty("naturalWidth", 128)
+    await page.reload()
+    await expect(attachment).toHaveJSProperty("naturalWidth", 128)
+    const url = await attachment.getAttribute("src")
+    if (!url) throw new Error("Missing restored attachment URL")
+    expect(await page.evaluate((url) => fetch(url).then((response) => response.ok), url)).toBe(true)
+    await attachment.click()
+    const editor = page.locator('[data-component="masked-image-editor"]')
+    await expect(editor.getByRole("img")).toHaveJSProperty("naturalWidth", 128)
+    const download = page.waitForEvent("download")
+    await editor.getByRole("link", { name: "Download image", exact: true }).click()
+    const chunks: Buffer[] = []
+    for await (const chunk of await (await download).createReadStream()) chunks.push(Buffer.from(chunk))
+    expect(Buffer.concat(chunks).toString("base64")).toBe(original)
+    await page.keyboard.press("Escape")
+    await expect(editor).toHaveCount(0)
+    expect(await page.evaluate((url) => fetch(url).then((response) => response.ok), url)).toBe(true)
+    await page.getByRole("button", { name: "Remove attachment", exact: true }).click()
+    await expect(attachment).toHaveCount(0)
+    await expect
+      .poll(() =>
+        page.evaluate(
+          (url) =>
+            fetch(url).then(
+              () => true,
+              () => false,
+            ),
+          url,
+        ),
+      )
+      .toBe(false)
+    await page.reload()
+    await expect(add).toBeVisible()
+    await expect(attachment).toHaveCount(0)
+    expect(requests).toHaveLength(0)
+  })
+}
+
 async function paint(page: Page, editor: Locator) {
   const box = await editor.locator("canvas").boundingBox()
   if (!box) throw new Error("Mask canvas not visible")
@@ -819,8 +1122,11 @@ async function paint(page: Page, editor: Locator) {
   await page.mouse.up()
 }
 
-async function setup(page: Page, v2: boolean, generated = false, locale = generated ? "ar" : "en") {
+async function setup(page: Page, v2: boolean, generated = false, locale = generated ? "ar" : "en", append = false) {
   const requests: Omit<ImageEditSubmitInput, "location">[] = []
+  const edits: unknown[] = []
+  const events: unknown[] = []
+  const receipts = new Map<string, { id: string; mime: "image/png"; data: string; messageID: string }>()
   // The legacy layout intentionally becomes unavailable after its product sunset.
   if (!v2) await page.clock.setFixedTime(new Date("2026-08-25T12:00:00Z"))
   const sessions = fixture.sessions.map((session) => (generated ? { ...session, workspaceID: workspace } : session))
@@ -831,14 +1137,18 @@ async function setup(page: Page, v2: boolean, generated = false, locale = genera
     project: fixture.project,
     provider: fixture.provider,
     pageMessages: () => ({ items: [] }),
+    events: () => events,
+    eventRetry: append ? 50 : undefined,
   })
   if (generated) {
     await page.route(`**/api/session/${fixture.sourceID}/message?*`, (route) =>
       route.fulfill({
         json: {
           data: [
+            ...edits.toReversed(),
             {
               id: message,
+              seq: 2,
               type: "assistant",
               time: { created: 1700000001000 },
               agent: "build",
@@ -858,13 +1168,32 @@ async function setup(page: Page, v2: boolean, generated = false, locale = genera
                 },
               ],
             },
-            { id: "msg_mask_prompt", type: "user", time: { created: 1700000000000 }, text: "Draw a synthetic fixture" },
+            {
+              id: "msg_mask_prompt",
+              seq: 1,
+              type: "user",
+              time: { created: 1700000000000 },
+              text: "Draw a synthetic fixture",
+            },
           ],
           cursor: {},
         },
       }),
     )
   }
+  await page.route(/\/api\/image-edit\/receipt\?/, (route) => {
+    const url = new URL(route.request().url())
+    expect(url.searchParams.get("scopeType")).toBe("session")
+    expect(url.searchParams.get("scopeID")).toBe(fixture.sourceID)
+    expect(url.searchParams.get("location[directory]")).toBe(fixture.directory)
+    expect(url.searchParams.get("location[workspace]")).toBe(workspace)
+    const id = url.searchParams.get("id") ?? ""
+    const result = receipts.get(id)
+    return route.fulfill({
+      json: { id, state: result ? "published" : "unknown", ...(result ? { result } : {}) },
+      headers: { "access-control-allow-origin": "*" },
+    })
+  })
   const result = Promise.withResolvers<void>()
   await page.route(/\/api\/image-edit(?:\/(?:target|status))?(?:\?|$)/, async (route) => {
     const request = route.request()
@@ -880,6 +1209,7 @@ async function setup(page: Page, v2: boolean, generated = false, locale = genera
     if (url.pathname === "/api/image-edit/status")
       return route.fulfill({
         json: {
+          ...(append ? { appendResults: true } : {}),
           generation: { model: target.model, state: "compatible" },
           editor: { state: "configured", target, source: "generation" },
         },
@@ -888,8 +1218,37 @@ async function setup(page: Page, v2: boolean, generated = false, locale = genera
     if (url.pathname === "/api/image-edit/target") return route.fulfill({ json: target, headers })
     const body: Omit<ImageEditSubmitInput, "location"> = request.postDataJSON()
     requests.push(body)
-    if (generated && !body.reconcile) await result.promise
+    if (generated && !append && !body.reconcile) await result.promise
     if (body.reconcile) result.resolve()
+    if (append) {
+      const receipt = { id: body.id, mime: "image/png" as const, data: edited, messageID: `msg_edit_${body.id}` }
+      if (!receipts.has(body.id)) {
+        receipts.set(body.id, receipt)
+        const message = {
+          id: receipt.messageID,
+          type: "image-edit-result",
+          sessionID: fixture.sourceID,
+          seq: edits.length + 3,
+          editID: body.id,
+          prompt: body.prompt,
+          time: { created: Date.now() },
+          source:
+            body.source.type === "upload"
+              ? { type: "upload", digest: createHash("sha256").update(Buffer.from(original, "base64")).digest("hex") }
+              : body.source,
+        }
+        edits.push(message)
+        events.push({
+          id: `evt_image_edit_${body.id}`,
+          type: "session.next.image.edit.result",
+          created: Date.now(),
+          location: { directory: fixture.directory, workspaceID: workspace },
+          durable: { aggregateID: fixture.sourceID, seq: message.seq, version: 1 },
+          data: { sessionID: fixture.sourceID, timestamp: message.time.created, message },
+        })
+      }
+      return route.fulfill({ json: receipts.get(body.id), headers })
+    }
     await route.fulfill({ json: { id: body.id, mime: "image/png", data: edited }, headers })
   })
   await page.addInitScript(

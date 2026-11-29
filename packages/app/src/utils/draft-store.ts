@@ -1,6 +1,6 @@
 import type { AsyncStorage } from "@solid-primitives/storage"
 
-export type BlobReference = { id: string; url: string }
+export type BlobReference = { id: string; url: string; data?: Blob }
 
 type Driver = {
   get(key: string): Promise<string | null>
@@ -10,15 +10,9 @@ type Driver = {
   getBlob(id: string): Promise<Blob | null>
 }
 
-export type DraftStore = AsyncStorage & { putBlob(blob: Blob): Promise<BlobReference> }
-const urls = new Map<string, string>()
-
-function blobUrl(id: string, blob: Blob) {
-  const existing = urls.get(id)
-  if (existing) return existing
-  const url = URL.createObjectURL(blob)
-  urls.set(id, url)
-  return url
+export type DraftStore = AsyncStorage & {
+  putBlob(blob: Blob): Promise<BlobReference>
+  getBlob?(id: string): Promise<Blob | null>
 }
 
 async function blobID(blob: Blob) {
@@ -30,14 +24,14 @@ async function blobID(blob: Blob) {
 
 export async function createBlobReference(blob: Blob): Promise<BlobReference> {
   const id = await blobID(blob)
-  return { id, url: blobUrl(id, blob) }
+  return { id, url: "", data: blob }
 }
 
 export function createDraftStore(driver: Driver): DraftStore {
   const versions = new Map<string, number>()
   const putBlob = async (blob: Blob) => {
     const id = await driver.putBlob(blob)
-    return { id, url: blobUrl(id, blob) }
+    return { id, url: "" }
   }
   const encode = async (value: unknown): Promise<unknown> => {
     if (Array.isArray(value)) return Promise.all(value.map(encode))
@@ -67,8 +61,8 @@ export function createDraftStore(driver: Driver): DraftStore {
     if (item.blob && typeof item.blob === "object") {
       const ref = item.blob as Record<string, unknown>
       if (typeof ref.id === "string") {
-        const blob = await driver.getBlob(ref.id)
-        if (blob) return { ...item, blob: { id: ref.id, url: blobUrl(ref.id, blob) } }
+        // Hydration must not create display URLs for every saved history entry.
+        return { ...item, blob: { id: ref.id, url: ref.id.startsWith("data:") ? ref.id : "" } }
       }
     }
     return Object.fromEntries(
@@ -91,6 +85,7 @@ export function createDraftStore(driver: Driver): DraftStore {
       await driver.remove(key)
     },
     putBlob,
+    getBlob: (id) => driver.getBlob(id),
   }
 }
 
@@ -153,8 +148,16 @@ export function createBrowserDraftStore(): DraftStore {
   })
 }
 
-export async function blobDataUrl(blob: BlobReference, mime: string) {
-  const data = await fetch(blob.url).then((response) => response.blob())
+export async function readDraftBlob(blob: BlobReference, store?: DraftStore) {
+  if (blob.data) return blob.data
+  const data = await store?.getBlob?.(blob.id)
+  if (data) return data
+  if (blob.url) return fetch(blob.url).then((response) => response.blob())
+  throw new Error(`Draft blob not found: ${blob.id}`)
+}
+
+export async function blobDataUrl(blob: BlobReference, mime: string, store?: DraftStore) {
+  const data = await readDraftBlob(blob, store)
   return new Promise<string>((resolve, reject) => {
     const reader = new FileReader()
     reader.addEventListener("error", () => reject(reader.error))

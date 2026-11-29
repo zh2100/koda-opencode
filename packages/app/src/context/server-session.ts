@@ -15,7 +15,7 @@ import type { FileDiffInfo, SessionMessageAssistant, SessionMessageInfo } from "
 import { batch } from "solid-js"
 import { createStore, produce, reconcile } from "solid-js/store"
 import { message as cleanMessage } from "@/utils/diffs"
-import { sessionNotFoundError } from "@/utils/server-errors"
+import { isSessionNotFoundError, sessionNotFoundError } from "@/utils/server-errors"
 import { rootSession } from "@/utils/session-route"
 import { normalizeSessionInfo } from "@/utils/session"
 import { compareMessages, messageKey, normalizeSessionMessages } from "@/utils/session-message"
@@ -48,89 +48,93 @@ function needsOlderTurnRoot(source: readonly SessionMessageInfo[]) {
 }
 
 function normalizeContextMessages(source: readonly ContextMessage[]): SessionMessageInfo[] {
-  return source.flatMap((message): SessionMessageInfo[] => {
-    if (message.type === "user")
-      return [
-        {
-          id: message.id,
-          type: "user",
-          text: message.text,
-          time: message.time,
-          files: normalizePromptFiles(message.files),
-          agents: normalizePromptAgents(message.agents),
-        },
-      ]
-    if (message.type === "assistant") {
-      const content = message.content.flatMap((part): SessionMessageAssistant["content"] => {
-        if (part.type === "text") return [{ type: "text", id: part.id, text: part.text }]
-        if (part.type === "reasoning") return [{ type: "reasoning", id: part.id, text: part.text, time: part.time }]
-        if (part.type === "tool") {
-          const state = part.state
-          return [
-            {
-              type: "tool",
-              id: part.id,
-              name: part.name,
-              time: part.time,
-              state:
-                state.status === "pending"
-                  ? { status: "streaming", input: state.input }
-                  : state.status === "running"
-                    ? { status: "running", input: state.input, metadata: state.structured ?? {} }
-                    : state.status === "completed"
-                      ? {
-                          status: "completed",
-                          input: state.input,
-                          content: state.content.map((item) => ({ ...item })),
-                          metadata: state.structured,
-                        }
-                      : {
-                          status: "error",
-                          input: state.input,
-                          content: state.content.map((item) => ({ ...item })),
-                          error: state.error,
-                        },
-            },
-          ]
-        }
-        return [] as SessionMessageAssistant["content"]
-      })
-      return [
-        {
-          id: message.id,
-          type: "assistant",
-          agent: message.agent,
-          model: message.model,
-          time: message.time,
-          content,
-          snapshot: message.snapshot && {
-            ...message.snapshot,
-            files: message.snapshot.files ? [...message.snapshot.files] : undefined,
+  const sequences = new Map(source.map((message) => [message.id, message.seq]))
+  return source
+    .flatMap((message): SessionMessageInfo[] => {
+      if (message.type === "image-edit-result" || message.type === "request-failed") return [message]
+      if (message.type === "user")
+        return [
+          {
+            id: message.id,
+            type: "user",
+            text: message.text,
+            time: message.time,
+            files: normalizePromptFiles(message.files),
+            agents: normalizePromptAgents(message.agents),
           },
-          finish: message.finish,
-          cost: message.cost,
-          tokens: message.tokens,
-          error: message.error,
-        },
-      ]
-    }
-    if (message.type === "shell")
-      return [
-        {
-          id: message.id,
-          type: "shell",
-          shellID: message.callID,
-          command: message.command,
-          status: message.output ? "completed" : "running",
-          output: message.output,
-          time: message.time,
-        },
-      ]
-    if (message.type === "compaction") return [{ ...message, status: "completed" }]
-    if (message.type === "agent-switched" || message.type === "model-switched") return [message]
-    if (message.type === "synthetic") return [{ ...message, description: message.text }]
-    return []
-  })
+        ]
+      if (message.type === "assistant") {
+        const content = message.content.flatMap((part): SessionMessageAssistant["content"] => {
+          if (part.type === "text") return [{ type: "text", id: part.id, text: part.text }]
+          if (part.type === "reasoning") return [{ type: "reasoning", id: part.id, text: part.text, time: part.time }]
+          if (part.type === "tool") {
+            const state = part.state
+            return [
+              {
+                type: "tool",
+                id: part.id,
+                name: part.name,
+                time: part.time,
+                state:
+                  state.status === "pending"
+                    ? { status: "streaming", input: state.input }
+                    : state.status === "running"
+                      ? { status: "running", input: state.input, metadata: state.structured ?? {} }
+                      : state.status === "completed"
+                        ? {
+                            status: "completed",
+                            input: state.input,
+                            content: state.content.map((item) => ({ ...item })),
+                            metadata: state.structured,
+                          }
+                        : {
+                            status: "error",
+                            input: state.input,
+                            content: state.content.map((item) => ({ ...item })),
+                            error: state.error,
+                          },
+              },
+            ]
+          }
+          return [] as SessionMessageAssistant["content"]
+        })
+        return [
+          {
+            id: message.id,
+            type: "assistant",
+            agent: message.agent,
+            model: message.model,
+            time: message.time,
+            content,
+            snapshot: message.snapshot && {
+              ...message.snapshot,
+              files: message.snapshot.files ? [...message.snapshot.files] : undefined,
+            },
+            finish: message.finish,
+            cost: message.cost,
+            tokens: message.tokens,
+            error: message.error,
+          },
+        ]
+      }
+      if (message.type === "shell")
+        return [
+          {
+            id: message.id,
+            type: "shell",
+            shellID: message.callID,
+            command: message.command,
+            status: message.output ? "completed" : "running",
+            output: message.output,
+            time: message.time,
+          },
+        ]
+      if (message.type === "compaction") return [{ ...message, status: "completed" }]
+      if (message.type === "agent-switched" || message.type === "model-switched") return [message]
+      if (message.type === "synthetic") return [{ ...message, description: message.text }]
+      return []
+    })
+    .map((message) => ({ ...message, seq: sequences.get(message.id) }))
 }
 
 type OptimisticItem = {
@@ -421,10 +425,23 @@ export function createServerSession(
           if (!result.data) throw sessionNotFoundError(sessionID)
           return result.data
         })
-    const resolved = request.then((result) => {
-      if (generations.get(sessionID) !== active) return result
-      return remember(result)
-    })
+    const resolved: Promise<Session> = request.then(
+      (result) => {
+        if (requests.get(sessionID) !== resolved) return data.info[sessionID] ?? result
+        return remember(result)
+      },
+      (error: unknown) => {
+        // Only the session lookup is authoritative, not a failed history/receipt request.
+        if (!isSessionNotFoundError(error, sessionID)) throw error
+        if (requests.get(sessionID) !== resolved) {
+          const current = data.info[sessionID]
+          if (current) return current
+          throw error
+        }
+        forget(sessionID)
+        throw error
+      },
+    )
     requests.set(sessionID, resolved)
     const cleanup = () => {
       if (requests.get(sessionID) === resolved) requests.delete(sessionID)
@@ -618,6 +635,17 @@ export function createServerSession(
         }
       }),
     )
+  }
+
+  const forget = (sessionID: string) => {
+    seen.delete(sessionID)
+    dirty.delete(sessionID)
+    messageForce.delete(sessionID)
+    infoSeen.delete(sessionID)
+    batch(() => {
+      evict([sessionID])
+      setData("info", produce((draft) => void delete draft[sessionID]))
+    })
   }
 
   const protectedSessions = () =>
@@ -1131,26 +1159,20 @@ export function createServerSession(
     }
     switch (event.type) {
       case "session.created":
-        remember((event.properties as { info: Session }).info)
-        bindPromptDirectory((event.properties as { info: Session }).info)
-        return
       case "session.updated": {
         const info = (event.properties as { info: Session }).info
+        // An authoritative event supersedes a pending lookup; an optimistic remember() does not.
+        requests.delete(info.id)
         remember(info)
         bindPromptDirectory(info)
-        if (info.time.archived) evict([info.id])
+        if (event.type === "session.updated" && info.time.archived) evict([info.id])
         return
       }
       case "session.deleted": {
         const properties = event.properties as { sessionID?: string; info?: Session }
         const sessionID = properties.info?.id ?? properties.sessionID
         if (!sessionID) return
-        infoSeen.delete(sessionID)
-        setData(
-          "info",
-          produce((draft) => void delete draft[sessionID]),
-        )
-        evict([sessionID])
+        forget(sessionID)
         return
       }
       case "todo.updated": {

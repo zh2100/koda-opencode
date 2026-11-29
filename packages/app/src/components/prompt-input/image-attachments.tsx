@@ -7,6 +7,8 @@ import { AttachmentCardV2 } from "@opencode-ai/session-ui/v2/attachment-card-v2"
 import { CommentCardV2 } from "@opencode-ai/session-ui/v2/comment-card-v2"
 import { typeLabel } from "@opencode-ai/session-ui/message-file"
 import type { ContextItem, ImageAttachmentPart } from "@/context/prompt"
+import { usePlatform } from "@/context/platform"
+import { createDraftAttachmentURLs } from "@/utils/draft-blob-url"
 import "./image-attachments.css"
 
 type PromptCommentItem = ContextItem & { key: string }
@@ -38,6 +40,8 @@ const removeClassV2 =
 const nameClass = "absolute bottom-0 start-0 end-0 px-1 py-0.5 bg-black/50 rounded-b-md"
 
 export const PromptImageAttachments: Component<PromptImageAttachmentsProps> = (props) => {
+  const platform = usePlatform()
+  const attachments = createDraftAttachmentURLs(() => props.attachments, platform.draftStore)
   return (
     <Show when={props.attachments.length > 0 || (props.newLayoutDesigns && (props.comments?.length ?? 0) > 0)}>
       <div data-slot="prompt-attachments" classList={{ relative: props.newLayoutDesigns }}>
@@ -79,7 +83,7 @@ export const PromptImageAttachments: Component<PromptImageAttachmentsProps> = (p
               )}
             </For>
           </Show>
-          <For each={props.attachments}>
+          <For each={attachments()}>
             {(attachment) => {
               const image = typeof attachment.mime === "string" && attachment.mime.startsWith("image/")
               const pdf = attachment.mime === "application/pdf" || attachment.filename.toLowerCase().endsWith(".pdf")

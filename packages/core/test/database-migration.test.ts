@@ -2,6 +2,8 @@ import scheduledRunOwnerMigration from "@opencode-ai/core/database/migration/202
 import imageAttemptMigration from "@opencode-ai/core/database/migration/20261123190132_image_attempt"
 import imageEditMigration from "@opencode-ai/core/database/migration/20261124051520_image_edit"
 import sessionInputInvalidationMigration from "@opencode-ai/core/database/migration/20261124150601_session_input_invalidation"
+import imageEditResultMigration from "@opencode-ai/core/database/migration/20261127045540_image_edit_result"
+import maskedImageEditMigration from "@opencode-ai/core/database/migration/20261125011752_masked_image_edit"
 import { reserveImage } from "@opencode-ai/core/session/image-attempt"
 import { describe, expect, test } from "bun:test"
 import { $ } from "bun"
@@ -44,6 +46,27 @@ const run = <A, E>(effect: Effect.Effect<A, E, SqlClientService>) =>
 const makeDb = EffectDrizzleSqlite.makeWithDefaults()
 
 describe("DatabaseMigration", () => {
+  test("adds publication state without publishing or losing legacy image edit receipts", async () => {
+    await run(
+      Effect.gen(function* () {
+        const db = yield* makeDb
+        yield* db.run(sql`CREATE TABLE session (id text PRIMARY KEY)`)
+        yield* db.run(sql`INSERT INTO session VALUES ('ses_preserved')`)
+        yield* DatabaseMigration.applyOnly(db, [maskedImageEditMigration])
+        yield* db.run(sql`INSERT INTO masked_image_edit (id, scope, session_id, fingerprint, result)
+        VALUES ('edit_old', 'scope', 'ses_preserved', 'fingerprint', '{"mime":"image/png","data":"preserved"}')`)
+        yield* DatabaseMigration.applyOnly(db, [imageEditResultMigration])
+        expect(yield* db.get(sql`SELECT id, result, message, published, failure FROM masked_image_edit`)).toEqual({
+          id: "edit_old",
+          result: '{"mime":"image/png","data":"preserved"}',
+          message: null,
+          published: 0,
+          failure: null,
+        })
+      }),
+    )
+  })
+
   test("adds input eligibility without deleting pending or promoted admission identities", async () => {
     await run(
       Effect.gen(function* () {
@@ -105,8 +128,8 @@ describe("DatabaseMigration", () => {
         expect(yield* db.get(sql`SELECT count(*) AS count FROM image_attempt`)).toEqual({ count: 1 })
         yield* db.run(sql`update image_attempt set digest='old-receipt'`)
         yield* DatabaseMigration.applyOnly(db, [imageEditMigration])
-        expect(yield* db.get(sql`select digest from image_attempt`)).toEqual({digest:'old-receipt'})
-        expect(yield* db.get(sql`select count(*) as count from image_edit`)).toEqual({count:0})
+        expect(yield* db.get(sql`select digest from image_attempt`)).toEqual({ digest: "old-receipt" })
+        expect(yield* db.get(sql`select count(*) as count from image_edit`)).toEqual({ count: 0 })
       }),
     )
   })

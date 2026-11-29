@@ -1,5 +1,5 @@
 import type { JsonValue, OpenCodeEvent } from "@opencode-ai/client"
-import type { SessionMessageInfo, SessionPendingMessage } from "@/utils/protocol-types"
+import type { SessionImageEditResult, SessionMessageInfo, SessionPendingMessage } from "@/utils/protocol-types"
 import { normalizePromptAgents, normalizePromptFiles } from "@/utils/session-prompt"
 
 export type V2SessionEvent = {
@@ -7,10 +7,14 @@ export type V2SessionEvent = {
   type: string
   metadata?: Record<string, JsonValue>
   created?: number
+  seq?: number
   data: {
     sessionID: string
+    message: SessionImageEditResult
     timestamp: number
     messageID: string
+    userMessageID: string
+    category: Extract<SessionMessageInfo, { type: "request-failed" }>["category"]
     inputID: string
     assistantMessageID: string
     agent: string
@@ -87,6 +91,7 @@ export function adaptV2SessionEvent(event: OpenCodeEvent): V2SessionEvent | unde
     type,
     metadata: event.metadata as Record<string, JsonValue> | undefined,
     created: undefined,
+    seq: "durable" in event ? event.durable?.seq : undefined,
     data: normalized as V2SessionEvent["data"],
   }
 }
@@ -114,9 +119,22 @@ export function createV2SessionReducer() {
       touched,
     })
     const append = (message: SessionMessageInfo) =>
-      result(source.some((item) => item.id === message.id) ? [...source] : [...source, message], [message.id])
+      result(
+        source.some((item) => item.id === message.id) ? [...source] : [...source, { ...message, seq: event.seq }],
+        [message.id],
+      )
 
     switch (event.type) {
+      case "session.next.request.failed":
+        return append({
+          id: event.data.messageID,
+          type: "request-failed",
+          userMessageID: event.data.userMessageID,
+          category: event.data.category,
+          time: { created: event.data.timestamp },
+        })
+      case "session.next.image.edit.result":
+        return append(event.data.message)
       case "session.next.prompt.admitted":
         pending.set(key(sessionID, event.data.messageID), {
           type: "user",
@@ -129,7 +147,8 @@ export function createV2SessionReducer() {
         return result([...source])
       case "session.next.prompted": {
         const input = pending.get(key(sessionID, event.data.messageID))
-        if (!input && !event.data.prompt) return { sessionID, messages: [...source], touched: [], missing: event.data.messageID }
+        if (!input && !event.data.prompt)
+          return { sessionID, messages: [...source], touched: [], missing: event.data.messageID }
         const value = input ?? {
           type: "user" as const,
           data: {
@@ -143,10 +162,10 @@ export function createV2SessionReducer() {
           return append({
             id: event.data.messageID,
             type: "user",
-             metadata: "metadata" in value.data ? value.data.metadata : undefined,
+            metadata: "metadata" in value.data ? value.data.metadata : undefined,
             text: value.data.text,
-             files: value.data.files,
-             agents: value.data.agents,
+            files: value.data.files,
+            agents: value.data.agents,
             time: { created: event.data.timestamp },
           })
         return append({
@@ -182,7 +201,7 @@ export function createV2SessionReducer() {
         return append({
           id: messageID(event.id),
           type: "synthetic",
-           metadata: event.metadata,
+          metadata: event.metadata,
           text: event.data.text,
           time: { created: event.data.timestamp },
         })
@@ -214,7 +233,7 @@ export function createV2SessionReducer() {
           current && current.id !== event.data.assistantMessageID
             ? update(source, current.id, (item) =>
                 item.type === "assistant"
-                ? { ...item, retry: undefined, time: { ...item.time, completed: event.data.timestamp } }
+                  ? { ...item, retry: undefined, time: { ...item.time, completed: event.data.timestamp } }
                   : item,
               )
             : [...source]
@@ -248,7 +267,7 @@ export function createV2SessionReducer() {
               model: event.data.model,
               content: [],
               snapshot: event.data.snapshot ? { start: event.data.snapshot } : undefined,
-                   time: { created: event.data.timestamp },
+              time: { created: event.data.timestamp },
             },
           ],
           current ? [current.id, event.data.assistantMessageID] : [event.data.assistantMessageID],
@@ -283,18 +302,36 @@ export function createV2SessionReducer() {
       case "session.next.text.started":
         return updateAssistant(source, event.data.assistantMessageID, sessionID, (item) => ({
           ...item,
-          content: insertByID(item.content, "text", event.data.textID, { type: "text", id: event.data.textID, text: "" }),
+          content: insertByID(item.content, "text", event.data.textID, {
+            type: "text",
+            id: event.data.textID,
+            text: "",
+          }),
         }))
       case "session.next.text.delta":
-        return updateContentByID(source, event.data.assistantMessageID, sessionID, "text", event.data.textID, (item) => ({
-          ...item,
-          text: item.text + event.data.delta,
-        }))
+        return updateContentByID(
+          source,
+          event.data.assistantMessageID,
+          sessionID,
+          "text",
+          event.data.textID,
+          (item) => ({
+            ...item,
+            text: item.text + event.data.delta,
+          }),
+        )
       case "session.next.text.ended":
-        return updateContentByID(source, event.data.assistantMessageID, sessionID, "text", event.data.textID, (item) => ({
-          ...item,
-          text: event.data.text,
-        }))
+        return updateContentByID(
+          source,
+          event.data.assistantMessageID,
+          sessionID,
+          "text",
+          event.data.textID,
+          (item) => ({
+            ...item,
+            text: event.data.text,
+          }),
+        )
       case "session.next.reasoning.started":
         return updateAssistant(source, event.data.assistantMessageID, sessionID, (item) => ({
           ...item,
@@ -344,7 +381,7 @@ export function createV2SessionReducer() {
                   id: event.data.callID,
                   name: event.data.name,
                   state: { status: "streaming", input: "" },
-                   time: { created: event.data.timestamp },
+                  time: { created: event.data.timestamp },
                 },
               ],
         }))
@@ -364,7 +401,7 @@ export function createV2SessionReducer() {
       case "session.next.tool.progress":
         return updateTool(source, event.data.assistantMessageID, event.data.callID, sessionID, (tool) =>
           tool.state.status === "running"
-              ? {
+            ? {
                 ...tool,
                 state: { ...tool.state, metadata: event.data.structured },
               }
@@ -412,7 +449,11 @@ export function createV2SessionReducer() {
         if (!current) return result([...source])
         return updateAssistant(source, current.id, sessionID, (item) => ({
           ...item,
-          retry: { attempt: event.data.attempt, at: event.data.timestamp, error: { type: "unknown", message: event.data.error.message } },
+          retry: {
+            attempt: event.data.attempt,
+            at: event.data.timestamp,
+            error: { type: "unknown", message: event.data.error.message },
+          },
         }))
       }
       case "session.execution.succeeded":
@@ -449,7 +490,13 @@ export function createV2SessionReducer() {
         return result(
           update(source, currentID, (item) =>
             item.type === "compaction"
-              ? { ...item, status: "completed", reason: event.data.reason, summary: event.data.text, recent: event.data.recent }
+              ? {
+                  ...item,
+                  status: "completed",
+                  reason: event.data.reason,
+                  summary: event.data.text,
+                  recent: event.data.recent,
+                }
               : item,
           ),
           [currentID],

@@ -264,6 +264,7 @@ const assistant = (message: SessionMessage.Assistant, model: Model) => {
 
 function toLLMMessage(message: SessionMessage.Message, model: Model): Message[] {
   switch (message.type) {
+    case "image-edit-result":
     case "agent-switched":
     case "model-switched":
       return []
@@ -281,6 +282,8 @@ function toLLMMessage(message: SessionMessage.Message, model: Model): Message[] 
       ]
     case "synthetic":
       return [Message.make({ id: message.id, role: "user", content: message.text, metadata: message.metadata })]
+    case "request-failed":
+      return []
     case "system":
       return [Message.system(message.text)]
     case "shell":

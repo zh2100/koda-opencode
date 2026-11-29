@@ -229,6 +229,11 @@ const createPlatform = (windowState: DesktopWindowState): Platform => {
     },
 
     storage,
+    imageEditReceipts: {
+      list: window.api.receiptList,
+      add: window.api.receiptAdd,
+      remove: window.api.receiptRemove,
+    },
     draftStore: createDraftStore({
       get: window.api.draftGet,
       set: window.api.draftSet,

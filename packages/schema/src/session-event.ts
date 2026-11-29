@@ -51,6 +51,17 @@ const stepSettlementOptions = {
 export const UnknownError = SessionMessage.UnknownError
 export type UnknownError = SessionMessage.UnknownError
 
+export const RequestFailed = Event.define({
+  type: "session.next.request.failed",
+  ...options,
+  schema: {
+    ...Base,
+    messageID: SessionMessage.ID,
+    userMessageID: SessionMessage.ID,
+    category: SessionMessage.RequestFailureCategory,
+  },
+})
+
 export const AgentSwitched = Event.define({
   type: "session.next.agent.switched",
   ...options,
@@ -61,6 +72,12 @@ export const AgentSwitched = Event.define({
   },
 })
 export type AgentSwitched = typeof AgentSwitched.Type
+
+export const ImageEditResult = Event.define({
+  type: "session.next.image.edit.result",
+  ...options,
+  schema: { ...Base, message: SessionMessage.ImageEditResult },
+})
 
 export const ModelSwitched = Event.define({
   type: "session.next.model.switched",
@@ -446,6 +463,8 @@ export namespace RevertEvent {
 }
 
 export const DurableDefinitions = Event.inventory(
+  RequestFailed,
+  ImageEditResult,
   AgentSwitched,
   ModelSwitched,
   Moved,
@@ -477,6 +496,8 @@ export const DurableDefinitions = Event.inventory(
 )
 
 export const Definitions = Event.inventory(
+  RequestFailed,
+  ImageEditResult,
   AgentSwitched,
   ModelSwitched,
   Moved,

@@ -100,6 +100,17 @@ export function update(adapter: Adapter, event: SessionEvent.Event) {
 
   return Effect.gen(function* () {
     yield* SessionEvent.All.match(event, {
+      "session.next.request.failed": (event) =>
+        adapter.appendMessage(
+          SessionMessage.RequestFailed.make({
+            id: event.data.messageID,
+            type: "request-failed",
+            userMessageID: event.data.userMessageID,
+            category: event.data.category,
+            time: { created: event.data.timestamp },
+          }),
+        ),
+      "session.next.image.edit.result": (event) => adapter.appendMessage(event.data.message),
       "session.next.agent.switched": (event) => {
         return adapter.appendMessage(
           SessionMessage.AgentSwitched.make({

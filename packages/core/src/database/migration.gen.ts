@@ -50,5 +50,6 @@ export const migrations = (
     import("./migration/20261124051520_image_edit"),
     import("./migration/20261124150601_session_input_invalidation"),
     import("./migration/20261125011752_masked_image_edit"),
+    import("./migration/20261127045540_image_edit_result"),
   ])
 ).map((module) => module.default) satisfies DatabaseMigration.Migration[]
