@@ -1,3 +1,4 @@
+import { Hash } from "@opencode-ai/core/util/hash"
 import { describe, expect, beforeAll, beforeEach, afterAll } from "bun:test"
 import { Effect, Layer, Ref } from "effect"
 import { HttpClient, HttpClientResponse } from "effect/unstable/http"
@@ -16,18 +17,22 @@ import path from "path"
 // cache themselves and silence the eager refresh fork. Save/restore around
 // the suite — never leak the mutation to subsequent test files in the same
 // bun process.
+const source = "http://catalog.example.test"
+const ORIGINAL_SOURCE = Flag.OPENCODE_MODELS_URL
 const ORIGINAL_MODELS_PATH = Flag.OPENCODE_MODELS_PATH
 const ORIGINAL_DISABLE_FETCH = Flag.OPENCODE_DISABLE_MODELS_FETCH
 beforeAll(() => {
   Flag.OPENCODE_MODELS_PATH = undefined
-  Flag.OPENCODE_DISABLE_MODELS_FETCH = true
+  Flag.OPENCODE_MODELS_URL = source
+  Flag.OPENCODE_DISABLE_MODELS_FETCH = false
 })
 afterAll(() => {
+  Flag.OPENCODE_MODELS_URL = ORIGINAL_SOURCE
   Flag.OPENCODE_MODELS_PATH = ORIGINAL_MODELS_PATH
   Flag.OPENCODE_DISABLE_MODELS_FETCH = ORIGINAL_DISABLE_FETCH
 })
 
-const cacheFile = path.join(Global.Path.cache, "models.json")
+const cacheFile = path.join(Global.Path.cache, `models-${Hash.fast(source)}.json`)
 
 const fixture: Record<string, ModelsDev.Provider> = {
   acme: {
@@ -127,9 +132,21 @@ const initialState: MockState = {
 }
 
 describe("ModelsDev Service", () => {
+  for (const url of [undefined, "https://models.opencode.ai"]) {
+    it.live(`never refreshes a hosted catalog with source ${url ?? "unset"}, including forced refresh`, () => Effect.gen(function* () {
+      Flag.OPENCODE_MODELS_URL = url
+      const state = yield* Ref.make(initialState)
+      try {
+        yield* provided(state, ModelsDev.Service.use(s => s.refresh(true)))
+        expect((yield* Ref.get(state)).calls).toEqual([])
+      } finally {
+        Flag.OPENCODE_MODELS_URL = source
+      }
+    }))
+  }
   it.live("get() returns providers from disk when cache file exists", () =>
     Effect.gen(function* () {
-      yield* writeCache(fixture)
+      yield* writeCache({ ...fixture, opencode: { ...fixture.acme, id: "opencode" } })
       const state = yield* Ref.make(initialState)
       const result = yield* provided(
         state,

@@ -1,11 +1,18 @@
-import { expect, type Browser, type Page, type Request, type TestInfo } from "@playwright/test"
+import { expect, type APIRequestContext, type Browser, type Page, type Request, type TestInfo } from "@playwright/test"
 import { appendFile } from "node:fs/promises"
 import { closeSync, openSync, writeSync } from "node:fs"
 import { execFile } from "node:child_process"
 import { promisify } from "node:util"
 
 // Manual resource-lifecycle diagnostic: forced GC and OS sampling are not timing benchmarks.
-export async function runReceiptSoak(page: Page, browser: Browser, testInfo: TestInfo, cycles: number) {
+export async function runReceiptSoak(
+  page: Page,
+  browser: Browser,
+  request: APIRequestContext,
+  testInfo: TestInfo,
+  cycles: number,
+  directory: string,
+) {
   const probe = process.env.IMAGE_ACCEPTANCE_SOAK_PROBE ?? "cumulative"
   if (probe !== "cumulative" && probe !== "bounded") throw new Error("Invalid soak probe")
   const snapshots = process.env.IMAGE_ACCEPTANCE_HEAP_SNAPSHOTS === "1"
@@ -15,6 +22,15 @@ export async function runReceiptSoak(page: Page, browser: Browser, testInfo: Tes
   const file = testInfo.outputPath("receipt-soak.jsonl")
   const cards = page.locator('[data-component="image-edit-result"]')
   const editor = page.locator('[data-component="masked-image-editor"]')
+  // The seeded original session can already contain saved edits in a serial suite.
+  const id = `ses_soak_return_${crypto.randomUUID().replaceAll("-", "")}`
+  const params = { "location[directory]": directory }
+  expect((await request.post("/api/session", { params, data: { id, location: { directory } } })).ok()).toBe(true)
+  expect((await request.patch(`/api/session/${id}`, { params, data: { title: "Receipt soak control" } })).ok()).toBe(true)
+  const control = page.getByRole("button", { name: /Receipt soak control image-acceptance-project/ })
+  await control.click()
+  await expect(page).toHaveURL(new RegExp(`/session/${id}$`))
+  await expect(cards).toHaveCount(0)
   const origin = await page.evaluate(() => performance.timeOrigin)
   const baselineURLs = await page.evaluate(() =>
     performance
@@ -59,7 +75,8 @@ export async function runReceiptSoak(page: Page, browser: Browser, testInfo: Tes
                 "-NoProfile",
                 "-NonInteractive",
                 "-Command",
-                `Get-Process -Id ${processIDs.join(",")} -ErrorAction SilentlyContinue | Select-Object Id,ProcessName,WorkingSet64,PrivateMemorySize64 | ConvertTo-Json -Compress`,
+                // A transient Chromium utility may exit between CDP enumeration and the OS sample.
+                `Get-Process -ErrorAction Stop | Where-Object Id -in @(${processIDs.join(",")}) | Select-Object Id,ProcessName,WorkingSet64,PrivateMemorySize64 | ConvertTo-Json -Compress`,
               ],
               { timeout: 20_000 },
             )
@@ -138,9 +155,10 @@ export async function runReceiptSoak(page: Page, browser: Browser, testInfo: Tes
       await page.keyboard.press("Escape")
       await expect(editor).toHaveCount(0)
       await sample(cycle, "editor-closed")
-      await page.getByRole("button", { name: /Original acceptance session image-acceptance-project/ }).click()
+      await control.click()
+      await expect(page).toHaveURL(new RegExp(`/session/${id}$`))
       await expect(cards).toHaveCount(0)
-      await expect(page.getByRole("button", { name: "original.png", exact: true })).toBeEnabled()
+      await expect(page.locator('[data-action="prompt-attach"]')).toBeEnabled()
       await expect
         .poll(() =>
           page.evaluate((baseline) => {

@@ -114,7 +114,6 @@ import { Persist, persisted } from "@/utils/persist"
 import { extractPromptFromParts } from "@/utils/prompt"
 import { formatServerError, isLocalSessionNotFoundError, isSessionNotFoundError } from "@/utils/server-errors"
 import { legacySessionHref, requireServerKey, sessionHref } from "@/utils/session-route"
-import { useUsageExceededDialogs } from "./session/usage-exceeded-dialogs"
 import { createSessionOwnership } from "./session/session-ownership"
 import { createSessionLineage } from "./session/session-lineage"
 
@@ -1867,23 +1866,20 @@ export default function Page() {
 
   const revertMutation = useMutation(() => ({
     mutationFn: async (input: { sessionID: string; messageID: string }) => {
-      const session = sdk().client.session
-      const v2 = sdk().client.v2
-      const revert = v2.session.revert
+      const session = sdk().client.v2.session
       const target = sync()
-      const last = target.session.get(input.sessionID)?.revert
-      const value = draft(input.messageID)
-      await runPromptRollbackMutation({
-        capturePrompt: prompt.capture,
-        optimistic: (prompt) => {
-          roll(input.sessionID, { messageID: input.messageID }, target)
-          prompt.set(value)
-        },
-         request: () => halt(input.sessionID).then(() => revert.stage(input)),
-        complete: () => undefined,
-        rollback: () => roll(input.sessionID, last, target),
-        fail,
-      })
+      const draft = prompt.capture()
+      const { sessionID } = input
+      if (queuedFollowups().length) setFollowup("paused", sessionID, true)
+      try {
+        if (busy(sessionID)) await session.interrupt({ sessionID }, { throwOnError: true })
+        await session.revert.stage(input, { throwOnError: true })
+        await session.revert.commit({ sessionID }, { throwOnError: true })
+        draft.reset()
+      } finally {
+        // A failed commit may still leave a staged boundary. Reload rather than guessing the history.
+        await target.session.sync(sessionID, { force: true })
+      }
     },
   }))
 
@@ -1927,7 +1923,7 @@ export default function Page() {
 
   const revert = (input: { sessionID: string; messageID: string }) => {
     if (reverting()) return
-    return revertMutation.mutateAsync(input)
+    return revertMutation.mutateAsync(input).catch(fail)
   }
 
   const restore = (id: string) => {
@@ -2062,7 +2058,6 @@ export default function Page() {
     if (fillFrame !== undefined) cancelAnimationFrame(fillFrame)
   })
 
-  useUsageExceededDialogs()
 
   const mobileTabs = (compact = false, bottom = false) => (
     <Tabs value={store.mobileTab} class="h-auto">

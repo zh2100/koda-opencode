@@ -61,7 +61,8 @@ export async function runReceiptMemoryControl(
                 "-NoProfile",
                 "-NonInteractive",
                 "-Command",
-                `Get-Process -Id ${ids.join(",")} -ErrorAction SilentlyContinue | Select-Object Id,ProcessName,WorkingSet64,PrivateMemorySize64 | ConvertTo-Json -Compress`,
+                // A transient Chromium utility may exit between CDP enumeration and the OS sample.
+                `Get-Process -ErrorAction Stop | Where-Object Id -in @(${ids.join(",")}) | Select-Object Id,ProcessName,WorkingSet64,PrivateMemorySize64 | ConvertTo-Json -Compress`,
               ],
               { timeout: 20_000 },
             )

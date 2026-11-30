@@ -411,7 +411,7 @@ test("real Server: multiple large PNG receipts, scroll, download and blob cleanu
   }
   if (cycles && !process.env.IMAGE_ACCEPTANCE_MEMORY_CONTROL) {
     const { runReceiptSoak } = await import("../performance/image-edit/receipt-soak")
-    await runReceiptSoak(page, browser, testInfo, cycles)
+    await runReceiptSoak(page, browser, request, testInfo, cycles, state.directory)
   }
   const final = await (await request.get("/__acceptance")).json()
   expect(final.received.slice(state.received.length)).toHaveLength(4)

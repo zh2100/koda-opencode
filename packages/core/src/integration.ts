@@ -1,3 +1,4 @@
+import { OpenCodeCloud } from "./opencode-cloud"
 export * as Integration from "./integration"
 
 import { makeLocationNode } from "./effect/app-node"
@@ -283,7 +284,10 @@ export const locationLayer = Layer.effect(
           },
         },
       }),
-      finalize: () => events.publish(Event.Updated, {}).pipe(Effect.asVoid),
+      finalize: (draft) => {
+        for (const id of OpenCodeCloud.providers) draft.remove(ID.make(id))
+        return events.publish(Event.Updated, {}).pipe(Effect.asVoid)
+      },
     })
 
     const resolveConnections = (entry: Entry | undefined, saved: readonly Credential.Info[]) => {

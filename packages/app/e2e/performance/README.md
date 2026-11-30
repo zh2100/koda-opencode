@@ -48,7 +48,7 @@ This follows the stack's own guidance: [Electron recommends repeated Chrome DevT
 
 These Playwright benchmarks profile the shared app renderer in Chromium. A future packaged Electron benchmark that needs main-process and multi-process attribution should use Electron's official [`contentTracing`](https://www.electronjs.org/docs/latest/api/content-tracing/) API rather than extending this renderer harness with bespoke process instrumentation.
 
-CPU and high-volume visual profiling are disabled by default. Set `TIMELINE_CPU_PROFILE=1` to enable both, or additionally set `TIMELINE_VISUAL_PROFILE=0` for CPU-only profiling.
+CPU and high-volume visual profiling are disabled by default. Set `TIMELINE_CPU_PROFILE=1` to enable both, or additionally set `TIMELINE_VISUAL_PROFILE=0` for CPU-only profiling. Every completed CPU capture retains the full `.cpuprofile` (nodes, call paths, samples, and timing) under `test-results/performance/cpu-profiles`; set `TIMELINE_CPU_PROFILE_DIR` to choose another directory. The console prints its path and a top-40 summary, which is not a replacement for the raw profile. Captures use unique filenames and exclusive writes so repeated runs do not replace earlier evidence.
 
 The streaming scenario's 30x CPU throttle is a deterministic stress profile, not a simulated end-user device.
 

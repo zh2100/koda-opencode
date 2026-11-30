@@ -1,3 +1,4 @@
+import { OpenCodeCloud } from "@opencode-ai/core/opencode-cloud"
 import type { Argv } from "yargs"
 import { Auth } from "../../auth"
 import { cmd } from "./cmd"
@@ -296,8 +297,9 @@ export const ProvidersLoginCommand = effectCmd({
     yield* Prompt.intro("Add credential")
     if (args.url) {
       const url = args.url.replace(/\/+$/, "")
+      if (OpenCodeCloud.hosted(url)) return yield* fail("OpenCode accounts are disabled in Koda")
       const wellknown = (yield* cliTry(`Failed to load auth provider metadata from ${url}: `, () =>
-        fetch(`${url}/.well-known/opencode`).then((x) => x.json()),
+        fetch(`${url}/.well-known/opencode`, { redirect: "error" }).then((x) => x.json()),
       )) as {
         auth: { command: string[]; env: string }
       }
@@ -327,7 +329,7 @@ export const ProvidersLoginCommand = effectCmd({
     const pluginSvc = yield* Plugin.Service
     const config = yield* cfgSvc.get()
 
-    const disabled = new Set(config.disabled_providers ?? [])
+    const disabled = new Set([...OpenCodeCloud.providers, ...(config.disabled_providers ?? [])])
     const enabled = config.enabled_providers ? new Set(config.enabled_providers) : undefined
 
     const providers: Record<string, { id: string; name: string }> = {}
@@ -412,6 +414,7 @@ export const ProvidersLoginCommand = effectCmd({
         }),
       )).replace(/^@ai-sdk\//, "")
 
+      if (OpenCodeCloud.provider(provider)) return yield* fail("OpenCode accounts are disabled in Koda")
       const customPlugin = hooks.findLast((x) => x.auth?.provider === provider)
       if (customPlugin && customPlugin.auth) {
         const handled = yield* handlePluginAuth({ auth: customPlugin.auth! }, provider, args.method)
@@ -433,17 +436,13 @@ export const ProvidersLoginCommand = effectCmd({
       )
     }
 
-    if (provider === "opencode") {
-      yield* Prompt.log.info("Create an api key at https://opencode.ai/auth")
-    }
-
     if (provider === "vercel") {
       yield* Prompt.log.info("You can create an api key at https://vercel.link/ai-gateway-token")
     }
 
     if (["cloudflare", "cloudflare-ai-gateway"].includes(provider)) {
       yield* Prompt.log.info(
-        "Cloudflare AI Gateway can be configured with CLOUDFLARE_GATEWAY_ID, CLOUDFLARE_ACCOUNT_ID, and CLOUDFLARE_API_TOKEN environment variables. Read more: https://opencode.ai/docs/providers/#cloudflare-ai-gateway",
+        "Cloudflare AI Gateway can be configured with CLOUDFLARE_GATEWAY_ID, CLOUDFLARE_ACCOUNT_ID, and CLOUDFLARE_API_TOKEN environment variables. Read more: https://developers.cloudflare.com/ai-gateway/",
       )
     }
 

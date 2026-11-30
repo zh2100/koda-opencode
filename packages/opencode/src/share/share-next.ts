@@ -1,10 +1,10 @@
+import { OpenCodeCloud } from "@opencode-ai/core/opencode-cloud"
 import { LayerNode } from "@opencode-ai/core/effect/layer-node"
 import { httpClient } from "@opencode-ai/core/effect/app-node-platform"
 import type * as SDK from "@opencode-ai/sdk/v2"
 import { serviceUse } from "@opencode-ai/core/effect/service-use"
-import { Effect, Exit, Layer, Option, Schema, Scope, Context, Stream } from "effect"
+import { Effect, Exit, Layer, Schema, Scope, Context, Stream } from "effect"
 import { FetchHttpClient, HttpClient, HttpClientRequest, HttpClientResponse } from "effect/unstable/http"
-import { Account } from "@/account/account"
 import { EventV2Bridge } from "@/event-v2-bridge"
 import { InstanceState } from "@/effect/instance-state"
 import { Provider } from "@/provider/provider"
@@ -92,7 +92,6 @@ function api(resource: string): Api {
 }
 
 const legacyApi = api("share")
-const consoleApi = api("shares")
 
 function key(item: Data) {
   switch (item.type) {
@@ -112,11 +111,10 @@ function key(item: Data) {
 const layer = Layer.effect(
   Service,
   Effect.gen(function* () {
-    const account = yield* Account.Service
     const events = yield* EventV2Bridge.Service
     const cfg = yield* Config.Service
     const { db } = yield* Database.Service
-    const http = yield* HttpClient.HttpClient
+    const http = (yield* HttpClient.HttpClient).pipe(HttpClient.transformResponse(Effect.provideService(FetchHttpClient.RequestInit, { redirect: "error" })))
     const httpOk = HttpClient.filterStatusOk(http)
     const provider = yield* Provider.Service
     const session = yield* Session.Service
@@ -161,7 +159,7 @@ const layer = Layer.effect(
           ),
         )
 
-        if (disabled) return cache
+        if (disabled || (yield* cfg.get()).share === "disabled") return cache
 
         const watch = <D extends EventV2.Definition>(
           def: D,
@@ -204,21 +202,10 @@ const layer = Layer.effect(
     )
 
     const request = Effect.fn("ShareNext.request")(function* () {
-      const headers: Record<string, string> = {}
-      const active = yield* account.active()
-      if (Option.isNone(active) || !active.value.active_org_id) {
-        const baseUrl = (yield* cfg.get()).enterprise?.url ?? "https://opncd.ai"
-        return { headers, api: legacyApi, baseUrl } satisfies Req
-      }
-
-      const token = yield* account.token(active.value.id)
-      if (Option.isNone(token)) {
-        throw new Error("No active account token available for sharing")
-      }
-
-      headers.authorization = `Bearer ${token.value}`
-      headers["x-org-id"] = active.value.active_org_id
-      return { headers, api: consoleApi, baseUrl: active.value.url } satisfies Req
+      const config = yield* cfg.get()
+      const baseUrl = config.enterprise?.url
+      if (disabled || config.share === "disabled" || !baseUrl || OpenCodeCloud.hosted(baseUrl)) return yield* Effect.fail(new Error("No private sharing server configured"))
+      return { headers: {}, api: legacyApi, baseUrl } satisfies Req
     })
 
     const get = Effect.fnUntraced(function* (sessionID: SessionID) {
@@ -256,6 +243,7 @@ const layer = Layer.effect(
       if (!share) return
 
       const req = yield* request()
+      if (new URL(share.url).origin !== new URL(req.baseUrl).origin) return
       const res = yield* HttpClientRequest.post(`${req.baseUrl}${req.api.sync(share.id)}`).pipe(
         HttpClientRequest.setHeaders(req.headers),
         HttpClientRequest.bodyJson({ secret: share.secret, data: Array.from(queued.values()) }),
@@ -308,7 +296,6 @@ const layer = Layer.effect(
     })
 
     const create = Effect.fn("ShareNext.create")(function* (sessionID: SessionID) {
-      if (disabled) return { id: "", url: "", secret: "" }
       yield* Effect.logInfo("creating share", { sessionID: sessionID })
       const req = yield* request()
       const result = yield* HttpClientRequest.post(`${req.baseUrl}${req.api.create}`).pipe(
@@ -347,6 +334,7 @@ const layer = Layer.effect(
       }
 
       const req = yield* request()
+      if (new URL(share.url).origin !== new URL(req.baseUrl).origin) return yield* Effect.fail(new Error("Share belongs to a different server"))
       yield* HttpClientRequest.delete(`${req.baseUrl}${req.api.remove(share.id)}`).pipe(
         HttpClientRequest.setHeaders(req.headers),
         HttpClientRequest.bodyJson({ secret: share.secret }),
@@ -365,7 +353,7 @@ const layer = Layer.effect(
 export const node = LayerNode.make({
   service: Service,
   layer: layer,
-  deps: [Account.node, EventV2Bridge.node, Config.node, Database.node, httpClient, Provider.node, Session.node],
+  deps: [EventV2Bridge.node, Config.node, Database.node, httpClient, Provider.node, Session.node],
 })
 
 export * as ShareNext from "./share-next"

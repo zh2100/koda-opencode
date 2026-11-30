@@ -25,6 +25,8 @@ dist-ssr
 out/
 
 resources/opencode-cli*
+resources/process-lock-manifest.json
+resources/process-lock-*.node
 resources/icons
 resources/*.metainfo.xml
 resources/gdal/

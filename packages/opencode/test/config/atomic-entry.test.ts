@@ -51,7 +51,7 @@ it.live("I52/I65 first project save creates a document, and schema-free updates 
 it.live("I60 full global load initializes a missing document through the real publication path", () => isolated((dir) => Effect.gen(function* () {
   const config = yield* Config.Service
   yield* config.getGlobal()
-  expect(JSON.parse(yield* Effect.promise(() => fs.readFile(path.join(dir, "opencode.jsonc"), "utf8")))).toEqual({ $schema: "https://opencode.ai/config.json" })
+  expect(JSON.parse(yield* Effect.promise(() => fs.readFile(path.join(dir, "opencode.jsonc"), "utf8")))).toEqual({})
 })))
 
 for (const key of ["OPENCODE_CONFIG", "OPENCODE_CONFIG_DIR", "OPENCODE_CONFIG_CONTENT"]) {

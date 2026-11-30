@@ -827,7 +827,16 @@ export function createServerSession(
       ? (() => {
           const incoming = new Map(page.source.map((message) => [message.id, message]))
           const existing = data.session_message[sessionID] ?? []
-          const current = existing.filter((message) => !incoming.has(message.id))
+          // A fresh latest page is authoritative for its range (a revert can remove its old tail).
+          const first = page.source[0]
+          const current = existing.filter(
+            (message) =>
+              !incoming.has(message.id) &&
+              (!page.projectSource ||
+                page.sourceMode === "older" ||
+                load?.touchedSource.has(message.id) ||
+                (!!page.cursor && first && compareMessages(message, first) < 0)),
+          )
           const live = new Map(existing.map((message) => [message.id, message]))
           return (page.sourceMode === "older" ? [...page.source, ...current] : [...current, ...page.source])
             .sort(compareMessages)

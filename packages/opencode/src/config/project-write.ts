@@ -325,7 +325,7 @@ export function write(input: {
               catch: () => ConfigWrite.fail("CONFIG_SOURCE_CHANGED"),
             })
         })
-        const raw = before.text ?? '{"$schema":"https://opencode.ai/config.json"}'
+        const raw = before.text ?? "{}"
         const editable = yield* Effect.try({
           try: () => {
             ConfigParse.jsonc(raw, target)

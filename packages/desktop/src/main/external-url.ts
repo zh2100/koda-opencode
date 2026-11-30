@@ -1,7 +1,8 @@
+import { isHostedOpenCodeURL } from "@opencode-ai/app/desktop-network"
 import { fileURLToPath } from "node:url"
 
 export function resolveExternalURL(value: string) {
-  if (!URL.canParse(value)) return undefined
+  if (!URL.canParse(value) || isHostedOpenCodeURL(value)) return undefined
   const url = new URL(value)
   if (url.protocol === "http:" || url.protocol === "https:" || url.protocol === "mailto:") return url.href
   return undefined

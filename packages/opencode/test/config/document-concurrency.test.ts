@@ -24,7 +24,7 @@ import { testEffect } from "../lib/effect"
 
 const it = testEffect(Layer.empty)
 const image = { enabled: true, model: "local/image", api: "openai-images" } as const
-type Writer = "image" | "global" | "mcp" | "project" | "schema" | "mcp-unannotated" | "legacy"
+type Writer = "image" | "global" | "mcp" | "project" | "mcp-unannotated" | "legacy"
 
 for (const [first, second] of [
   ["image", "global"],
@@ -35,7 +35,6 @@ for (const [first, second] of [
   ["global", "global"],
   ["project", "global"],
   ["mcp", "mcp"],
-  ["schema", "image"],
   ["legacy", "image"],
 ] as const) {
   it.live("serializes real document writers: " + first + " then " + second, () =>
@@ -57,7 +56,7 @@ for (const [first, second] of [
         )
       }
       const initial = {
-        ...(first === "schema" ? {} : { $schema: "https://opencode.ai/config.json" }),
+        $schema: "https://opencode.ai/config.json",
         username: first === "legacy" ? "{env:REVIEW_LEGACY_USERNAME}" : "before",
         image_generation: { enabled: false },
         mcp: {
@@ -115,8 +114,8 @@ for (const [first, second] of [
       yield* Effect.gen(function* () {
         const settings = yield* ImageGenerationSettings.Service
         const config = yield* Config.Service
-        const source = first !== "schema" && first !== "legacy" ? yield* config.mcpSource("review") : undefined
-        if (first !== "schema" && first !== "legacy") expect(source?.source).toBe(file)
+        const source = first !== "legacy" ? yield* config.mcpSource("review") : undefined
+        if (first !== "legacy") expect(source?.source).toBe(file)
         const unannotated = JSON.stringify({ ...initial, $schema: undefined })
         if (first === "mcp-unannotated") yield* Effect.promise(() => fs.writeFile(file, unannotated))
         const write = (writer: Writer, order: number): Effect.Effect<unknown, unknown> => {
@@ -124,7 +123,7 @@ for (const [first, second] of [
           if (writer === "global")
             return config.updateGlobal(order === 1 ? { username: "saved" } : { model: "local/chat" })
           if (writer === "project") return config.update({ username: "project-saved" })
-          if (writer === "schema" || writer === "legacy") return config.getGlobal()
+          if (writer === "legacy") return config.getGlobal()
           return config.updateMcp({
             name: order === 1 ? "review" : "other",
             source: file,
@@ -179,7 +178,6 @@ for (const [first, second] of [
         if (first === "mcp" || first === "mcp-unannotated")
           expect(final.mcp.review.url).toBe("https://saved.example/mcp")
         if (second === "mcp") expect(final.mcp.other.url).toBe("https://saved.example/mcp")
-        if (first === "schema") expect(final.$schema).toBe("https://opencode.ai/config.json")
         if (first === "legacy") {
           expect(final.username).toBe("{env:REVIEW_LEGACY_USERNAME}")
           expect(JSON.stringify(final)).not.toContain("modern-from-env")

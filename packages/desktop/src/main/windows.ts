@@ -1,3 +1,4 @@
+import { isHostedOpenCodeURL } from "@opencode-ai/app/desktop-network"
 import windowState from "electron-window-state"
 import { resolveThemeVariant } from "@opencode-ai/ui/theme/resolve"
 import type { DesktopTheme } from "@opencode-ai/ui/theme/types"
@@ -208,6 +209,8 @@ export function createMainWindow(id: string = randomUUID()) {
   allowRendererPermissions(win)
   wireWindowRecovery(win, id)
   wireNavigationPolicy(win)
+
+  win.webContents.session.webRequest.onBeforeRequest((details, callback) => callback({ cancel: isHostedOpenCodeURL(details.url) }))
 
   win.webContents.session.webRequest.onBeforeSendHeaders((details, callback) => {
     const { requestHeaders } = details

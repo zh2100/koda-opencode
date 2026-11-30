@@ -24,7 +24,7 @@ export type AddServerPrimaryButton = {
   variant: "neutral" | "contrast"
   label: AddServerText
   disabled: boolean
-  action: "install-opencode" | "add" | null
+  action: "add" | null
   loading: boolean
   width: string | null
 }
@@ -50,12 +50,6 @@ function isHiddenDistro(name: string) {
 
 export const wslRuntimeRetryable = (runtime: WslServerRuntime) =>
   runtime.kind === "failed" || runtime.kind === "stopped"
-
-export function wslOpencodeAction(check?: WslOpencodeCheck) {
-  if (!check) return
-  if (!check.resolvedPath) return "wsl.onboarding.installOpencode"
-  if (check.matchesDesktop === false) return "wsl.onboarding.updateOpencode"
-}
 
 export function wslDistroReady(state: WslServersState | undefined, name: string) {
   const installed = state?.installed.find((item) => item.name === name)
@@ -172,9 +166,9 @@ function addServerDistroStatus(input: {
     }
     return
   }
-  if (check.matchesDesktop === false) return { label: { key: "wsl.onboarding.updateOpencode" }, tone: "warning" }
+  if (check.matchesDesktop === false) return { label: { key: "wsl.onboarding.versionMismatch" }, tone: "warning" }
   if (!check.resolvedPath) return { label: { key: "wsl.onboarding.distroStatus.opencodeMissing" }, tone: "warning" }
-  if (check.error) return { label: { key: "wsl.onboarding.installOpencode" }, tone: "warning" }
+  if (check.error) return { label: { key: "wsl.onboarding.distroStatus.opencodeMissing" }, tone: "warning" }
   return { label: { key: "wsl.onboarding.distroStatus.ready" }, tone: "success" }
 }
 
@@ -198,8 +192,6 @@ function addServerPrimaryButton(input: {
         (!!input.selectedDistro &&
           input.state?.job?.kind === "probe-addable" &&
           input.state.job.distros.includes(input.selectedDistro))))
-  const installingOpencode =
-    input.state?.job?.kind === "install-opencode" && input.state.job.distro === input.selectedDistro
   if (!ready || probingOpencode) {
     return {
       variant: "contrast",
@@ -214,15 +206,11 @@ function addServerPrimaryButton(input: {
     const update = !!input.opencodeCheck?.resolvedPath && input.opencodeCheck.matchesDesktop === false
     return {
       variant: "neutral",
-      label: installingOpencode
-        ? { key: "wsl.onboarding.updatingOpencode" }
-        : update
-          ? { key: "wsl.onboarding.updateOpencode" }
-          : { key: "wsl.onboarding.installOpencode" },
-      disabled: !!input.state?.job || input.adding,
-      action: "install-opencode",
-      loading: installingOpencode,
-      width: update ? "138px" : "129px",
+      label: update ? { key: "wsl.onboarding.versionMismatch" } : { key: "wsl.onboarding.distroStatus.opencodeMissing" },
+      disabled: true,
+      action: null,
+      loading: false,
+      width: null,
     }
   }
   return {

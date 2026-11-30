@@ -101,39 +101,15 @@ describe("ShareNext", () => {
     ),
   )
 
-  it.live("request uses default URL when no enterprise config", () =>
-    provideTmpdirInstance(() =>
-      ShareNext.Service.use((svc) =>
-        Effect.gen(function* () {
-          const req = yield* svc.request()
-
-          expect(req.baseUrl).toBe("https://opncd.ai")
-          expect(req.api.create).toBe("/api/share")
-          expect(req.headers).toEqual({})
-        }),
-      ).pipe(Effect.provide(requestLayer(none))),
-    ),
-  )
-
-  it.live("request uses org share API with auth headers when account is active", () =>
-    provideTmpdirInstance(() =>
-      Effect.gen(function* () {
-        yield* seed("https://control.example.com", "org-1")
-
-        const req = yield* ShareNext.use.request()
-
-        expect(req.api.create).toBe("/api/shares")
-        expect(req.api.sync("shr_123")).toBe("/api/shares/shr_123/sync")
-        expect(req.api.remove("shr_123")).toBe("/api/shares/shr_123")
-        expect(req.api.data("shr_123")).toBe("/api/shares/shr_123/data")
-        expect(req.baseUrl).toBe("https://control.example.com")
-        expect(req.headers).toEqual({
-          authorization: "Bearer st_test_token",
-          "x-org-id": "org-1",
-        })
-      }).pipe(Effect.provide(requestLayer(none))),
-    ),
-  )
+  for (const enterprise of [undefined, { url: "https://opncd.ai" }]) {
+    it.live(`refuses hosted sharing despite saved org credentials (enterprise: ${!!enterprise})`, () =>
+      provideTmpdirInstance(() => Effect.gen(function* () {
+        yield* seed("https://opencode.ai/console", "org-1")
+        const service = yield* ShareNext.Service
+        expect((yield* Effect.flip(service.request()))).toEqual(new Error("No private sharing server configured"))
+      }).pipe(Effect.provide(requestLayer(none))), { config: { enterprise, autoshare: true } }),
+    )
+  }
 
   it.live("create posts share, persists it, and returns the result", () =>
     provideTmpdirInstance(

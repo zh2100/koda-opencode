@@ -1,3 +1,4 @@
+import { OpenCodeCloud } from "@opencode-ai/core/opencode-cloud"
 import type { Session as SDKSession, Message, Part } from "@opencode-ai/sdk/v2"
 import { SessionV1 } from "@opencode-ai/core/v1/session"
 import { Session } from "@/session/session"
@@ -117,21 +118,21 @@ const runImport = Effect.fn("Cli.import.body")(function* (file: string, ctx: Ins
   const isUrl = file.startsWith("http://") || file.startsWith("https://")
 
   if (isUrl) {
+    if (OpenCodeCloud.hosted(file)) return yield* new CliError({ message: "OpenCode share imports are disabled; import a local JSON export instead" })
     const slug = parseShareUrl(file)
     if (!slug) {
-      const baseUrl = yield* Effect.orDie(share.url())
-      process.stdout.write(`Invalid URL format. Expected: ${baseUrl}/share/<slug>`)
+      process.stdout.write("Invalid URL format. Expected /share/<slug>")
       process.stdout.write(EOL)
       return
     }
 
     const baseUrl = new URL(file).origin
-    const req = yield* Effect.orDie(share.request())
+    const req = yield* share.request().pipe(Effect.mapError(() => new CliError({ message: "No private sharing server configured" })))
     const headers = shouldAttachShareAuthHeaders(file, req.baseUrl) ? req.headers : {}
 
     const tryFetch = (url: string) =>
       Effect.tryPromise({
-        try: () => fetch(url, { headers }),
+        try: () => fetch(url, { headers, redirect: "error" }),
         catch: (e) =>
           new CliError({
             message: `Failed to fetch share data: ${e instanceof Error ? e.message : String(e)}`,

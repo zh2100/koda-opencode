@@ -1,3 +1,4 @@
+import { OpenCodeCloud } from "./opencode-cloud"
 import path from "path"
 import { Context, Duration, Effect, Layer, Option, Schedule, Schema } from "effect"
 import { FetchHttpClient, HttpClient, HttpClientRequest } from "effect/unstable/http"
@@ -157,10 +158,10 @@ const layer = Layer.effect(
       ),
     )
 
-    const source = Flag.OPENCODE_MODELS_URL || "https://models.opencode.ai"
+    const source = Flag.OPENCODE_MODELS_URL
     const filepath = path.join(
       Global.Path.cache,
-      source === "https://models.opencode.ai" ? "models.json" : `models-${Hash.fast(source)}.json`,
+      !source || OpenCodeCloud.hosted(source) ? "models.json" : `models-${Hash.fast(source)}.json`,
     )
     const ttl = Duration.minutes(5)
     const lockKey = `models-dev:${filepath}`
@@ -176,6 +177,7 @@ const layer = Layer.effect(
       return yield* HttpClientRequest.get(`${source}/api.json`).pipe(
         HttpClientRequest.setHeader("User-Agent", USER_AGENT),
         http.execute,
+        Effect.provideService(FetchHttpClient.RequestInit, { redirect: "error" }),
         Effect.flatMap((res) => res.text),
         Effect.timeout("10 seconds"),
       )
@@ -215,11 +217,8 @@ const layer = Layer.effect(
     })
 
     const populate = Effect.gen(function* () {
-      const fromDisk = yield* loadFromDisk
-      if (fromDisk) return fromDisk
-      const snapshot = yield* loadSnapshot
-      if (snapshot) return snapshot
-      return {}
+      const catalog = (yield* loadFromDisk) ?? (yield* loadSnapshot) ?? {}
+      return Object.fromEntries(Object.entries(catalog).filter(([id, item]) => item && !OpenCodeCloud.provider(id) && !OpenCodeCloud.provider(item.id)))
     }).pipe(Effect.withSpan("ModelsDev.populate"), Effect.orDie)
 
     const [cachedGet, invalidate] = yield* Effect.cachedInvalidateWithTTL(populate, Duration.infinity)
@@ -227,6 +226,7 @@ const layer = Layer.effect(
     const get = (): Effect.Effect<Record<string, Provider>> => cachedGet
 
     const refresh = Effect.fn("ModelsDev.refresh")(function* (force = false) {
+      if (!source || OpenCodeCloud.hosted(source) || Flag.OPENCODE_DISABLE_MODELS_FETCH) return
       if (!force && (yield* fresh())) return
       yield* Effect.scoped(
         Effect.gen(function* () {

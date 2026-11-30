@@ -9,6 +9,11 @@ describe("external URLs", () => {
     expect(resolveExternalURL("http://example.com")).toBe("http://example.com/")
   })
 
+  test("rejects historical hosted links without blocking Koda releases or lookalike domains", () => {
+    for (const url of ["https://opncd.ai/share/a", "https://APP.OPENCODE.AI./", "https://opencode.ai/go"]) expect(resolveExternalURL(url)).toBeUndefined()
+    for (const url of ["https://github.com/zh2100/koda-opencode/releases/latest", "https://notopencode.ai/"]) expect(resolveExternalURL(url)).toBe(url)
+  })
+
   test("opens mail links externally", () => {
     expect(resolveExternalURL("mailto:hello@opencode.ai")).toBe("mailto:hello@opencode.ai")
   })

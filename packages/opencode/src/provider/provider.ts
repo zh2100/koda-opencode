@@ -1,3 +1,4 @@
+import { OpenCodeCloud } from "@opencode-ai/core/opencode-cloud"
 import { LayerNode } from "@opencode-ai/core/effect/layer-node"
 import os from "os"
 import { ConfigV1 } from "@opencode-ai/core/v1/config/config"
@@ -1543,7 +1544,7 @@ const layer = Layer.effect(
 
         // now read config providers - includes any modifications from plugin config() hook
         const configProviders = Object.entries(cfg.provider ?? {})
-        const disabled = new Set(cfg.disabled_providers ?? [])
+        const disabled = new Set([...OpenCodeCloud.providers, ...(cfg.disabled_providers ?? [])])
         const enabled = cfg.enabled_providers ? new Set(cfg.enabled_providers) : null
 
         function isProviderAllowed(providerID: ProviderV2.ID): boolean {
@@ -1901,6 +1902,7 @@ const layer = Layer.effect(
           return url
         })
 
+        if (baseURL && OpenCodeCloud.hosted(baseURL)) throw new Error("OpenCode hosted models are disabled in Koda")
         if (baseURL !== undefined) options["baseURL"] = baseURL
         if (options["apiKey"] === undefined && provider.key) options["apiKey"] = provider.key
         if (model.headers)

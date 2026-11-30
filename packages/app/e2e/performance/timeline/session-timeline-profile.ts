@@ -1,4 +1,7 @@
 import type { CDPSession, Page } from "@playwright/test"
+import { randomUUID } from "node:crypto"
+import { mkdir, writeFile } from "node:fs/promises"
+import path from "node:path"
 
 export async function startTimelineProfile(page: Page, options: { cpuThrottle: number; profileCPU: boolean }) {
   const cdp = await page.context().newCDPSession(page)
@@ -12,6 +15,11 @@ export async function startTimelineProfile(page: Page, options: { cpuThrottle: n
     async stop() {
       if (!options.profileCPU) return
       const result = await cdp.send("Profiler.stop")
+      const file = await writeTimelineCPUProfile(
+        process.env.TIMELINE_CPU_PROFILE_DIR ?? "test-results/performance/cpu-profiles",
+        result.profile,
+      )
+      console.log("timeline cpu profile file", file)
       const self = new Map<number, number>()
       result.profile.samples?.forEach((id, index) => {
         const duration = (result.profile.timeDeltas?.[index] ?? 0) / 1_000
@@ -37,4 +45,11 @@ export async function startTimelineProfile(page: Page, options: { cpuThrottle: n
       if (options.cpuThrottle > 1) await cdp.send("Emulation.setCPUThrottlingRate", { rate: 1 })
     },
   }
+}
+
+export async function writeTimelineCPUProfile(directory: string, profile: unknown) {
+  await mkdir(directory, { recursive: true })
+  const file = path.join(directory, `timeline-${randomUUID()}.cpuprofile`)
+  await writeFile(file, JSON.stringify(profile), { flag: "wx" })
+  return file
 }

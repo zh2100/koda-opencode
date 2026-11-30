@@ -1,0 +1,128 @@
+<!doctype html>
+<html lang="en">
+  <meta charset="utf-8" />
+  <meta name="viewport" content="width=device-width" />
+  <title>Decoded image cache reproduction</title>
+  <style>
+    img {
+      width: 300px;
+      height: 300px;
+    }
+    output {
+      display: block;
+      white-space: pre-wrap;
+    }
+  </style>
+  <h1>Decoded image cache reproduction</h1>
+  <p>No application code, libraries, remote assets, timers or persistent storage.</p>
+  <label
+    >Resource reuse
+    <select id="mode">
+      <option value="unique">New Blob URLs and elements</option>
+      <option value="stable">Stable URLs, new elements</option>
+      <option value="elements">Stable URLs and elements</option>
+    </select></label
+  >
+  <button id="prepare">Prepare synthetic PNG</button>
+  <button id="show" disabled>Show four images</button>
+  <button id="remove" disabled>Remove images</button>
+  <button id="release" disabled>Release retained resources</button>
+  <output aria-label="State">unprepared</output>
+  <main aria-label="Images">Images appear here.</main>
+  <script>
+    const state = { cycle: 0, created: 0, revoked: 0, pngBytes: 0, sha256: "", status: "unprepared" }
+    const mode = document.querySelector("select")
+    const output = document.querySelector("output")
+    const main = document.querySelector("main")
+    const prepare = document.querySelector("#prepare")
+    const show = document.querySelector("#show")
+    const remove = document.querySelector("#remove")
+    const release = document.querySelector("#release")
+    let blob
+    let retained = []
+    let urls = []
+    function report(status) {
+      state.status = status
+      output.value = JSON.stringify({ ...state, mode: mode.value, images: document.images.length })
+    }
+    prepare.onclick = async () => {
+      prepare.disabled = true
+      mode.disabled = true
+      const canvas = document.createElement("canvas")
+      canvas.width = canvas.height = 2048
+      const context = canvas.getContext("2d")
+      const image = context.createImageData(2048, 2048)
+      let seed = 123456789
+      for (let index = 0; index < image.data.length; index += 4) {
+        seed ^= seed << 13
+        seed ^= seed >>> 17
+        seed ^= seed << 5
+        image.data[index] = seed & 255
+        image.data[index + 1] = (seed >>> 8) & 255
+        image.data[index + 2] = (seed >>> 16) & 255
+        image.data[index + 3] = 255
+      }
+      image.data.fill(255, 2048 * 680 * 4)
+      context.putImageData(image, 0, 0)
+      blob = await new Promise((resolve) => canvas.toBlob(resolve, "image/png"))
+      if (!blob) throw new Error("PNG encoding failed")
+      state.pngBytes = blob.size
+      state.sha256 = Array.from(new Uint8Array(await crypto.subtle.digest("SHA-256", await blob.arrayBuffer())))
+        .map((byte) => byte.toString(16).padStart(2, "0"))
+        .join("")
+      canvas.width = canvas.height = 0
+      if (mode.value !== "unique") {
+        urls = Array.from({ length: 4 }, () => URL.createObjectURL(blob))
+        state.created += urls.length
+      }
+      show.disabled = release.disabled = false
+      report("ready")
+    }
+    show.onclick = async () => {
+      show.disabled = release.disabled = true
+      if (mode.value === "unique") {
+        urls = Array.from({ length: 4 }, () => URL.createObjectURL(new Blob([blob], { type: "image/png" })))
+        state.created += urls.length
+      }
+      const images = retained.length
+        ? retained
+        : urls.map((url, index) => {
+            const image = new Image()
+            image.alt = `Synthetic image ${index}`
+            image.src = url
+            return image
+          })
+      if (mode.value === "elements") retained = images
+      main.replaceChildren(...images)
+      await Promise.all(images.map((image) => image.decode()))
+      state.cycle++
+      remove.disabled = false
+      report("shown")
+    }
+    remove.onclick = () => {
+      main.replaceChildren("Images removed.")
+      if (mode.value === "unique") {
+        urls.forEach((url) => {
+          URL.revokeObjectURL(url)
+          state.revoked++
+        })
+        urls = []
+      }
+      remove.disabled = true
+      show.disabled = release.disabled = false
+      report("removed")
+    }
+    release.onclick = () => {
+      main.replaceChildren("Resources released.")
+      urls.forEach((url) => {
+        URL.revokeObjectURL(url)
+        state.revoked++
+      })
+      urls = []
+      retained = []
+      blob = undefined
+      show.disabled = remove.disabled = release.disabled = true
+      report("released")
+    }
+  </script>
+</html>

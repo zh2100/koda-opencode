@@ -1,3 +1,4 @@
+import { OpenCodeCloud } from "@opencode-ai/core/opencode-cloud"
 import { ProjectConfig } from "./project-write"
 import { ConfigWrite } from "./write-error"
 import { ConfigRefresh } from "./refresh"
@@ -14,12 +15,12 @@ import { mergeDeep } from "remeda"
 import { Global } from "@opencode-ai/core/global"
 import fsNode from "node:fs/promises"
 import { Flag } from "@opencode-ai/core/flag/flag"
-import { Auth } from "../auth"
 import { Env } from "../env"
+import { Account } from "@/account/account"
+import { Auth } from "../auth"
 import { applyEdits, modify } from "jsonc-parser"
 import { InstallationLocal, InstallationVersion } from "@opencode-ai/core/installation/version"
 import { existsSync } from "fs"
-import { Account } from "@/account/account"
 import { isRecord } from "@/util/record"
 import type { ConsoleState } from "@opencode-ai/core/v1/config/console-state"
 import { FSUtil } from "@opencode-ai/core/fs-util"
@@ -106,9 +107,8 @@ function finishConfig(input: Info, quiet = false) {
       }
     }
 
-    if (result.autoshare === true && !result.share) {
-      result.share = "auto"
-    }
+    if (!result.enterprise?.url || OpenCodeCloud.hosted(result.enterprise.url)) result.share = "disabled"
+    else if (result.autoshare === true && !result.share) result.share = "auto"
 
     if (Flag.OPENCODE_DISABLE_AUTOCOMPACT) {
       result.compaction = { ...result.compaction, auto: false }
@@ -477,11 +477,13 @@ const layer = Layer.effect(
       loginOrigin: string,
       snapshot = false,
     ) {
+      if (OpenCodeCloud.hosted(url)) return yield* ConfigWrite.fail("CONFIG_SOURCE_READ_FAILED")
       const response = yield* HttpClient.filterStatusOk(withTransientReadRetry(http))
         .execute(
           HttpClientRequest.get(url).pipe(HttpClientRequest.acceptJson, HttpClientRequest.setHeaders(headers ?? {})),
         )
         .pipe(
+          Effect.provideService(FetchHttpClient.RequestInit, { redirect: "error" }),
           Effect.catch((error) => snapshot ? Effect.fail(ConfigWrite.fail("CONFIG_SOURCE_READ_FAILED")) : Effect.die(new Error(`failed to fetch remote config from ${url}: ${String(error)}`))),
         )
       const body = yield* response.text.pipe(
@@ -520,18 +522,6 @@ const layer = Layer.effect(
       if (!("path" in options) || readOnly) return data
 
       yield* Effect.promise(() => resolveLoadedPlugins(data, options.path))
-      if (!data.$schema && (yield* ConfigLoaderWrites)) {
-        data.$schema = "https://opencode.ai/config.json"
-        yield* optionalWrite(
-          options.path,
-          Effect.gen(function* () {
-            // Do not annotate a stale loader snapshot after another writer has committed.
-            if ((yield* readConfigFile(options.path)) !== text) return
-            const updated = text.replace(/^\s*\{/, '{\n  "$schema": "https://opencode.ai/config.json",')
-            yield* publish(options.path, text, updated)
-          }),
-        ).pipe(Effect.catch(() => Effect.void))
-      }
       return data
     })
 
@@ -548,8 +538,7 @@ const layer = Layer.effect(
     const loadGlobal = Effect.fnUntraced(function* (env?: Record<string, string>, readOnly = false, snapshot?: ProjectConfig.Snapshot) {
       let result: Info = {}
       const canWrite = !readOnly && (yield* ConfigLoaderWrites)
-      // Seed the default global config with the schema for editor completion, but avoid writing when the user
-      // explicitly routes config through env-provided paths or content.
+      // Preserve the local config filename without prescribing a remote editor schema.
       if (canWrite && !Flag.OPENCODE_CONFIG && !Flag.OPENCODE_CONFIG_DIR && !process.env.OPENCODE_CONFIG_CONTENT) {
         const file = globalConfigFile()
         if (!existsSync(file)) {
@@ -558,7 +547,7 @@ const layer = Layer.effect(
             Effect.gen(function* () {
               if (existsSync(file)) return
               yield* fs.ensureDir(path.dirname(file))
-              yield* publish(file, undefined, JSON.stringify({ $schema: "https://opencode.ai/config.json" }, null, 2))
+              yield* publish(file, undefined, "{}")
             }),
           ).pipe(Effect.catch(() => Effect.void))
         }
@@ -603,7 +592,6 @@ const layer = Layer.effect(
             const defaults = {
               ...rest,
               ...(provider && model ? { model: `${provider}/${model}` } : {}),
-              $schema: "https://opencode.ai/config.json",
             }
             const before = yield* readConfigFile(file)
             // Persist only raw references. A committed JSON setting wins over legacy defaults.
@@ -735,6 +723,7 @@ const layer = Layer.effect(
         for (const [key, value] of Object.entries(auth)) {
           if (value.type === "wellknown") {
             const url = key.replace(/\/+$/, "")
+            if (OpenCodeCloud.hosted(url)) continue
             authEnv[value.key] = value.token
             const wellknownURL = `${url}/.well-known/opencode`
             if (!snapshot) yield* Effect.logDebug("fetching remote config", { url: wellknownURL })
@@ -760,7 +749,6 @@ const layer = Layer.effect(
                 })
               : {}
             const remoteConfig = mergeConfig(isRecord(wellknown.config) ? wellknown.config : {}, fetchedConfig)
-            if (!remoteConfig.$schema) remoteConfig.$schema = "https://opencode.ai/config.json"
             const source = wellknownURL
             // Keep the pre-substitution document. Runtime load still expands credentials for connections.
             const raw = JSON.stringify(remoteConfig)
@@ -902,7 +890,7 @@ const layer = Layer.effect(
           const before = JSON.stringify(activeAccount)
           snapshot.checks.push(async () => JSON.stringify(Option.getOrUndefined(await Effect.runPromise(accountSvc.active()))) === before)
         }
-        if (activeAccount?.active_org_id) {
+        if (activeAccount?.active_org_id && !OpenCodeCloud.hosted(activeAccount.url)) {
           const accountID = activeAccount.id
           const orgID = activeAccount.active_org_id
           const url = activeAccount.url

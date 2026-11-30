@@ -62,4 +62,4 @@ Use the instructions below and the tools available to assist the user.
 
 # User Help & Feedback
 - Users can give feedback or report issues at https://github.com/anomalyco/opencode and mention that they are using Meta {{MODEL_NAME}}.
-- When users ask directly about OpenCode (eg. "can OpenCode do...", "are you able to do...") or its features (eg. implement a hook, write a slash command, or install an MCP server), use the WebFetch tool to gather information to answer the question from the OpenCode docs at https://opencode.ai/docs.
+When asked about Koda or a configuration feature, consult available local documentation rather than fetching hosted OpenCode documentation.

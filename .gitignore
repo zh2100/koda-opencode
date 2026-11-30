@@ -41,3 +41,28 @@ tsconfig.tsbuildinfo
 /artifacts/desktop-backup-*/
 /artifacts/desktop-build-backup-*/
 /artifacts/*.log
+
+# Local verification workspaces and generated acceptance artifacts
+/.tmp/
+/.tmp-*
+/tmp-*.mjs
+/.a3-evidence-*.json
+/artifacts/*
+!/artifacts/glm52-rise-video/
+/artifacts/glm52-rise-video/out/
+/specs/evidence/
+/specs/round3/prep-head.txt
+/specs/round3/prep-status.txt
+/specs/*performance*.json
+**/playwright-report/
+**/test-results/
+/packages/core/specs/evidence/
+/packages/sdk-next/test/.import-boundary-*/
+/packages/session-ui/$null
+
+# Accidental shell-redirection outputs (not source files)
+/child.once('close'
+/l.includes('migrate')))
+/phase.document.origin)).size!
+/{const
+/{}

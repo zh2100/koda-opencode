@@ -256,7 +256,7 @@ async function loadFixture(providerID: string, modelID: string) {
 }
 
 const modelsFixture = Filesystem.readJson<Record<string, ModelsDev.Provider>>(
-  path.join(import.meta.dir, "../tool/fixtures/models-api.json"),
+  path.join(import.meta.dir, "../../../core/models-api.json"),
 )
 
 function recordedNativeLLMLayer(scenario: RecordedScenario) {

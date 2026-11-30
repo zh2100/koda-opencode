@@ -1,3 +1,4 @@
+import { OpenCodeCloud } from "./opencode-cloud"
 export * as Catalog from "./catalog"
 
 import { makeLocationNode } from "./effect/app-node"
@@ -168,11 +169,15 @@ const layer = Layer.effect(
         return result
       },
       finalize: Effect.fn("CatalogV2.finalize")(function* (catalog) {
-        if (policy.hasStatements()) {
-          for (const record of [...catalog.provider.list()]) {
-            if ((yield* policy.evaluate("provider.use", record.provider.id, "allow")) === "deny") {
-              catalog.provider.remove(record.provider.id)
-            }
+        for (const record of catalog.provider.list()) {
+          const provider = record.provider
+          if (OpenCodeCloud.provider(provider.id) || OpenCodeCloud.hosted(provider.api.url ?? "") ||
+              (policy.hasStatements() && (yield* policy.evaluate("provider.use", provider.id, "allow")) === "deny")) {
+            catalog.provider.remove(provider.id)
+            continue
+          }
+          for (const model of record.models.values()) {
+            if (OpenCodeCloud.hosted(model.api.url ?? "")) catalog.model.remove(provider.id, model.id)
           }
         }
         yield* events.publish(Event.Updated, {})
@@ -260,10 +265,6 @@ const layer = Layer.effect(
             return
           }
 
-          if (providerID === ProviderV2.ID.opencode) {
-            const gpt5Nano = record.models.get(ModelV2.ID.make("gpt-5-nano"))
-            if (gpt5Nano?.enabled && gpt5Nano.status === "active") return projectModel(gpt5Nano, provider)
-          }
 
           const candidates = pipe(
             Array.fromIterable(record.models.values()),

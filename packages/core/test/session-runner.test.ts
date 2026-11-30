@@ -77,6 +77,7 @@ import { testEffect } from "./lib/effect"
 import { dynamicResponse } from "../../llm/test/lib/http"
 import { deltaChunk } from "../../llm/test/lib/openai-chunks"
 import { sseEvents } from "../../llm/test/lib/sse"
+import compatibleText from "../../llm/test/fixtures/recordings/openai-compatible-chat/deepseek-streams-text.json"
 
 let titleGenerate: (() => Effect.Effect<LLMResponse, LLMError>) | undefined
 let nativeClient: LLMClientShape | undefined
@@ -110,12 +111,15 @@ const client = Layer.succeed(
           : Stream.fromIterable(responses === undefined ? response : (responses.shift() ?? [])))
       responseStream = undefined
       let first = imageDecision !== "unframed" && request.system.some((part) => part.text === imageRoutingInstruction)
+      let decision = false
       const events = source.pipe(
         Stream.map((event) => {
+          if (decision && event.type === "text-delta") return LLMEvent.textDelta({ ...event, text: "" })
           if (first && "name" in event) first = false
           if (!first || event.type !== "text-delta") return event
           first = false
-          return LLMEvent.textDelta({ ...event, text: `[${imageDecision}]\n${event.text}` })
+          decision = imageDecision !== "text"
+          return LLMEvent.textDelta({ ...event, text: `[${imageDecision}]\n${decision ? "" : event.text}` })
         }),
       )
       // A decision-only provider turn also has a text block, even without an answer body.
@@ -4059,7 +4063,8 @@ describe("SessionRunnerLLM", () => {
       const prompt = "Make me a black-and-white linocut of two otters under a willow."
       imageDecision = "new"
       requests.length = 0
-      response = fragmentFixture("text", "fake-receipt", ["Done, your linocut is attached above."]).completeEvents
+      response = fragmentFixture("text", "decision", ["[new]"]).completeEvents
+      imageDecision = "unframed"
       yield* sessions.prompt({ sessionID, prompt: Prompt.make({ text: prompt }), resume: false })
       yield* sessions.resume(sessionID)
       yield* replaySessionProjection(sessionID)
@@ -4334,6 +4339,43 @@ describe("SessionRunnerLLM", () => {
       }),
     )
 
+  it.effect("persists the recorded compatible SSE text without a private header", () =>
+    Effect.gen(function* () {
+      yield* setup
+      const sessions = yield* SessionV2.Service
+      const calls: string[] = []
+      currentModel = Model.make({
+        id: "echo",
+        provider: "local",
+        route: OpenAICompatibleChat.route.with({ endpoint: { baseURL: "http://127.0.0.1:1/v1" } }),
+      })
+      nativeClient = yield* LLMClient.Service.pipe(
+        Effect.provide(
+          dynamicResponse((input) =>
+            Effect.sync(() => {
+              calls.push(input.text)
+              const recorded = compatibleText.interactions[0].response
+              return input.respond(recorded.body, { status: recorded.status, headers: recorded.headers })
+            }),
+          ),
+        ),
+      )
+      yield* Effect.addFinalizer(() =>
+        Effect.sync(() => {
+          nativeClient = undefined
+        }),
+      )
+      yield* sessions.prompt({ sessionID, resume: false, prompt: Prompt.make({ text: "acceptance-ping" }) })
+      yield* sessions.resume(sessionID)
+      yield* replaySessionProjection(sessionID)
+      expect(calls).toHaveLength(1)
+      expect((yield* sessions.context(sessionID)).at(-1)).toMatchObject({
+        finish: "stop",
+        content: [{ type: "text", text: "Hello!" }],
+      })
+    }),
+  )
+
   for (const prompt of [
     "做一份节日页面，只用我提供的图，不要生图。",
     "Design a festival page. Do not generate images.",
@@ -4390,6 +4432,50 @@ describe("SessionRunnerLLM", () => {
     }),
   )
 
+  for (const prompt of [
+    "acceptance-ping",
+    "你好",
+    "Teach me how to cut a linocut of an otter.",
+    "教我画一只水獭，只要文字步骤。",
+    "解释下面的代码，不要生图。",
+    "Render a React component.",
+    "Draw a conclusion from these results.",
+    "生成一个图数据库查询。",
+  ])
+    it.effect(`streams unframed ordinary text for ${prompt}`, () =>
+      Effect.gen(function* () {
+        yield* setup
+        const sessions = yield* SessionV2.Service
+        const database = yield* Database.Service
+        const applications = yield* ApplicationTools.Service
+        const calls: string[] = []
+        yield* applications.register({
+          image_generation: Tool.make({
+            description: "Must not execute for invalid framing",
+            input: Schema.Struct({ prompt: Schema.String }),
+            output: Schema.String,
+            execute: ({ prompt }) =>
+              Effect.sync(() => {
+                calls.push(prompt)
+                return "unexpected"
+              }),
+          }),
+        })
+        imageDecision = "unframed"
+        requests.length = 0
+        response = fragmentFixture("text", "ordinary", ["Hello", "!"]).completeEvents
+        yield* sessions.prompt({ sessionID, prompt: Prompt.make({ text: prompt }), resume: false })
+        yield* sessions.resume(sessionID)
+        expect(requests).toHaveLength(1)
+        expect((yield* sessions.context(sessionID)).at(-1)).toMatchObject({
+          finish: "stop",
+          content: [{ id: "ordinary", type: "text", text: "Hello!" }],
+        })
+        expect(yield* database.db.select().from(ImageAttemptTable).all().pipe(Effect.orDie)).toEqual([])
+        expect(calls).toEqual([])
+      }),
+    )
+
   it.effect("streams a text-only answer in the same turn and strips a split delivery header", () =>
     Effect.gen(function* () {
       yield* setup
@@ -4414,11 +4500,28 @@ describe("SessionRunnerLLM", () => {
     ["unframed receipt", ["Done, your linocut is attached above."], true],
     ["truncated decision", ["[ne"], false],
     ["missing settlement", ["[new]\n"], false],
+    ["decision plus fabricated receipt", ["[new]\nDone, your linocut is attached above."], true],
+    ["decision plus split fabricated receipt", ["[new]\n", "Done, your linocut is attached above."], true],
   ] as const)
     it.effect(`fails closed on ${name} without making another provider request`, () =>
       Effect.gen(function* () {
         yield* setup
         const sessions = yield* SessionV2.Service
+        const database = yield* Database.Service
+        const applications = yield* ApplicationTools.Service
+        const calls: string[] = []
+        yield* applications.register({
+          image_generation: Tool.make({
+            description: "Must not execute for invalid framing",
+            input: Schema.Struct({ prompt: Schema.String }),
+            output: Schema.String,
+            execute: ({ prompt }) =>
+              Effect.sync(() => {
+                calls.push(prompt)
+                return "unexpected"
+              }),
+          }),
+        })
         imageDecision = "unframed"
         requests.length = 0
         const fixture = fragmentFixture("text", "invalid", chunks)
@@ -4434,6 +4537,11 @@ describe("SessionRunnerLLM", () => {
           finish: "error",
           error: { type: "unknown" },
           content: [],
+        })
+        expect(yield* database.db.select().from(ImageAttemptTable).all().pipe(Effect.orDie)).toEqual([])
+        expect(calls).toEqual([])
+        expect((yield* sessions.context(sessionID)).at(-1)).not.toMatchObject({
+          error: { message: "Provider request failed" },
         })
       }),
     )

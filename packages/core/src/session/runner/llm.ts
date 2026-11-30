@@ -419,7 +419,8 @@ const layer = Layer.effect(
       const publish = (event: LLMEvent, outputPaths: ReadonlyArray<string> = []) =>
         withPublication(publisher.publish(event, outputPaths))
       let overflowFailure: ProviderErrorEvent | undefined
-      const frame = routeImage || planning ? imageResponseFrame() : undefined
+      const frame =
+        routeImage || planning ? imageResponseFrame(routeImage?.strict || (!!planning && !routeImage)) : undefined
       const providerStream = llm.stream(request).pipe(
         Stream.flatMap((event) => Stream.fromIterable(frame ? frame.read(event) : [event])),
         Stream.runForEach((event) =>
@@ -541,6 +542,11 @@ const layer = Layer.effect(
             yield* withPublication(publisher.failUnsettledTools(ToolErrorProjection.toolMessage))
           }
           const stepSettlement = publisher.stepSettlement()
+          const framingError = frame?.error()
+          if (framingError && !publisher.hasProviderError()) {
+            yield* publisher.failAssistant(framingError)
+            return { needsContinuation: false, step: currentStep }
+          }
           if (frame?.incomplete() && stream._tag === "Success" && !publisher.hasProviderError()) {
             yield* publisher.failAssistant("Incomplete response header. No image request was sent.")
             return { needsContinuation: false, step: currentStep }
