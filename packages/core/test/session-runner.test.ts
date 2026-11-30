@@ -13,6 +13,7 @@ import {
 } from "@opencode-ai/llm"
 import * as OpenAIChat from "@opencode-ai/llm/protocols/openai-chat"
 import * as OpenAIResponses from "@opencode-ai/llm/protocols/openai-responses"
+import { OpenAICompatibleChat } from "@opencode-ai/llm/protocols/openai-compatible-chat"
 import { Database } from "@opencode-ai/core/database/database"
 import { makeLocationNode } from "@opencode-ai/core/effect/app-node"
 import { AppNodeBuilder } from "@opencode-ai/core/effect/app-node-builder"
@@ -615,7 +616,7 @@ const verifyPartialFlushOnFailure = (kind: FragmentKind) =>
       {
         type: "assistant",
         finish: "error",
-        error: { type: "unknown", message: "Provider unavailable" },
+        error: { type: "unknown", message: "Provider transport failed" },
         content: [fixture.expectedContent],
       },
     ])
@@ -3686,7 +3687,7 @@ describe("SessionRunnerLLM", () => {
       yield* replaySessionProjection(sessionID)
       expect(yield* session.context(sessionID)).toMatchObject([
         { type: "user", text: "Fail raw stream durably" },
-        { type: "assistant", finish: "error", error: { type: "unknown", message: "Provider unavailable" } },
+        { type: "assistant", finish: "error", error: { type: "unknown", message: "Provider transport failed" } },
       ])
     }),
   )
@@ -4614,7 +4615,7 @@ describe("SessionRunnerLLM", () => {
         {
           type: "assistant",
           finish: "error",
-          error: { type: "unknown", message: "Provider unavailable" },
+          error: { type: "unknown", message: "Provider transport failed" },
           content: [{ type: "tool", id: "call-hosted-raw-failure", state: { status: "error" } }],
         },
       ])
@@ -4727,6 +4728,69 @@ describe("SessionRunnerLLM", () => {
       )
     }),
   )
+})
+
+describe("SessionRunner relay diagnostics", () => {
+  for (const [model, status, summary] of [
+    ["grok-4.6", 404, "Provider endpoint or resource not found (HTTP 404)"],
+    ["grok-4.7", 200, "Provider reported a rate limit in the response stream"],
+  ] as const) {
+    it.effect(`replays only the safe ${model} failure and omits it from the next request`, () =>
+      Effect.gen(function* () {
+        yield* setup
+        const sessions = yield* SessionV2.Service
+        const calls: string[] = []
+        currentModel = Model.make({
+          id: model,
+          provider: "relay",
+          route: OpenAICompatibleChat.route.with({ endpoint: { baseURL: "http://127.0.0.1:1/v1" } }),
+        })
+        nativeClient = yield* LLMClient.Service.pipe(
+          Effect.provide(
+            dynamicResponse((input) =>
+              Effect.sync(() => {
+                calls.push(input.text)
+                expect(input.request.method).toBe("POST")
+                expect(input.request.url).toBe("http://127.0.0.1:1/v1/chat/completions")
+                const error = { code: "rate_limit_exceeded", message: "private-fixture-detail" }
+                if (calls.length === 1 && status === 404) return input.respond(JSON.stringify({ error }), { status })
+                return input.respond(
+                  calls.length === 1
+                    ? sseEvents(deltaChunk({ content: "[text]\nPartial" }), { error })
+                    : sseEvents(deltaChunk({ content: "[text]\nRecovered" }), deltaChunk({}, "stop")),
+                  { headers: { "content-type": "text/event-stream" } },
+                )
+              }),
+            ),
+          ),
+        )
+        yield* Effect.addFinalizer(() =>
+          Effect.sync(() => {
+            nativeClient = undefined
+          }),
+        )
+        yield* sessions.prompt({ sessionID, resume: false, prompt: Prompt.make({ text: "First" }) })
+        if (status === 404) yield* sessions.resume(sessionID).pipe(Effect.flip)
+        if (status === 200) yield* sessions.resume(sessionID)
+        expect(calls).toHaveLength(1)
+        expect(calls[0]).toContain('"tools":')
+        yield* replaySessionProjection(sessionID)
+        const context = yield* sessions.context(sessionID)
+        expect(context).toMatchObject([
+          { type: "user" },
+          { type: "assistant", finish: "error", error: { message: summary } },
+        ])
+        expect(JSON.stringify(context)).not.toContain("private-fixture-detail")
+        if (status === 200) expect(JSON.stringify(context)).toContain("Partial")
+        yield* sessions.prompt({ sessionID, resume: false, prompt: Prompt.make({ text: "Next" }) })
+        yield* sessions.resume(sessionID)
+        expect(calls).toHaveLength(2)
+        expect(calls[1]).not.toContain("private-fixture-detail")
+        expect(calls[1]).not.toContain(summary)
+        expect(JSON.stringify(yield* sessions.context(sessionID))).toContain("Recovered")
+      }),
+    )
+  }
 })
 
 describe("SessionRunner automatic title integration", () => {

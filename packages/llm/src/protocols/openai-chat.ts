@@ -171,6 +171,8 @@ const OpenAIChatStreamError = Schema.Union([
   Schema.String,
   Schema.Struct({
     message: Schema.optional(Schema.String),
+    code: Schema.optional(Schema.Unknown),
+    type: Schema.optional(Schema.Unknown),
   }),
 ])
 
@@ -190,6 +192,14 @@ const deltaText = (content: OpenAIChatDelta["content"]) => {
 
 const streamErrorMessage = (error: NonNullable<OpenAIChatEvent["error"]>) =>
   typeof error === "string" ? error : error.message || "Provider stream error"
+
+function streamFailure(error: NonNullable<OpenAIChatEvent["error"]>) {
+  const codes = typeof error === "string" ? [] : [error.code, error.type]
+  if (codes.includes("insufficient_quota")) return "streamQuota"
+  if (codes.includes("rate_limit_exceeded")) return "streamLimit"
+  if (codes.includes("content_filter") || codes.includes("content_policy_violation")) return "streamPolicy"
+  return "stream"
+}
 type OpenAIChatRequestMessage = LLMRequest["messages"][number]
 
 interface ParserState {
@@ -444,8 +454,10 @@ const mapUsage = (usage: OpenAIChatEvent["usage"]): Usage | undefined => {
 const step = (state: ParserState, event: OpenAIChatEvent) =>
   Effect.gen(function* () {
     const events: LLMEvent[] = []
-    if (event.error) {
-      events.push(LLMEvent.providerError({ message: streamErrorMessage(event.error) }))
+    if (event.error != null) {
+      events.push(
+        LLMEvent.providerError({ message: streamErrorMessage(event.error), streamFailure: streamFailure(event.error) }),
+      )
       return [state, events] as const
     }
     const usage = mapUsage(event.usage) ?? state.usage

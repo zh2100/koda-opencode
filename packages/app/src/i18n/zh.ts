@@ -3,6 +3,23 @@ import { dict as en } from "./en"
 type Keys = keyof typeof en
 
 export const dict = {
+  "session.providerFailure.withStatus": "{{summary}}（HTTP {{status}}）",
+  "session.providerFailure.rejected": "提供商拒绝了请求",
+  "session.providerFailure.prepare": "无法在本地构造提供商请求",
+  "session.providerFailure.missing": "未找到提供商接口或请求的资源",
+  "session.providerFailure.authentication": "提供商身份验证失败",
+  "session.providerFailure.limit": "已达到提供商的请求频率限制",
+  "session.providerFailure.quota": "提供商配额已用尽",
+  "session.providerFailure.policy": "提供商策略阻止了请求",
+  "session.providerFailure.server": "提供商返回了服务器错误",
+  "session.providerFailure.http": "提供商返回了 HTTP 错误",
+  "session.providerFailure.stream": "提供商在响应流中报告了错误",
+  "session.providerFailure.streamLimit": "提供商在响应流中报告已达到请求频率限制",
+  "session.providerFailure.streamQuota": "提供商在响应流中报告配额不足",
+  "session.providerFailure.streamPolicy": "提供商在响应流中报告请求受策略限制",
+  "session.providerFailure.decode": "无法解析提供商的响应",
+  "session.providerFailure.transport": "与提供商通信失败",
+  "session.providerFailure.route": "未找到匹配的提供商路由",
   "desktop.menu.app": "Koda",
   "desktop.menu.file": "文件",
   "desktop.menu.edit": "编辑",

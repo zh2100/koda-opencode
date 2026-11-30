@@ -20,6 +20,7 @@ import { createVirtualizer, defaultRangeExtractor, elementScroll, type VirtualIt
 import { Accordion } from "@opencode-ai/ui/accordion"
 import { Button } from "@opencode-ai/ui/button"
 import { Card } from "@opencode-ai/ui/card"
+import { parse } from "@opencode-ai/schema/provider-diagnostic"
 import {
   ContextToolGroup,
   Message,
@@ -1257,7 +1258,13 @@ export function MessageTimeline(props: {
         const errorRow = row as Accessor<TimelineRowByTag<"Error">>
         const text = () => {
           const category = errorRow().category
-          return category ? language.t(`session.requestFailure.${category}`) : errorRow().text
+          if (category) return language.t(`session.requestFailure.${category}`)
+          const diagnostic = parse(errorRow().text)
+          if (!diagnostic) return errorRow().text
+          const summary = language.t(`session.providerFailure.${diagnostic.category}`)
+          return diagnostic.status
+            ? language.t("session.providerFailure.withStatus", { summary, status: diagnostic.status })
+            : summary
         }
         return (
           <TimelineRowFrame row={errorRow}>

@@ -495,7 +495,7 @@ export const createLLMEventPublisher = (events: EventV2.Interface, input: Input)
         return
       case "provider-error":
         providerFailed = true
-        yield* failAssistant(ToolErrorProjection.providerMessage)
+        yield* failAssistant(ToolErrorProjection.assistant(event))
         return
     }
   })

@@ -1,7 +1,7 @@
 import { describe, expect } from "bun:test"
 import { Effect, Schema, Stream } from "effect"
 import { HttpClientRequest } from "effect/unstable/http"
-import { LLM, LLMError, LLMEvent, Message, Model, ToolCallPart, Usage } from "../../src"
+import { LLM, LLMError, LLMEvent, Message, Model, ToolCallPart, ToolErrorProjection, Usage } from "../../src"
 import * as Azure from "../../src/providers/azure"
 import * as OpenAI from "../../src/providers/openai"
 import * as OpenAIChat from "../../src/protocols/openai-chat"
@@ -652,6 +652,83 @@ describe("OpenAI Chat route", () => {
       expect(error).toBeInstanceOf(LLMError)
       expect(error.reason).toMatchObject({ _tag: "InvalidRequest" })
       expect(error.message).toContain("HTTP 400")
+    }),
+  )
+
+  for (const [status, expected] of [
+    [400, "Provider rejected the request"],
+    [401, "Provider authentication failed"],
+    [403, "Provider authentication failed"],
+    [404, "Provider endpoint or resource not found"],
+    [422, "Provider rejected the request"],
+    [429, "Provider rate limit reached"],
+    [503, "Provider returned a server error"],
+  ] as const) {
+    it.live(`projects only the safe summary and observed HTTP ${status}`, () =>
+      Effect.gen(function* () {
+        let calls = 0
+        const error = yield* LLMClient.generate(request).pipe(
+          Effect.provide(
+            dynamicResponse((input) =>
+              Effect.sync(() => {
+                calls++
+                return input.respond("private-body", {
+                  status,
+                  headers: { "x-request-id": "private-header", "retry-after-ms": "0" },
+                })
+              }),
+            ),
+          ),
+          Effect.flip,
+        )
+        // Keep the executor's existing two retries for retryable HTTP failures;
+        // projection must not add another attempt or switch protocols.
+        expect(calls).toBe(status === 429 || status === 503 ? 3 : 1)
+        expect(ToolErrorProjection.assistant(error)).toBe(`${expected} (HTTP ${status})`)
+      }),
+    )
+  }
+
+  for (const [error, expected] of [
+    [{ code: 404, message: "private-body" }, "Provider reported an error in the response stream"],
+    [{ type: "insufficient_quota" }, "Provider reported insufficient quota in the response stream"],
+    [{ code: "content_filter" }, "Provider reported a policy restriction in the response stream"],
+    ["", "Provider reported an error in the response stream"],
+  ] as const) {
+    it.effect(`projects ${JSON.stringify(error)} as an in-stream error, never an HTTP status`, () =>
+      Effect.gen(function* () {
+        const events = yield* LLMClient.stream(request).pipe(
+          Stream.runCollect,
+          Effect.provide(fixedResponse(sseEvents({ error }))),
+        )
+        expect(Array.from(events).filter(LLMEvent.is.providerError).map(ToolErrorProjection.assistant)).toEqual([
+          expected,
+        ])
+      }),
+    )
+  }
+
+  it.effect("distinguishes rejection during preparation (zero POSTs) from malformed provider output", () =>
+    Effect.gen(function* () {
+      let posts = 0
+      const layer = dynamicResponse((input) =>
+        Effect.sync(() => {
+          posts++
+          return input.respond(sseEvents("not-json"), { headers: { "content-type": "text/event-stream" } })
+        }),
+      )
+      const invalid = LLM.request({
+        model,
+        messages: [Message.user({ type: "media", mediaType: "image/png", data: "not-base64" })],
+      })
+      expect(
+        ToolErrorProjection.assistant(yield* LLMClient.generate(invalid).pipe(Effect.provide(layer), Effect.flip)),
+      ).toBe("Could not prepare the provider request")
+      expect(posts).toBe(0)
+      expect(
+        ToolErrorProjection.assistant(yield* LLMClient.generate(request).pipe(Effect.provide(layer), Effect.flip)),
+      ).toBe("Provider returned an invalid response")
+      expect(posts).toBe(1)
     }),
   )
 

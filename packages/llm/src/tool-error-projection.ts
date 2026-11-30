@@ -1,6 +1,8 @@
 export * as ToolErrorProjection from "./tool-error-projection"
 
 import { LLMError } from "./schema/errors"
+import type { ProviderErrorEvent } from "./schema/events"
+import { format, type Category } from "@opencode-ai/schema/provider-diagnostic"
 import type { ProviderMetadata } from "./schema/ids"
 import type { ToolResultValue } from "./schema/messages"
 import { isRecord } from "./utils/record"
@@ -82,21 +84,38 @@ export function project(input: {
   return { error, result: { type: "error" as const, value: unavailable }, metadata: undefined }
 }
 
-export function assistant(error: LLMError) {
-  switch (error.reason._tag) {
+export function assistant(error: LLMError | ProviderErrorEvent) {
+  // Local guards can also emit provider-error. Only the decoder can attest
+  // that an error was actually present in the provider's response stream.
+  if (!(error instanceof LLMError)) return error.streamFailure ? format(error.streamFailure) : providerMessage
+  const reason = error.reason
+  const status = "http" in reason ? reason.http?.response?.status : undefined
+  const http = (category: Category) => format(category, status)
+  switch (reason._tag) {
     case "InvalidRequest":
-      return error.reason.parameter?.startsWith("attachment.")
+      if (status !== undefined) return http(status === 404 ? "missing" : "rejected")
+      return reason.parameter?.startsWith("attachment.")
         ? "Local attachment validation failed. No provider request was sent for this turn."
-        : providerMessage
+        : error.stage === "prepare"
+          ? format("prepare")
+          : providerMessage
     case "RateLimit":
-      return "Provider rate limit reached"
+      return http("limit")
     case "Authentication":
-      return "Provider authentication failed"
+      return http("authentication")
+    case "QuotaExceeded":
+      return http("quota")
+    case "ContentPolicy":
+      return http("policy")
+    case "NoRoute":
+      return format("route")
+    case "ProviderInternal":
+      return http(status !== undefined && status >= 500 ? "server" : "http")
     case "InvalidProviderOutput":
-      return "Provider returned an invalid response"
+      return format("decode")
     case "Transport":
-      return "Provider unavailable"
+      return format("transport")
     default:
-      return providerMessage
+      return status === undefined ? providerMessage : http("http")
   }
 }

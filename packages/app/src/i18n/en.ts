@@ -1,6 +1,24 @@
 import { DESKTOP_NATIVE_ENGLISH } from "./desktop-native"
+import { messages } from "@opencode-ai/schema/provider-diagnostic"
 
 export const dict = {
+  "session.providerFailure.withStatus": "{{summary}} (HTTP {{status}})",
+  "session.providerFailure.rejected": messages.rejected,
+  "session.providerFailure.prepare": messages.prepare,
+  "session.providerFailure.missing": messages.missing,
+  "session.providerFailure.authentication": messages.authentication,
+  "session.providerFailure.limit": messages.limit,
+  "session.providerFailure.quota": messages.quota,
+  "session.providerFailure.policy": messages.policy,
+  "session.providerFailure.server": messages.server,
+  "session.providerFailure.http": messages.http,
+  "session.providerFailure.stream": messages.stream,
+  "session.providerFailure.streamLimit": messages.streamLimit,
+  "session.providerFailure.streamQuota": messages.streamQuota,
+  "session.providerFailure.streamPolicy": messages.streamPolicy,
+  "session.providerFailure.decode": messages.decode,
+  "session.providerFailure.transport": messages.transport,
+  "session.providerFailure.route": messages.route,
   "session.requestFailure.startup-failed": "Session initialization failed. No provider request was sent.",
   "session.requestFailure.startup-timeout": "Session initialization timed out. No provider request was sent.",
   "session.requestFailure.model-unavailable": "The selected model is unavailable. No provider request was sent.",

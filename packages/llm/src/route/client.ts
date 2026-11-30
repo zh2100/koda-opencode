@@ -374,7 +374,9 @@ const prepareWith = Effect.fn("LLMClient.prepare")(function* (request: LLMReques
 const streamRequestWith = (runtime: TransportRuntime) => (request: LLMRequest) =>
   Stream.unwrap(
     Effect.gen(function* () {
-      const compiled = yield* compile(request)
+      const compiled = yield* compile(request).pipe(
+        Effect.mapError((error) => new LLMErrorClass({ ...error, stage: "prepare" })),
+      )
       return compiled.route.streamPrepared(compiled.prepared, compiled.request, runtime)
     }),
   )

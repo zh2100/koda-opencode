@@ -174,6 +174,7 @@ export type LLMErrorReason = Schema.Schema.Type<typeof LLMErrorReason>
 export class LLMError extends Schema.TaggedErrorClass<LLMError>()("LLM.Error", {
   module: Schema.String,
   method: Schema.String,
+  stage: Schema.optional(Schema.Literal("prepare")),
   reason: LLMErrorReason,
 }) {
   override readonly cause = this.reason
