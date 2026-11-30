@@ -4,19 +4,19 @@ Koda 是面向本地项目的 AI 编程桌面应用，基于 [OpenCode](https://
 
 [源码仓库](https://github.com/zh2100/koda-opencode) · [已发布版本](https://github.com/zh2100/koda-opencode/releases) · [问题反馈](https://github.com/zh2100/koda-opencode/issues)
 
-> **源码与安装包是两回事。** `dev` 是本仓库的默认开发分支，当前桌面目标版本为 `1.1.0`。跨平台安装包由 GitHub Actions 构建，全部检查通过后发布至 [v1.1.0 下载页](https://github.com/zh2100/koda-opencode/releases/tag/v1.1.0)。构建期间请以 [Release 列表](https://github.com/zh2100/koda-opencode/releases)为准；此前发布的 v1.0.9 不包含本轮新增修复，并将继续保留。
+> **源码与安装包是两回事。** `dev` 是本仓库的默认开发分支，当前桌面目标版本为 `1.1.0`。跨平台安装包由 GitHub Actions 构建，下载以 [v1.1.0 Release](https://github.com/zh2100/koda-opencode/releases/tag/v1.1.0) 中实际提供的附件为准。macOS Apple Silicon（ARM64）因 GitHub runner 容量不足暂缺，将后补；其余四组已通过安装包检查。此前发布的 v1.0.9 不包含本轮新增修复，并将继续保留。
 
 ## 桌面版下载
 
-发布完成后，可在 [v1.1.0 下载页](https://github.com/zh2100/koda-opencode/releases/tag/v1.1.0)选择对应系统和架构：
+可在 [v1.1.0 下载页](https://github.com/zh2100/koda-opencode/releases/tag/v1.1.0)选择对应系统和架构：
 
 | 系统 | 架构 | 安装格式 |
 | --- | --- | --- |
 | Windows | x64 | `.exe` |
-| macOS | Apple Silicon（ARM64）、Intel（x64） | `.dmg`、`.zip` |
+| macOS | Intel（x64）；Apple Silicon（ARM64）待补 | `.dmg`、`.zip` |
 | Linux | x64、ARM64 | `.AppImage`、`.deb` |
 
-Release 同时提供 `SHA256SUMS.txt` 和自动更新文件。Windows x64 内置 GDAL，其他平台不内置。macOS 如未配置 Developer ID 签名，请使用对应架构的 DMG 手动更新。
+Release 同时提供 `SHA256SUMS.txt` 和 Windows／Linux 自动更新文件。ARM64 补齐前不提供 macOS 共享自动更新文件，避免错误架构回退；Intel 用户请使用 DMG 手动更新。Windows x64 内置 GDAL，其他平台不内置。
 
 ## 功能概览
 

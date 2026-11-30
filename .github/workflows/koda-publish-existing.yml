@@ -1,0 +1,98 @@
+name: Koda publish existing desktop artifacts
+
+on:
+  workflow_dispatch:
+    inputs:
+      run_id:
+        description: Completed Koda desktop release run containing the installers
+        required: true
+        type: string
+      without_mac_arm64:
+        description: Publish without macOS ARM64 and omit the shared macOS update feed
+        default: false
+        type: boolean
+
+permissions:
+  contents: read
+
+concurrency: koda-desktop-release
+
+jobs:
+  publish:
+    if: github.repository == 'zh2100/koda-opencode' && github.ref == 'refs/heads/dev'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 30
+    permissions:
+      actions: read
+      contents: write
+    env:
+      GH_TOKEN: ${{ github.token }}
+      GH_REPO: ${{ github.repository }}
+      SOURCE_RUN: ${{ inputs.run_id }}
+      WITHOUT_MAC_ARM64: ${{ inputs.without_mac_arm64 }}
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
+        with:
+          persist-credentials: false
+      - uses: oven-sh/setup-bun@0c5077e51419868618aeaa5fe8019c62421857d6 # v2
+        with:
+          bun-version-file: package.json
+      - name: Verify source run and release version
+        shell: bash
+        run: |
+          set -euo pipefail
+          [[ "$SOURCE_RUN" =~ ^[0-9]+$ ]]
+          gh api "repos/$GH_REPO/actions/runs/$SOURCE_RUN" > source-run.json
+          node --input-type=module <<'NODE'
+          import fs from 'node:fs'
+          const run = JSON.parse(fs.readFileSync('source-run.json', 'utf8'))
+          if (run.path !== '.github/workflows/koda-release.yml' || run.head_branch !== 'dev' ||
+              run.event !== 'workflow_dispatch' || run.status !== 'completed' ||
+              run.head_repository?.full_name !== process.env.GH_REPO || !/^[a-f0-9]{40}$/.test(run.head_sha)) {
+            throw new Error('Expected a completed manual Koda release run from this repository dev branch')
+          }
+          fs.appendFileSync(process.env.GITHUB_ENV, `SOURCE_SHA=${run.head_sha}\n`)
+          NODE
+          source_sha=$(node -p "require('./source-run.json').head_sha")
+          gh api "repos/$GH_REPO/contents/packages/desktop/package.json?ref=$source_sha" --jq .content | base64 --decode > source-package.json
+          node --input-type=module <<'NODE'
+          import fs from 'node:fs'
+          const version = JSON.parse(fs.readFileSync('packages/desktop/package.json', 'utf8')).version
+          const source = JSON.parse(fs.readFileSync('source-package.json', 'utf8')).version
+          if (version !== source || !/^\d+\.\d+\.\d+$/.test(version)) throw new Error('Source release version mismatch')
+          NODE
+          gh api "repos/$GH_REPO/actions/runs/$SOURCE_RUN/jobs?filter=all&per_page=100" --paginate --jq '.jobs[] | @json' > source-jobs.jsonl
+          node --input-type=module <<'NODE'
+          import fs from 'node:fs'
+          const jobs = fs.readFileSync('source-jobs.jsonl', 'utf8').trim().split('\n').filter(Boolean).map(line => JSON.parse(line))
+          const targets = ['win, x64', 'mac, x64', 'linux, x64', 'linux, arm64',
+            ...(process.env.WITHOUT_MAC_ARM64 === 'true' ? [] : ['mac, arm64'])]
+          for (const target of targets) {
+            if (!jobs.some(job => job.name.includes(`, ${target},`) && job.conclusion === 'success' &&
+                job.steps?.some(step => step.name === 'Stage and load the native lock from each final installer' && step.conclusion === 'success'))) {
+              throw new Error(`Missing successful installer validation for ${target}`)
+            }
+          }
+          NODE
+      - uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093 # v4
+        with:
+          github-token: ${{ github.token }}
+          run-id: ${{ inputs.run_id }}
+          path: installers
+      - name: Validate assets and assemble update feeds
+        shell: bash
+        run: |
+          set -euo pipefail
+          options=()
+          if [[ "$WITHOUT_MAC_ARM64" == 'true' ]]; then options+=('--without-mac-arm64'); fi
+          bun packages/desktop/scripts/release-assets.ts installers release "${options[@]}"
+          printf '\n构建来源：提交 `%s`，[GitHub Actions](https://github.com/%s/actions/runs/%s)。\n' "$SOURCE_SHA" "$GH_REPO" "$SOURCE_RUN" >> release-notes.md
+      - name: Publish validated installers
+        shell: bash
+        run: |
+          set -euo pipefail
+          version=$(node -p "require('./packages/desktop/package.json').version")
+          tag="v$version"
+          gh release create "$tag" --draft --target "$SOURCE_SHA" --title "Koda v$version" --notes-file release-notes.md
+          gh release upload "$tag" release/*
+          gh release edit "$tag" --draft=false --latest

@@ -4,8 +4,10 @@ import { mkdir, readdir, rename, stat } from "node:fs/promises"
 import path from "node:path"
 import pkg from "../package.json"
 
-const [input, output] = process.argv.slice(2)
-if (!input || !output) throw new Error("Usage: release-assets.ts INPUT OUTPUT")
+const [input, output, option, ...extra] = process.argv.slice(2)
+if (!input || !output || (option && option !== "--without-mac-arm64") || extra.length)
+  throw new Error("Usage: release-assets.ts INPUT OUTPUT [--without-mac-arm64]")
+const partial = option === "--without-mac-arm64"
 await mkdir(output)
 const targets = [
   { name: "win-x64", channel: "latest.yml", extensions: ["exe", "exe.blockmap"] },
@@ -20,7 +22,7 @@ type Feed = { version: string; files: Entry[]; releaseDate: string; path: string
 const feeds = new Map<string, Feed>()
 const checksums = new Map<string, string>()
 const notes = ["### 桌面版下载", ""]
-for (const target of targets) {
+for (const target of targets.filter((target) => !partial || target.name !== "mac-arm64")) {
   const dir = path.join(input, target.name)
   const names = await readdir(dir)
   const feed: Feed = Bun.YAML.parse(await Bun.file(path.join(dir, target.channel)).text()) as Feed
@@ -58,6 +60,9 @@ for (const target of targets) {
   else feeds.set(target.channel, feed)
 }
 for (const [name, feed] of feeds) {
+  // MacUpdater falls back to Intel downloads when no ARM64 file is present.
+  // Keep both Mac architectures on manual updates until their shared feed is complete.
+  if (partial && name === "latest-mac.yml") continue
   // JSON is a YAML subset and can be read by electron-updater's js-yaml parser.
   await Bun.write(path.join(output, name), JSON.stringify(feed, null, 2) + "\n")
 }
@@ -67,6 +72,12 @@ await Bun.write(
 )
 notes.push(
   "",
-  "可从帮助菜单检查更新。macOS 未配置 Developer ID 签名时请使用对应架构的 DMG 手动更新。Windows x64 内含 GDAL；其他平台不内置 GDAL。",
+  ...(partial
+    ? [
+        "**macOS Apple Silicon（ARM64）版本暂未提供，将在构建完成后补充到本 Release；请勿将 Intel x64 包当作 ARM64 原生包。**",
+        "本次暂不提供 macOS 自动更新文件，Intel 用户请使用 DMG 手动更新；补齐 ARM64 后再启用共享更新文件。Windows 和 Linux 可从帮助菜单检查更新。",
+      ]
+    : ["可从帮助菜单检查更新。macOS 未配置 Developer ID 签名时请使用对应架构的 DMG 手动更新。"]),
+  "Windows x64 内含 GDAL；其他平台不内置 GDAL。",
 )
 await Bun.write("release-notes.md", notes.join("\n") + "\n")
