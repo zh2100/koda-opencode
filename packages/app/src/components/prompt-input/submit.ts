@@ -451,14 +451,16 @@ export function createPromptSubmit(input: PromptSubmitInput) {
         ? submissionInfo
         : routedSession
       : promoted
+    const selectedModel = modelSelection.current()
     const currentModel =
-      modelSelection.current() ??
+      selectedModel ??
       (sessionSelection?.model
         ? { id: sessionSelection.model.id, provider: { id: sessionSelection.model.providerID } }
         : undefined)
     const currentAgent =
       local.agent.current() ?? (sessionSelection?.agent ? { name: sessionSelection.agent } : undefined)
-    const variant = modelSelection.variant.current() ?? sessionSelection?.model?.variant
+    // Undefined is a valid default. Restore a session variant only with its session model.
+    const variant = selectedModel ? modelSelection.variant.current() : sessionSelection?.model?.variant
     const directory = submissionSDK.directory
     const connection = submissionServerSDK.server.http
     const registered = layout.projects
@@ -668,6 +670,7 @@ export function createPromptSubmit(input: PromptSubmitInput) {
             arguments: args.join(" "),
             agent,
             model: model.modelID,
+            variant,
             parts: [],
           })
           .catch((err) => {

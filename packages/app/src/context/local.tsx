@@ -301,13 +301,17 @@ export const { use: useLocal, provider: LocalProvider } = createSimpleContext({
       set(item: ModelKey | undefined, options?: { recent?: boolean }) {
         startTransition(() =>
           batch(() => {
+            const previous = current()
+            const variant =
+              item && previous?.id === item.modelID && previous.provider.id === item.providerID ? selected() : undefined
             setStore("last", {
               type: "model",
               agent: agent.current()?.name,
               model: item ?? null,
-              variant: selected(),
+              variant,
             })
-            write({ model: item })
+            // A session override belongs to its model, even if the next model supports the same variant name.
+            write({ model: item, variant })
             if (!item) return
             models.setVisibility(item, true)
             if (!options?.recent) return
@@ -325,6 +329,7 @@ export const { use: useLocal, provider: LocalProvider } = createSimpleContext({
         configured,
         selected,
         current() {
+          if (this.selected() === null) return
           const resolved = resolveModelVariant({
             variants: this.list(),
             selected: this.selected(),

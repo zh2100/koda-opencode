@@ -37,6 +37,8 @@ const syncedDirectories: string[] = []
 const promotedDrafts: Array<{ draftID: string; server: string; sessionId: string }> = []
 const sentPrompts: string[] = []
 const promptInputs: unknown[] = []
+const modelSwitches: unknown[] = []
+let onDelivery: (() => void) | undefined
 const sentCommands: unknown[] = []
 const interrupted: string[] = []
 const legacyAbort = mock(async (_input: { sessionID: string }) => ({ data: true }))
@@ -99,11 +101,14 @@ const clientFor = (directory: string, server = activeServer) => {
     api: {
       sessions: {
         switchAgent: async () => undefined,
-        switchModel: async () => undefined,
+        switchModel: async (input: unknown) => {
+          modelSwitches.push(input)
+        },
         prompt: async (input: unknown) => {
           sentPrompts.push(directory)
           deliveries.push({ kind: "prompt", directory, server })
           promptInputs.push(input)
+          onDelivery?.()
           return { data: undefined }
         },
       },
@@ -132,10 +137,12 @@ const clientFor = (directory: string, server = activeServer) => {
           sentPrompts.push(directory)
           deliveries.push({ kind: "prompt", directory, server })
           promptInputs.push(input)
+          onDelivery?.()
           return { data: undefined }
         },
         command: async (input: unknown) => {
           sentCommands.push(input)
+          onDelivery?.()
           deliveries.push({ kind: "command", directory, server })
         },
         shell: async (input: { sessionID: string; id?: string; command: string }) => {
@@ -177,10 +184,12 @@ const clientFor = (directory: string, server = activeServer) => {
         sentPrompts.push(directory)
         deliveries.push({ kind: "prompt", directory, server })
         promptInputs.push(input)
+        onDelivery?.()
         return { data: undefined }
       },
       command: async (input: unknown) => {
         sentCommands.push(input)
+        onDelivery?.()
         deliveries.push({ kind: "command", directory, server })
         return { data: undefined }
       },
@@ -443,6 +452,8 @@ beforeEach(() => {
   promotedDrafts.length = 0
   sentPrompts.length = 0
   promptInputs.length = 0
+  modelSwitches.length = 0
+  onDelivery = undefined
   sentCommands.length = 0
   commands.length = 0
   promptValue = [{ type: "text", content: "ls", start: 0, end: 2 }]
@@ -469,6 +480,76 @@ beforeEach(() => {
 })
 
 describe("prompt submit worktree selection", () => {
+  for (const version of ["v1", "v2"] as const) {
+    for (const command of [false, true]) {
+      test.each([
+        { name: "new model default", model: "grok-4.7", provider: "relay", variant: undefined },
+        { name: "same model explicit default", model: "gpt-5.2", provider: "relay", variant: undefined },
+        { name: "another provider default", model: "gpt-5.2", provider: "other", variant: undefined },
+        { name: "target named variant", model: "grok-4.7", provider: "relay", variant: "low" },
+        { name: "unrestored selection", model: undefined, provider: "relay", variant: undefined },
+      ])(`keeps model and variant together: $name (${version}, command=${command})`, async (selection) => {
+        protocol = version
+        params = { id: "session-switch" }
+        const session = {
+          id: params.id,
+          projectID: "project",
+          directory: "/repo/main",
+          title: "GPT text session",
+          version: "1",
+          agent: "agent",
+          model: { id: "gpt-5.2", providerID: "relay", variant: "xhigh" },
+          time: { created: 1, updated: 1 },
+        } as Session
+        localModel = selection.model ? { id: selection.model, provider: { id: selection.provider } } : undefined
+        variant = selection.variant
+        if (command) {
+          commands.push({ name: "review" })
+          promptValue = [{ type: "text", content: "/review", start: 0, end: 7 }]
+        }
+        const delivered = Promise.withResolvers<void>()
+        onDelivery = delivered.resolve
+        const submit = createPromptSubmit({
+          prompt,
+          info: () => session,
+          imageAttachments: () => [],
+          commentCount: () => 0,
+          autoAccept: () => false,
+          mode: () => "normal",
+          working: () => false,
+          editor: () => undefined,
+          queueScroll: () => undefined,
+          promptLength: () => 2,
+          addToHistory: () => undefined,
+          resetHistoryNavigation: () => undefined,
+          setMode: () => undefined,
+          setPopover: () => undefined,
+        })
+        await submit.handleSubmit({ preventDefault: () => undefined } as unknown as Event)
+        await delivered.promise
+        const expected = {
+          id: selection.model ?? session.model?.id,
+          providerID: selection.model ? selection.provider : session.model?.providerID,
+          variant: selection.model ? selection.variant : session.model?.variant,
+        }
+        expect(toasts).toEqual([])
+        if (version === "v2") {
+          expect(modelSwitches).toEqual([{ sessionID: session.id, model: expected }])
+          expect(promptInputs).toHaveLength(1)
+          return
+        }
+        expect(modelSwitches).toEqual([])
+        expect(command ? sentCommands : promptInputs).toEqual([
+          expect.objectContaining({
+            sessionID: session.id,
+            model: command ? expected.id : { providerID: expected.providerID, modelID: expected.id },
+            variant: expected.variant,
+          }),
+        ])
+      })
+    }
+  }
+
   test("uses the existing session selection while local restoration is pending", async () => {
     const session = {
       id: "session-1",
