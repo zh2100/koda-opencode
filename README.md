@@ -4,7 +4,7 @@ Koda 是面向本地项目的 AI 编程桌面应用，基于 [OpenCode](https://
 
 [源码仓库](https://github.com/zh2100/koda-opencode) · [已发布版本](https://github.com/zh2100/koda-opencode/releases) · [问题反馈](https://github.com/zh2100/koda-opencode/issues)
 
-> **源码与安装包是两回事。** `dev` 是本仓库的默认开发分支，当前桌面目标版本为 `1.1.0`。跨平台安装包由 GitHub Actions 构建，下载以 [v1.1.0 Release](https://github.com/zh2100/koda-opencode/releases/tag/v1.1.0) 中实际提供的附件为准。macOS Apple Silicon（ARM64）因 GitHub runner 容量不足暂缺，将后补；其余四组已通过安装包检查。此前发布的 v1.0.9 不包含本轮新增修复，并将继续保留。
+> **源码与安装包是两回事。** `dev` 是本仓库的默认开发分支，当前桌面目标版本为 `1.1.1`，包含模型切换时的推理档位隔离修复。跨平台安装包由 GitHub Actions 构建，完成前请使用 [已发布版本](https://github.com/zh2100/koda-opencode/releases) 中实际提供的附件；构建状态见 [发布工作流](https://github.com/zh2100/koda-opencode/actions/workflows/koda-release.yml)。此前的 v1.1.0 不包含该修复，其 macOS Apple Silicon（ARM64）包因 runner 容量不足暂缺。
 
 ## 桌面版下载
 
@@ -30,6 +30,7 @@ Release 同时提供 `SHA256SUMS.txt` 和 Windows／Linux 自动更新文件。A
 
 ## 本轮源码更新
 
+- **模型切换与推理档位**：切换模型或提供商时不再沿用旧模型的会话档位；明确选择“默认”后不会捡回旧档位，普通消息与命令提交保持模型和档位一致。已完成离线回归，真实供应商兼容性仍取决于对应接口契约。
 - **恢复普通文本兼容性**：普通模型回复无需私有 `[text]` 首行即可流式显示并保存；仍兼容旧首行，保留图片授权和回执验证。
 - **调整上游托管服务入口**：禁用 `opencode`、`opencode-go` 和指向 `opencode.ai`／`opncd.ai` 的托管入口，移除默认的官方账户、分享、远程 Web UI 回退和上游 CLI 更新路径。
 - **模型目录本地化**：构建使用仓库内的目录快照，默认不从上游托管目录刷新；普通提供商、自定义非上游地址仍可使用。
