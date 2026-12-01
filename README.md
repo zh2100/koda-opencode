@@ -4,11 +4,11 @@ Koda 是面向本地项目的 AI 编程桌面应用，基于 [OpenCode](https://
 
 [源码仓库](https://github.com/zh2100/koda-opencode) · [已发布版本](https://github.com/zh2100/koda-opencode/releases) · [问题反馈](https://github.com/zh2100/koda-opencode/issues)
 
-> **源码与安装包是两回事。** `dev` 是本仓库的默认开发分支，桌面版 [v1.1.1](https://github.com/zh2100/koda-opencode/releases/tag/v1.1.1) 已发布，包含模型切换时的推理档位隔离修复。Windows x64、macOS Intel／Apple Silicon、Linux x64／ARM64 五组均已通过 [GitHub Actions 构建及安装包检查](https://github.com/zh2100/koda-opencode/actions/runs/46573189240)。下载以 Release 中实际提供的附件为准；此前的 v1.1.0 不包含该修复。
+> **源码与安装包是两回事。** `dev` 是本仓库的默认开发分支。桌面版目标版本 `v1.1.2` 修复了文件检查后普通文字回复被误判为图片响应的问题，详见[修复报告](specs/response-framing-fix-report-2026-12-01.md)。跨平台安装包由 [GitHub Actions](https://github.com/zh2100/koda-opencode/actions/workflows/koda-release.yml) 构建并检查，下载时请核对 Release 的版本号；`v1.1.1` 不包含此修复。
 
 ## 桌面版下载
 
-可在 [v1.1.1 下载页](https://github.com/zh2100/koda-opencode/releases/tag/v1.1.1)选择对应系统和架构：
+可在[最新正式版下载页](https://github.com/zh2100/koda-opencode/releases/latest)选择对应系统和架构：
 
 | 系统 | 架构 | 安装格式 |
 | --- | --- | --- |
