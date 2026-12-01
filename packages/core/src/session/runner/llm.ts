@@ -233,7 +233,7 @@ const layer = Layer.effect(
         concurrency: "unbounded",
       }).pipe(Effect.map(SystemContext.combine))
 
-    type Inventory = { user: SessionMessage.ID; empty: boolean }
+    type Inventory = { user: SessionMessage.ID; empty: boolean; strict: boolean }
     const promote = Effect.fn("SessionRunner.promote")(function* (
       sessionID: SessionSchema.ID,
       delivery: SessionInput.Delivery | undefined,
@@ -371,6 +371,8 @@ const layer = Layer.effect(
           : undefined
         : context.find((m) => m.type === "user" && m.id === inventory?.user)
       const planning = task?.type === "user" ? task : undefined
+      // Inspecting files preserves the admitted task's delivery mode; it does not turn text into an image request.
+      const strictImage = routeImage?.strict ?? inventory?.strict ?? false
       const publication = {
         sessionID: session.id,
         agent: agent.id,
@@ -419,8 +421,7 @@ const layer = Layer.effect(
       const publish = (event: LLMEvent, outputPaths: ReadonlyArray<string> = []) =>
         withPublication(publisher.publish(event, outputPaths))
       let overflowFailure: ProviderErrorEvent | undefined
-      const frame =
-        routeImage || planning ? imageResponseFrame(routeImage?.strict || (!!planning && !routeImage)) : undefined
+      const frame = routeImage || planning ? imageResponseFrame(strictImage) : undefined
       const providerStream = llm.stream(request).pipe(
         Stream.flatMap((event) => Stream.fromIterable(frame ? frame.read(event) : [event])),
         Stream.runForEach((event) =>
@@ -646,7 +647,7 @@ const layer = Layer.effect(
             needsContinuation: !publisher.hasProviderError() && needsContinuation,
             inventory:
               !slots && needsContinuation && inspectedMaterials && planning
-                ? { user: planning.id, empty: emptyInventory && toolCalls === 1 }
+                ? { user: planning.id, empty: emptyInventory && toolCalls === 1, strict: strictImage }
                 : undefined,
             step: currentStep,
           }
