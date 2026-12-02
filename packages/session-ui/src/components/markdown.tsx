@@ -32,6 +32,7 @@ import { markdownBlockKey, type MarkdownToken } from "./markdown-worker-protocol
 import { shouldResetCodeTokens, type RenderedCodeState } from "./markdown-code-state"
 import { getCachedMarkdown, sanitizeMarkdown, touchCachedMarkdown, type MarkdownCacheEntry } from "./markdown-cache"
 import { inlineCodeKind } from "./markdown-inline-code-kind"
+import { openMarkdownLink } from "./markdown-link"
 
 type RenderedBlock =
   | (MarkdownCacheEntry & { key: string; mode: Exclude<Block["mode"], "code"> })
@@ -366,11 +367,12 @@ export function Markdown(
     text: string
     cacheKey?: string
     streaming?: boolean
+    onLinkClick?: (href: string) => boolean
     class?: string
     classList?: Record<string, boolean>
   },
 ) {
-  const [local, others] = splitProps(props, ["text", "cacheKey", "streaming", "class", "classList"])
+  const [local, others] = splitProps(props, ["text", "cacheKey", "streaming", "onLinkClick", "class", "classList"])
   const i18n = useI18n()
   const [root, setRoot] = createSignal<HTMLDivElement>()
   const owner = createUniqueId()
@@ -491,6 +493,14 @@ export function Markdown(
   )
 
   let copyCleanup: (() => void) | undefined
+
+  createEffect(() => {
+    const container = root()
+    if (!container) return
+    const click = (event: MouseEvent) => openMarkdownLink(event, local.onLinkClick)
+    container.addEventListener("click", click)
+    onCleanup(() => container.removeEventListener("click", click))
+  })
 
   createEffect(() => {
     const container = root()

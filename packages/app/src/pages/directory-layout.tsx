@@ -10,7 +10,9 @@ import { useServerSDK } from "@/context/server-sdk"
 import { useSync } from "@/context/sync"
 import { decode64 } from "@/utils/base64"
 import { Schema } from "effect"
-import type { ServerConnection } from "@/context/server"
+import { ServerConnection } from "@/context/server"
+import { usePlatform } from "@/context/platform"
+import { openProjectFileLink } from "@/utils/project-file-link"
 import { sessionHref } from "@/utils/session-route"
 import { useServerSync } from "@/context/server-sync"
 import { useImageEditor } from "@/components/dialog-image-edit"
@@ -29,6 +31,8 @@ export function DirectoryDataProvider(
   const sdk = useSDK()
   const serverSDK = useServerSDK()
   const serverSync = useServerSync()
+  const platform = usePlatform()
+  const language = useLanguage()
   const directory = () => (typeof props.directory === "function" ? props.directory() : props.directory)
   const openGeneratedImage = useImageEditor(() => params.id, directory)
   const slug = createMemo(() => base64Encode(directory()))
@@ -70,10 +74,22 @@ export function DirectoryDataProvider(
           directory={directory}
           sessionID={params.id}
           onOpenGeneratedImage={openGeneratedImage}
+          onOpenFileLink={(href) =>
+            openProjectFileLink(
+              href,
+              directory,
+              platform.platform === "desktop" && ServerConnection.local(serverSDK().server),
+              platform.openLocalFile,
+              () =>
+                showToast({ variant: "error", title: language.t("toast.file.loadFailed.title"), description: href }),
+            )
+          }
           onNavigateToSession={(sessionID: string) => navigate(href(sessionID))}
           onSessionHref={href}
           onRetrySession={(sessionID) => {
-            void serverSDK().generatedApi.sessions.resume({ sessionID }).catch(() => {})
+            void serverSDK()
+              .generatedApi.sessions.resume({ sessionID })
+              .catch(() => {})
           }}
         >
           <LocalProvider>{props.children}</LocalProvider>

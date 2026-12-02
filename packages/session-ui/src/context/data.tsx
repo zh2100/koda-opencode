@@ -60,7 +60,11 @@ export const { use: useData, provider: DataProvider } = createSimpleContext({
     onNavigateToSession?: NavigateToSessionFn
     onSessionHref?: SessionHrefFn
     onRetrySession?: RetrySessionFn
-    onOpenGeneratedImage?: (image: { src: string; alt?: string; mime?: string }, source: { sessionID: string; messageID: string; callID: string }) => void
+    onOpenFileLink?: (href: string) => boolean
+    onOpenGeneratedImage?: (
+      image: { src: string; alt?: string; mime?: string },
+      source: { sessionID: string; messageID: string; callID: string },
+    ) => void
   }) => {
     return {
       get store() {
@@ -75,6 +79,7 @@ export const { use: useData, provider: DataProvider } = createSimpleContext({
       navigateToSession: props.onNavigateToSession,
       sessionHref: props.onSessionHref,
       retrySession: props.onRetrySession,
+      openFileLink: props.onOpenFileLink,
       openGeneratedImage: props.onOpenGeneratedImage,
     }
   },

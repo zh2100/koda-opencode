@@ -334,6 +334,7 @@ function createPacedValue(getValue: () => string, live?: () => boolean) {
 }
 
 function PacedMarkdown(props: { text: string; cacheKey: string; streaming: boolean }) {
+  const data = useData()
   const value = createPacedValue(
     () => props.text,
     () => props.streaming,
@@ -341,7 +342,7 @@ function PacedMarkdown(props: { text: string; cacheKey: string; streaming: boole
 
   return (
     <Show when={value()}>
-      <Markdown text={value()} cacheKey={props.cacheKey} streaming={props.streaming} />
+      <Markdown text={value()} cacheKey={props.cacheKey} streaming={props.streaming} onLinkClick={data.openFileLink} />
     </Show>
   )
 }
@@ -1656,7 +1657,11 @@ PART_MAPPING["tool"] = function ToolPartDisplay(props) {
                         const tool = part()
                         const preview = { src: attachment.url, alt: attachment.filename, mime: attachment.mime }
                         if (tool.tool === "image_generation" && data.openGeneratedImage) {
-                          data.openGeneratedImage(preview, { sessionID: tool.sessionID, messageID: tool.messageID, callID: tool.callID })
+                          data.openGeneratedImage(preview, {
+                            sessionID: tool.sessionID,
+                            messageID: tool.messageID,
+                            callID: tool.callID,
+                          })
                           return
                         }
                         void dialog.show(() => (
