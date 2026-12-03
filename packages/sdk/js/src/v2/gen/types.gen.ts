@@ -1164,6 +1164,7 @@ export type GlobalEvent = {
           reason: "auto" | "manual"
           text: string
           recent: string
+          retainedFrom?: number
         }
       }
     | {
@@ -3945,6 +3946,7 @@ export type SyncEventSessionNextCompactionEnded = {
       reason: "auto" | "manual"
       text: string
       recent: string
+      retainedFrom?: number
     }
   }
 }
@@ -4317,6 +4319,7 @@ export type SessionMessageCompaction = {
   reason: "auto" | "manual"
   summary: string
   recent: string
+  retainedFrom?: number
   id: string
   metadata?: {
     [key: string]: unknown
@@ -4886,6 +4889,7 @@ export type SessionNextCompactionEnded = {
     reason: "auto" | "manual"
     text: string
     recent: string
+    retainedFrom?: number
   }
 }
 
@@ -6912,6 +6916,7 @@ export type EventSessionNextCompactionEnded = {
     reason: "auto" | "manual"
     text: string
     recent: string
+    retainedFrom?: number
   }
 }
 

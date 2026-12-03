@@ -12,19 +12,32 @@ const decode = Schema.decodeUnknownEffect(SessionMessage.Message)
 
 export const latestCompaction = Effect.fnUntraced(function* (db: DatabaseService, sessionID: SessionSchema.ID) {
   return yield* db
-    .select({ seq: SessionMessageTable.seq })
+    .select({ seq: SessionMessageTable.seq, data: SessionMessageTable.data })
     .from(SessionMessageTable)
     .where(and(eq(SessionMessageTable.session_id, sessionID), eq(SessionMessageTable.type, "compaction")))
     .orderBy(desc(SessionMessageTable.seq))
     .limit(1)
     .get()
-    .pipe(Effect.orDie)
+    .pipe(
+      Effect.orDie,
+      Effect.map((row) =>
+        row
+          ? {
+              seq: row.seq,
+              retainedFrom:
+                "retainedFrom" in row.data && typeof row.data.retainedFrom === "number"
+                  ? row.data.retainedFrom
+                  : undefined,
+            }
+          : undefined,
+      ),
+    )
 })
 
 const messageRows = Effect.fnUntraced(function* (
   db: DatabaseService,
   sessionID: SessionSchema.ID,
-  compaction: { readonly seq: number } | undefined,
+  compaction: { readonly seq: number; readonly retainedFrom?: number } | undefined,
   baselineSeq?: number,
 ) {
   const rows = yield* db
@@ -36,7 +49,10 @@ const messageRows = Effect.fnUntraced(function* (
         ne(SessionMessageTable.type, "image-edit-result"),
         compaction
           ? or(
-              gte(SessionMessageTable.seq, compaction.seq),
+              and(
+                gte(SessionMessageTable.seq, compaction.retainedFrom ?? compaction.seq),
+                or(ne(SessionMessageTable.type, "compaction"), eq(SessionMessageTable.seq, compaction.seq)),
+              ),
               baselineSeq === undefined
                 ? undefined
                 : and(eq(SessionMessageTable.type, "system"), gt(SessionMessageTable.seq, baselineSeq)),
@@ -50,6 +66,10 @@ const messageRows = Effect.fnUntraced(function* (
     .orderBy(asc(SessionMessageTable.seq))
     .all()
     .pipe(Effect.orDie)
+  // The checkpoint summarizes older history, so retained original messages follow it
+  // in model context even though they precede it in the durable transcript.
+  if (compaction?.retainedFrom !== undefined)
+    return [...rows.filter((row) => row.seq === compaction.seq), ...rows.filter((row) => row.seq !== compaction.seq)]
   return rows
 })
 

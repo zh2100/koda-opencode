@@ -828,6 +828,7 @@ export type SessionsContextOutput = {
         readonly reason: "auto" | "manual"
         readonly summary: string
         readonly recent: string
+        readonly retainedFrom?: number
         readonly id: string
         readonly seq?: number
         readonly metadata?: { readonly [x: string]: JsonValue }
@@ -1302,6 +1303,7 @@ export type SessionsHistoryOutput = {
           readonly reason: "auto" | "manual"
           readonly text: string
           readonly recent: string
+          readonly retainedFrom?: number
         }
       }
     | {
@@ -1812,6 +1814,7 @@ export type SessionsEventsOutput =
         readonly reason: "auto" | "manual"
         readonly text: string
         readonly recent: string
+        readonly retainedFrom?: number
       }
     }
   | {
@@ -2053,6 +2056,7 @@ export type SessionsMessageOutput = {
         readonly reason: "auto" | "manual"
         readonly summary: string
         readonly recent: string
+        readonly retainedFrom?: number
         readonly id: string
         readonly seq?: number
         readonly metadata?: { readonly [x: string]: JsonValue }
@@ -2264,6 +2268,7 @@ export type MessagesListOutput = {
         readonly reason: "auto" | "manual"
         readonly summary: string
         readonly recent: string
+        readonly retainedFrom?: number
         readonly id: string
         readonly seq?: number
         readonly metadata?: { readonly [x: string]: JsonValue }

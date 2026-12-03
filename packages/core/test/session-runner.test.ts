@@ -1503,6 +1503,285 @@ describe("SessionRunnerLLM", () => {
     }),
   )
 
+  for (const mode of ["auto", "overflow", "oversized"] as const)
+    it.effect(`preserves current screenshot attachments across compaction and replay (${mode})`, () =>
+      Effect.gen(function* () {
+        const recovery = mode === "overflow"
+        yield* setup
+        const session = yield* SessionV2.Service
+        response = fragmentFixture("text", "text-earlier", ["Earlier answer"]).completeEvents
+        yield* session.prompt({
+          sessionID,
+          prompt: Prompt.make({ text: "Earlier question ".repeat(recovery ? 700 : 300) }),
+          resume: false,
+        })
+        yield* session.resume(sessionID)
+        currentModel = recovery ? recoveryModel : compactModel
+        const files = [
+          FileAttachment.make({ uri: "data:image/png;base64,aGVsbG8=", mime: "image/png", name: "截图.png" }),
+          FileAttachment.make({ uri: "data:image/jpeg;base64,d29ybGQ=", mime: "image/jpeg", name: "detail.jpg" }),
+        ]
+        requests.length = 0
+        responses = [
+          ...(recovery
+            ? [
+                [
+                  LLMEvent.stepStart({ index: 0 }),
+                  LLMEvent.providerError({ message: "prompt too long", classification: "context-overflow" }),
+                ],
+              ]
+            : []),
+          fragmentFixture("text", "text-summary", ["## Objective\n- Inspect the screenshot"]).completeEvents,
+          fragmentFixture("text", "text-final", ["Inspected"]).completeEvents,
+        ]
+        const text = mode === "oversized" ? "检查这两张截图".repeat(700) : "检查这两张截图"
+        yield* session.prompt({ sessionID, prompt: Prompt.make({ text, files }), resume: false })
+        yield* session.resume(sessionID)
+
+        expect(requests).toHaveLength(recovery ? 3 : 2)
+        const continuation = requests[requests.length - 1]
+        expect(continuation.messages.map((message) => message.role)).toEqual(["user", "user"])
+        expect(continuation.messages[1].content).toEqual([
+          { type: "text", text },
+          ...files.map((file) => ({
+            type: "media" as const,
+            mediaType: file.mime,
+            data: file.uri,
+            filename: file.name,
+            metadata: undefined,
+          })),
+        ])
+        expect(userTexts(requests[requests.length - 2])[0]).not.toContain("aGVsbG8=")
+        const context = yield* session.context(sessionID)
+        expect(context.map((message) => message.type)).toEqual(["compaction", "user", "assistant"])
+        expect(context[1]).toMatchObject({ type: "user", files })
+        yield* replaySessionProjection(sessionID)
+        expect(yield* session.context(sessionID)).toEqual(context)
+
+        if (mode === "oversized") return
+        requests.length = 0
+        responses = [
+          ...(mode === "auto" ? [fragmentFixture("text", "text-summary-2", ["Updated summary"]).completeEvents] : []),
+          fragmentFixture("text", "text-continue", ["Continued"]).completeEvents,
+        ]
+        yield* session.prompt({ sessionID, prompt: Prompt.make({ text: "继续" }), resume: false })
+        yield* session.resume(sessionID)
+        expect(requests).toHaveLength(mode === "auto" ? 2 : 1)
+        expect(
+          requests[requests.length - 1].messages
+            .flatMap((message) => message.content)
+            .filter((part) => part.type === "media"),
+        ).toHaveLength(2)
+        const continued = yield* session.context(sessionID)
+        expect(continued.filter((message) => message.type === "compaction")).toHaveLength(1)
+        expect(continued.filter((message) => message.type === "user" && message.files?.length)).toHaveLength(1)
+        yield* replaySessionProjection(sessionID)
+        expect(yield* session.context(sessionID)).toEqual(continued)
+      }),
+    )
+
+  for (const protocol of [OpenAIChat, OpenAICompatibleChat, OpenAIResponses])
+    it.effect(`preserves screenshot bytes in encoded provider requests after compaction (${protocol.route.id})`, () =>
+      Effect.gen(function* () {
+        yield* setup
+        const session = yield* SessionV2.Service
+        response = fragmentFixture("text", "text-earlier", ["Earlier answer"]).completeEvents
+        yield* session.prompt({
+          sessionID,
+          prompt: Prompt.make({ text: "Earlier question ".repeat(300) }),
+          resume: false,
+        })
+        yield* session.resume(sessionID)
+        const calls: string[] = []
+        const uri =
+          "data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mP8/x8AAwMCAO+jRZkAAAAASUVORK5CYII="
+        currentModel = Model.make({
+          id: "screenshot-wire",
+          provider: "local",
+          route: protocol.route.with({
+            endpoint: { baseURL: "http://127.0.0.1:1/v1" },
+            limits: { context: 4_000, output: 50 },
+          }),
+        })
+        nativeClient = yield* LLMClient.Service.pipe(
+          Effect.provide(
+            dynamicResponse((input) =>
+              Effect.sync(() => {
+                calls.push(input.text)
+                expect(input.request.method).toBe("POST")
+                expect(input.request.url).toBe(
+                  `http://127.0.0.1:1/v1/${protocol === OpenAIResponses ? "responses" : "chat/completions"}`,
+                )
+                const text = calls.length === 1 ? "Inspect the screenshot" : "[text]\nInspected"
+                return input.respond(
+                  protocol === OpenAIResponses
+                    ? sseEvents(
+                        { type: "response.output_text.delta", item_id: `msg_${calls.length}`, delta: text },
+                        { type: "response.completed", response: { id: `resp_${calls.length}` } },
+                      )
+                    : sseEvents(deltaChunk({ role: "assistant", content: text }), deltaChunk({}, "stop")),
+                  { headers: { "content-type": "text/event-stream" } },
+                )
+              }),
+            ),
+          ),
+        )
+        yield* Effect.addFinalizer(() =>
+          Effect.sync(() => {
+            nativeClient = undefined
+          }),
+        )
+        yield* session.prompt({
+          sessionID,
+          prompt: Prompt.make({
+            text: "检查截图",
+            files: [FileAttachment.make({ uri, mime: "image/png", name: "pixel.png" })],
+          }),
+          resume: false,
+        })
+        yield* session.resume(sessionID)
+        expect(calls).toHaveLength(2)
+        expect(calls[0]).not.toContain(uri)
+        expect(calls[1].split(uri)).toHaveLength(2)
+        expect(calls[1]).toContain(protocol === OpenAIResponses ? '"type":"input_image"' : '"type":"image_url"')
+        expect(calls[1]).not.toContain("Earlier question")
+        yield* replaySessionProjection(sessionID)
+        yield* session.prompt({ sessionID, prompt: Prompt.make({ text: "继续" }), resume: false })
+        yield* session.resume(sessionID)
+        expect(calls.length).toBeGreaterThanOrEqual(3)
+        expect(calls.length).toBeLessThanOrEqual(4)
+        expect(calls[calls.length - 1].split(uri)).toHaveLength(2)
+      }),
+    )
+
+  it.effect("preserves screenshot tool calls and results across repeated compaction without reexecution", () =>
+    Effect.gen(function* () {
+      yield* setup
+      const session = yield* SessionV2.Service
+      response = fragmentFixture("text", "text-earlier", ["Earlier answer"]).completeEvents
+      yield* session.prompt({
+        sessionID,
+        prompt: Prompt.make({ text: "Earlier question ".repeat(300) }),
+        resume: false,
+      })
+      yield* session.resume(sessionID)
+      currentModel = compactModel
+      const file = FileAttachment.make({ uri: "data:image/png;base64,aGVsbG8=", mime: "image/png" })
+      requests.length = 0
+      executions.length = 0
+      responses = [
+        fragmentFixture("text", "text-summary", ["Inspect the screenshot"]).completeEvents,
+        [
+          LLMEvent.stepStart({ index: 0 }),
+          LLMEvent.toolCall({ id: "call-image", name: "echo", input: { text: "checked image" } }),
+          LLMEvent.stepFinish({ index: 0, reason: "tool-calls" }),
+          LLMEvent.finish({ reason: "tool-calls" }),
+        ],
+        [LLMEvent.providerError({ message: "prompt too long", classification: "context-overflow" })],
+        fragmentFixture("text", "text-summary-2", ["Updated summary"]).completeEvents,
+        fragmentFixture("text", "text-final", ["Done"]).completeEvents,
+      ]
+      yield* session.prompt({ sessionID, prompt: Prompt.make({ text: "Inspect", files: [file] }), resume: false })
+      yield* session.resume(sessionID)
+
+      expect(requests).toHaveLength(5)
+      const continuation = requests[4]
+      expect(continuation.messages.map((message) => message.role)).toEqual(["user", "user", "assistant", "tool"])
+      expect(continuation.messages[1].content).toContainEqual({
+        type: "media",
+        mediaType: file.mime,
+        data: file.uri,
+        filename: undefined,
+        metadata: undefined,
+      })
+      expect(continuation.messages[2].content).toContainEqual(
+        expect.objectContaining({ type: "tool-call", id: "call-image", name: "echo" }),
+      )
+      expect(continuation.messages[3].content).toContainEqual(
+        expect.objectContaining({ type: "tool-result", id: "call-image", name: "echo" }),
+      )
+      expect(executions).toEqual(["checked image"])
+      const context = yield* session.context(sessionID)
+      expect(context.map((message) => message.type)).toEqual(["compaction", "user", "assistant", "assistant"])
+      yield* replaySessionProjection(sessionID)
+      expect(yield* session.context(sessionID)).toEqual(context)
+    }),
+  )
+
+  it.effect("does not repeatedly summarize when only an oversized screenshot request remains", () =>
+    Effect.gen(function* () {
+      yield* setup
+      const session = yield* SessionV2.Service
+      response = fragmentFixture("text", "text-earlier", ["Earlier answer"]).completeEvents
+      yield* session.prompt({
+        sessionID,
+        prompt: Prompt.make({ text: "Earlier question ".repeat(300) }),
+        resume: false,
+      })
+      yield* session.resume(sessionID)
+      currentModel = compactModel
+      requests.length = 0
+      responses = [
+        fragmentFixture("text", "text-summary", ["Inspect the screenshot"]).completeEvents,
+        [LLMEvent.providerError({ message: "prompt too long", classification: "context-overflow" })],
+      ]
+      const files = [FileAttachment.make({ uri: "data:image/png;base64,aGVsbG8=", mime: "image/png" })]
+      yield* session.prompt({
+        sessionID,
+        prompt: Prompt.make({ text: "Inspect screenshot ".repeat(700), files }),
+        resume: false,
+      })
+      yield* session.resume(sessionID)
+      expect(requests).toHaveLength(2)
+      expect((yield* session.context(sessionID)).filter((message) => message.type === "compaction")).toHaveLength(1)
+    }),
+  )
+
+  it.effect("does not revive retained screenshots after reverting their branch", () =>
+    Effect.gen(function* () {
+      yield* setup
+      const session = yield* SessionV2.Service
+      const events = yield* EventV2.Service
+      response = fragmentFixture("text", "text-earlier", ["Earlier answer"]).completeEvents
+      yield* session.prompt({
+        sessionID,
+        prompt: Prompt.make({ text: "Earlier question ".repeat(300) }),
+        resume: false,
+      })
+      yield* session.resume(sessionID)
+      const original = yield* session.context(sessionID)
+      currentModel = compactModel
+      responses = [
+        fragmentFixture("text", "text-summary", ["Inspect the screenshot"]).completeEvents,
+        fragmentFixture("text", "text-final", ["Inspected"]).completeEvents,
+      ]
+      const files = [FileAttachment.make({ uri: "data:image/png;base64,aGVsbG8=", mime: "image/png" })]
+      yield* session.prompt({ sessionID, prompt: Prompt.make({ text: "Inspect", files }), resume: false })
+      yield* session.resume(sessionID)
+      expect((yield* session.context(sessionID)).map((message) => message.type)).toEqual([
+        "compaction",
+        "user",
+        "assistant",
+      ])
+      const transcript = yield* session.messages({ sessionID, limit: 100, order: "asc" })
+      expect(transcript.map((message) => message.type)).toEqual([
+        "user",
+        "assistant",
+        "user",
+        "compaction",
+        "assistant",
+      ])
+      yield* events.publish(SessionEvent.RevertEvent.Committed, {
+        sessionID,
+        messageID: original[0].id,
+        timestamp: DateTime.makeUnsafe(10),
+      })
+      expect(yield* session.context(sessionID)).toEqual([original[0]])
+      yield* replaySessionProjection(sessionID)
+      expect(yield* session.context(sessionID)).toEqual([original[0]])
+    }),
+  )
+
   it.effect("retains only complete serialized messages during compaction", () =>
     Effect.gen(function* () {
       yield* setup

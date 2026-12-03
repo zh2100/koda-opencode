@@ -443,6 +443,7 @@ export namespace Compaction {
       reason: Started.data.fields.reason,
       text: Schema.String,
       recent: Schema.String,
+      retainedFrom: SessionMessage.Compaction.fields.retainedFrom,
     },
   })
   export type Ended = typeof Ended.Type

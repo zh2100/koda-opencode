@@ -137,23 +137,38 @@ const settings = (documents: readonly Config.Entry[]) => {
 const select = (
   entries: readonly Entry[],
   tokens: number,
-): { readonly head: string; readonly recent: string } | undefined => {
+): { readonly head: string; readonly recent: string; readonly retainedFrom?: number } | undefined => {
   const conversation = entries
     .filter((entry) => entry.message.type !== "compaction")
-    .map((entry) => serialize(entry.message))
-    .filter(Boolean)
+    .map((entry) => ({ ...entry, text: serialize(entry.message) }))
+    .filter((entry) => entry.text.length > 0)
   if (conversation.length === 0) return
   let total = 0
   let split = conversation.length
   for (let index = conversation.length - 1; index >= 0; index--) {
-    const next = total + Token.estimate(conversation[index])
+    const next = total + Token.estimate(conversation[index].text)
     if (next > tokens) break
     total = next
     split = index
   }
+  const latestUser = conversation.findLastIndex((entry) => entry.message.type === "user")
+  // A newly admitted attachment must reach the task model, not just a text-only
+  // summary. Keep its whole turn intact, including any following tool call/results.
+  const latest = conversation[latestUser]?.message
+  if (latest?.type === "user" && latest.files?.length) split = Math.min(split, latestUser)
+  const retained = conversation.findIndex(
+    (entry, index) => index >= split && entry.message.type === "user" && !!entry.message.files?.length,
+  )
   return {
-    head: conversation.slice(0, split).join("\n\n"),
-    recent: conversation.slice(split).join("\n\n"),
+    head: conversation
+      .slice(0, split)
+      .map((entry) => entry.text)
+      .join("\n\n"),
+    recent: conversation
+      .slice(split, retained === -1 ? undefined : retained)
+      .map((entry) => entry.text)
+      .join("\n\n"),
+    retainedFrom: retained === -1 ? undefined : conversation[retained].seq,
   }
 }
 
@@ -181,7 +196,11 @@ export const make = (dependencies: Dependencies) => {
     const output = input.request.generation?.maxTokens ?? input.model.route.defaults.limits?.output ?? 0
     const selected = select(input.entries, config.tokens)
     const previousSummary = input.entries.find((entry) => entry.message.type === "compaction")?.message
-    if (!selected || (selected.head.length === 0 && previousSummary?.type !== "compaction")) return false
+    if (
+      !selected ||
+      (selected.head.length === 0 && (previousSummary?.type !== "compaction" || !previousSummary.recent))
+    )
+      return false
     const summaryPrompt = buildPrompt({
       previousSummary: previousSummary?.type === "compaction" ? previousSummary.summary : undefined,
       context: [previousSummary?.type === "compaction" ? previousSummary.recent : "", selected.head].filter(Boolean),
@@ -226,6 +245,7 @@ export const make = (dependencies: Dependencies) => {
       reason: "auto",
       text: summary,
       recent: selected.recent,
+      retainedFrom: selected.retainedFrom,
     })
     return true
   })

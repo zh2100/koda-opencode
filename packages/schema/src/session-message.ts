@@ -227,6 +227,8 @@ export const Compaction = Schema.Struct({
   reason: Schema.Literals(["auto", "manual"]),
   summary: Schema.String,
   recent: Schema.String,
+  // Original messages from this sequence remain structured context after the checkpoint.
+  retainedFrom: Schema.Int.pipe(optional),
   ...Base,
 }).annotate({ identifier: "Session.Message.Compaction" })
 
