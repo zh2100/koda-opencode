@@ -4,7 +4,7 @@ Koda 是面向本地项目的 AI 编程桌面应用，基于 [OpenCode](https://
 
 [源码仓库](https://github.com/zh2100/koda-opencode) · [已发布版本](https://github.com/zh2100/koda-opencode/releases) · [问题反馈](https://github.com/zh2100/koda-opencode/issues)
 
-> **源码与安装包是两回事。** `dev` 是本仓库的默认开发分支。桌面版目标版本 `v1.1.3` 包含聊天文件链接、截图附件保留、新建项目目录修复，以及供应商安全诊断和部分上下文超限恢复，详见[发布说明](specs/release-v1.1.3.md)。跨平台安装包由 [GitHub Actions](https://github.com/zh2100/koda-opencode/actions/workflows/koda-release.yml) 构建并检查；只有构建完成且 Release 发布后才可下载，不代表当前安装程序已更新。此次发布尚不能保证解决所有“与提供商通信失败”。
+> **源码与安装包是两回事。** `dev` 是本仓库的默认开发分支。桌面版目标版本 `v1.1.4` 增加健康检查暂时失败时的布局保持，避免侧边栏因布局回退意外展开，并改善 Windows 桌面端供应商请求的系统代理支持，详见[发布说明](specs/release-v1.1.4.md)。跨平台安装包由 [GitHub Actions](https://github.com/zh2100/koda-opencode/actions/workflows/koda-release.yml) 构建并检查；只有构建完成且 Release 发布后才可下载，不代表当前安装程序已更新。此次发布尚不能保证解决所有“与提供商通信失败”。
 
 ## 桌面版下载
 
