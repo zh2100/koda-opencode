@@ -6,6 +6,12 @@ export function joinProjectPath(location: string, name: string) {
   return `${parent}${sep}${name}`
 }
 
+export function projectDirectory(input: { home: string; name: string; location: string }) {
+  if (input.location) return input.location
+  const name = input.name.trim()
+  return name ? joinProjectPath(input.home, name) : input.home
+}
+
 export function projectNameInvalid(name: string) {
   const value = name.trim()
   if (!value) return "name"

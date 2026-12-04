@@ -10,12 +10,9 @@ import { usePlatform } from "@/context/platform"
 import { useGlobal } from "@/context/global"
 import { ServerConnection } from "@/context/server"
 import { useDirectoryPicker } from "@/components/directory-picker"
-import { joinProjectPath, projectNameInvalid } from "@/utils/project-path"
+import { projectDirectory, projectNameInvalid } from "@/utils/project-path"
 
-export function DialogCreateProject(props: {
-  server: ServerConnection.Any
-  onCreated: (directory: string) => void
-}) {
+export function DialogCreateProject(props: { server: ServerConnection.Any; onCreated: (directory: string) => void }) {
   const language = useLanguage()
   const dialog = useDialog()
   const platform = usePlatform()
@@ -25,15 +22,12 @@ export function DialogCreateProject(props: {
   const home = () => ctx.sync.data.path.home || ctx.sync.data.path.directory || ""
   const [store, setStore] = createStore({
     name: "",
-    location: home(),
+    location: "",
     error: undefined as string | undefined,
     pending: false,
   })
-  const path = createMemo(() => {
-    const name = store.name.trim()
-    if (!name) return store.location
-    return joinProjectPath(store.location || home(), name)
-  })
+  // An explicit location is the project directory, not a parent for the name.
+  const path = createMemo(() => projectDirectory({ home: home(), name: store.name, location: store.location }))
 
   const browse = () => {
     pickDirectory({
@@ -110,7 +104,8 @@ export function DialogCreateProject(props: {
               <TextInputV2
                 appearance="large"
                 class="!w-full"
-                value={store.location}
+                dir="ltr"
+                value={path()}
                 onInput={(event) => setStore("location", event.currentTarget.value)}
               />
               <ButtonV2 type="button" variant="neutral" onClick={browse}>
