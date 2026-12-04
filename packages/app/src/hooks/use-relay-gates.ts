@@ -1,4 +1,5 @@
 import { createMemo } from "solid-js"
+import type { PolledHealth } from "@/utils/server-health"
 import { useGlobal } from "@/context/global"
 import { ServerConnection, useServer } from "@/context/server"
 
@@ -10,6 +11,11 @@ const closed = {
   scheduledTasks: false,
 }
 
+const offlineLayout = { ...closed, relayLayout: true }
+
+export function relayGatesForHealth(health?: PolledHealth) {
+  return health?.gates ?? (health?.offlineRelayLayout ? offlineLayout : closed)
+}
 
 export function useRelayGates() {
   const server = useServer()
@@ -17,9 +23,6 @@ export function useRelayGates() {
   return createMemo(() => {
     const conn = server.current
     if (!conn) return closed
-    const health = global.servers.health[ServerConnection.key(conn)]
-    if (!health) return closed
-    if (!("gates" in health) || !health.gates) return closed
-    return health.gates
+    return relayGatesForHealth(global.servers.health[ServerConnection.key(conn)])
   })
 }

@@ -15,6 +15,18 @@ export type RelayGates = {
 
 export type ServerHealth = { healthy: boolean; version?: string; gates?: RelayGates }
 
+export type PolledHealth = ServerHealth & { offlineRelayLayout?: true }
+
+// Remember only presentation for this connection. Service capabilities still come from the current response.
+export function trackServerLayout() {
+  let relayLayout = false
+  return (health: ServerHealth): PolledHealth => {
+    if (health.gates || health.healthy) relayLayout = health.gates?.relayLayout === true
+    if (!health.healthy && !health.gates && relayLayout) return { ...health, offlineRelayLayout: true }
+    return health
+  }
+}
+
 interface CheckServerHealthOptions {
   timeoutMs?: number
   signal?: AbortSignal
@@ -150,24 +162,24 @@ export function useCheckServerHealth() {
 
 export const useServerHealth = (servers: Accessor<ServerConnection.Any[]>, enabled: Accessor<boolean>) => {
   const checkServerHealth = useCheckServerHealth()
-  const [status, setStatus] = createStore({} as Record<ServerConnection.Key, ServerHealth | undefined>)
+  const [status, setStatus] = createStore({} as Record<ServerConnection.Key, PolledHealth | undefined>)
 
   createEffect(() => {
     if (!enabled()) {
       setStatus(reconcile({}))
       return
     }
-    const list = servers()
+    const list = servers().map((conn) => ({ conn, track: trackServerLayout() }))
     let dead = false
 
     const refresh = async () => {
-      const results: Record<string, ServerHealth> = {}
+      const results: Record<string, PolledHealth> = {}
       await Promise.all(
-        list.map(async (conn) => {
-          const key = ServerConnection.key(conn)
-          const result = await checkServerHealth(conn.http)
+        list.map(async (entry) => {
+          const key = ServerConnection.key(entry.conn)
+          const result = entry.track(await checkServerHealth(entry.conn.http))
           results[key] = result
-          if (!dead) setStatus(key, result)
+          if (!dead) setStatus(key, reconcile(result))
         }),
       )
       if (dead) return

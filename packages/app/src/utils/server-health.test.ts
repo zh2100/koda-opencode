@@ -1,6 +1,7 @@
 import { describe, expect, test } from "bun:test"
+import { relayGatesForHealth } from "@/hooks/use-relay-gates"
 import type { ServerConnection } from "@/context/server"
-import { checkServerHealth } from "./server-health"
+import { checkServerHealth, trackServerLayout } from "./server-health"
 
 const server: ServerConnection.HttpBase = {
   url: "http://localhost:4096",
@@ -175,4 +176,20 @@ describe("checkServerHealth", () => {
     expect(count).toBe(6)
     expect(result).toEqual({ healthy: false })
   })
+})
+
+test("temporary health failures preserve only the same server's confirmed layout", () => {
+  const track = trackServerLayout()
+  const gates = { relayCoreUi: true, relayLayout: true, relaySkills: true, relayMcp: true, scheduledTasks: true }
+  const offline = { healthy: false }
+  expect(track(offline)).toEqual(offline)
+  expect(track({ healthy: true, gates }).gates).toEqual(gates)
+  expect(relayGatesForHealth(track(offline))).toEqual({ ...relayGatesForHealth(), relayLayout: true })
+  expect(track(offline)).toEqual({ healthy: false, offlineRelayLayout: true })
+  expect(trackServerLayout()(offline)).toEqual(offline)
+  track({ healthy: true, gates: { ...gates, relayLayout: false } })
+  expect(track(offline)).toEqual(offline)
+  track({ healthy: true, gates })
+  track({ healthy: true })
+  expect(track(offline)).toEqual(offline)
 })
