@@ -100,6 +100,7 @@ export function update(adapter: Adapter, event: SessionEvent.Event) {
 
   return Effect.gen(function* () {
     yield* SessionEvent.All.match(event, {
+      "session.next.provider.failed": () => Effect.void,
       "session.next.request.failed": (event) =>
         adapter.appendMessage(
           SessionMessage.RequestFailed.make({

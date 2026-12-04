@@ -23,6 +23,8 @@ import { OpenAIOptions } from "./utils/openai-options"
 import { Lifecycle } from "./utils/lifecycle"
 import { ToolSchemaProjection } from "./utils/tool-schema"
 import { ToolStream } from "./utils/tool-stream"
+import { isContextOverflow } from "../provider-error"
+import { ProviderDiagnostic } from "@opencode-ai/schema/provider-diagnostic"
 
 const ADAPTER = "openai-chat"
 const IMAGE_MIMES = new Set<string>(ProviderShared.IMAGE_MIMES)
@@ -193,13 +195,6 @@ const deltaText = (content: OpenAIChatDelta["content"]) => {
 const streamErrorMessage = (error: NonNullable<OpenAIChatEvent["error"]>) =>
   typeof error === "string" ? error : error.message || "Provider stream error"
 
-function streamFailure(error: NonNullable<OpenAIChatEvent["error"]>) {
-  const codes = typeof error === "string" ? [] : [error.code, error.type]
-  if (codes.includes("insufficient_quota")) return "streamQuota"
-  if (codes.includes("rate_limit_exceeded")) return "streamLimit"
-  if (codes.includes("content_filter") || codes.includes("content_policy_violation")) return "streamPolicy"
-  return "stream"
-}
 type OpenAIChatRequestMessage = LLMRequest["messages"][number]
 
 interface ParserState {
@@ -455,8 +450,28 @@ const step = (state: ParserState, event: OpenAIChatEvent) =>
   Effect.gen(function* () {
     const events: LLMEvent[] = []
     if (event.error != null) {
+      const message = streamErrorMessage(event.error)
+      const failure = ProviderDiagnostic.streamFailure(
+        typeof event.error === "string" ? [] : [event.error.code, event.error.type],
+      )
+      const errorCode =
+        typeof event.error === "string"
+          ? undefined
+          : (ProviderDiagnostic.code(event.error.code) ?? ProviderDiagnostic.code(event.error.type))
       events.push(
-        LLMEvent.providerError({ message: streamErrorMessage(event.error), streamFailure: streamFailure(event.error) }),
+        LLMEvent.providerError({
+          message,
+          streamFailure: failure,
+          code: errorCode,
+          // Quota, rate and policy signals take precedence over ambiguous text.
+          classification:
+            failure === "stream" &&
+            (errorCode === "context_length_exceeded" ||
+              errorCode === "model_context_window_exceeded" ||
+              isContextOverflow(message))
+              ? "context-overflow"
+              : undefined,
+        }),
       )
       return [state, events] as const
     }

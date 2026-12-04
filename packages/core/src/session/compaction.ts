@@ -1,6 +1,16 @@
 export * as SessionCompaction from "./compaction"
 
-import { LLM, LLMError, LLMEvent, Message, type LLMRequest, type Model } from "@opencode-ai/llm"
+import {
+  LLM,
+  LLMError,
+  LLMEvent,
+  InvalidProviderOutputReason,
+  Message,
+  ToolErrorProjection,
+  type ProviderErrorEvent,
+  type LLMRequest,
+  type Model,
+} from "@opencode-ai/llm"
 import { DateTime, Effect, Stream } from "effect"
 import type { Config } from "../config"
 import type { EventV2 } from "../event"
@@ -217,9 +227,25 @@ export const make = (dependencies: Dependencies) => {
 
     const chunks: string[] = []
     let failed = false
+    const requestID = crypto.randomUUID()
+    const recordFailure = (error: LLMError | ProviderErrorEvent) =>
+      Effect.gen(function* () {
+        if (failed) return
+        failed = true
+        yield* dependencies.events.publish(SessionEvent.ProviderFailed, {
+          sessionID: input.sessionID,
+          timestamp: yield* DateTime.now,
+          diagnostic: ToolErrorProjection.diagnostic(error, {
+            purpose: "compaction",
+            requestID,
+            protocol: input.model.route.protocol,
+          }),
+        })
+      })
     const summarized = yield* dependencies.llm
       .stream(
         LLM.request({
+          id: requestID,
           model: input.model,
           http: input.request.http,
           messages: [Message.user(summaryPrompt)],
@@ -229,14 +255,22 @@ export const make = (dependencies: Dependencies) => {
       )
       .pipe(
         Stream.runForEach((event) => {
-          if (LLMEvent.is.providerError(event)) failed = true
+          if (LLMEvent.is.providerError(event)) return recordFailure(event)
           if (LLMEvent.is.textDelta(event)) chunks.push(event.text)
           return Effect.void
         }),
         Effect.as(true),
-        Effect.catchTag("LLM.Error", () => Effect.succeed(false)),
+        Effect.catchTag("LLM.Error", (error) => recordFailure(error).pipe(Effect.as(false))),
       )
     const summary = chunks.join("")
+    if (summarized && !failed && !summary.trim())
+      yield* recordFailure(
+        new LLMError({
+          module: "SessionCompaction",
+          method: "compactAfterOverflow",
+          reason: new InvalidProviderOutputReason({ message: "Provider returned an empty summary" }),
+        }),
+      )
     if (!summarized || failed || !summary.trim()) return false
     yield* dependencies.events.publish(SessionEvent.Compaction.Ended, {
       sessionID: input.sessionID,

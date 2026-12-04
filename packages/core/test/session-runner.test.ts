@@ -441,6 +441,20 @@ const setupOverflowRecovery = Effect.gen(function* () {
   return session
 })
 
+const providerDiagnostics = Effect.gen(function* () {
+  const database = yield* Database.Service
+  const rows = yield* database.db
+    .select()
+    .from(EventTable)
+    .where(eq(EventTable.aggregate_id, sessionID))
+    .orderBy(asc(EventTable.seq))
+    .all()
+    .pipe(Effect.orDie)
+  return rows
+    .filter((row) => row.type === "session.next.provider.failed.1")
+    .map((row) => Schema.decodeUnknownSync(SessionEvent.ProviderFailed.data)(row.data).diagnostic)
+})
+
 const messageTexts = (request: LLMRequest, role: "user" | "system") =>
   request.messages.flatMap((message) =>
     message.role === role ? message.content.flatMap((content) => (content.type === "text" ? [content.text] : [])) : [],
@@ -1871,6 +1885,143 @@ describe("SessionRunnerLLM", () => {
       ])
     }),
   )
+
+  for (const protocol of [OpenAIChat, OpenAICompatibleChat]) {
+    it.effect(`recovers once from decoded ${protocol.route.id} stream overflow and retains safe evidence`, () =>
+      Effect.gen(function* () {
+        const session = yield* setupOverflowRecovery
+        currentModel = Model.make({
+          id: "wire-overflow",
+          provider: "local",
+          route: protocol.route.with({
+            endpoint: { baseURL: "https://provider.test/v1" },
+            limits: { context: 20_000, output: 1_000 },
+          }),
+        })
+        let posts = 0
+        nativeClient = yield* LLMClient.Service.pipe(
+          Effect.provide(
+            dynamicResponse((input) =>
+              Effect.sync(() => {
+                posts++
+                return input.respond(
+                  posts === 1
+                    ? sseEvents({ error: { code: "context_length_exceeded", message: "private-provider-diagnostic" } })
+                    : sseEvents(
+                        deltaChunk({
+                          role: "assistant",
+                          content: posts === 2 ? "Recovered summary" : "[text]\nRecovered answer",
+                        }),
+                        deltaChunk({}, "stop"),
+                      ),
+                  { headers: { "content-type": "text/event-stream" } },
+                )
+              }),
+            ),
+          ),
+        )
+        yield* Effect.addFinalizer(() =>
+          Effect.sync(() => {
+            nativeClient = undefined
+          }),
+        )
+        yield* session.prompt({ sessionID, prompt: Prompt.make({ text: "Continue" }), resume: false })
+        yield* session.resume(sessionID)
+        expect(posts).toBe(3)
+        const diagnostics = yield* providerDiagnostics
+        expect(diagnostics).toHaveLength(1)
+        expect(diagnostics[0]).toMatchObject({
+          purpose: "task",
+          protocol: protocol.route.protocol,
+          category: "stream",
+          code: "context_length_exceeded",
+          classification: "context-overflow",
+        })
+        expect(diagnostics[0]?.requestID).toMatch(/^[0-9a-f-]{36}$/)
+        expect(JSON.stringify(diagnostics)).not.toContain("private-provider")
+        const context = yield* session.context(sessionID)
+        expect(context.map((message) => message.type)).toEqual(["compaction", "assistant"])
+        yield* replaySessionProjection(sessionID)
+        expect(yield* providerDiagnostics).toEqual(diagnostics)
+        expect(yield* session.context(sessionID)).toEqual(context)
+      }),
+    )
+  }
+
+  for (const kind of ["stream", "transport", "empty"] as const) {
+    it.effect(`distinguishes task overflow from ${kind} compaction failure without extra retries`, () =>
+      Effect.gen(function* () {
+        const session = yield* setupOverflowRecovery
+        responses = [
+          [
+            LLMEvent.providerError({
+              message: "private-task",
+              classification: "context-overflow",
+              code: "context_length_exceeded",
+              streamFailure: "stream",
+            }),
+          ],
+          kind === "empty"
+            ? []
+            : [
+                LLMEvent.providerError({
+                  message: "private-summary",
+                  code: "rate_limit_exceeded",
+                  streamFailure: "streamLimit",
+                }),
+              ],
+        ]
+        if (kind === "transport") {
+          let calls = 0
+          nativeClient = {
+            prepare: () => Effect.die("unused"),
+            generate: () => Effect.die("unused"),
+            stream: (request) => {
+              requests.push(request)
+              calls++
+              if (calls === 1)
+                return Stream.fromIterable([
+                  LLMEvent.providerError({
+                    message: "private-task",
+                    classification: "context-overflow",
+                    code: "context_length_exceeded",
+                    streamFailure: "stream",
+                  }),
+                ])
+              return Stream.fail(providerUnavailable())
+            },
+          }
+          yield* Effect.addFinalizer(() =>
+            Effect.sync(() => {
+              nativeClient = undefined
+            }),
+          )
+        }
+        yield* session.prompt({ sessionID, prompt: Prompt.make({ text: "Continue" }), resume: false })
+        yield* session.resume(sessionID)
+        expect(requests).toHaveLength(2)
+        const diagnostics = yield* providerDiagnostics
+        expect(diagnostics).toHaveLength(2)
+        expect(diagnostics[0]).toMatchObject({
+          purpose: "task",
+          classification: "context-overflow",
+          requestID: requests[0]?.id,
+        })
+        expect(diagnostics[1]).toMatchObject({
+          purpose: "compaction",
+          category: kind === "stream" ? "streamLimit" : kind === "empty" ? "decode" : "transport",
+          requestID: requests[1]?.id,
+        })
+        expect(diagnostics[0]?.requestID).not.toBe(diagnostics[1]?.requestID)
+        expect(JSON.stringify(diagnostics)).not.toContain("private")
+        const context = yield* session.context(sessionID)
+        expect(context.some((message) => message.type === "compaction")).toBe(false)
+        yield* replaySessionProjection(sessionID)
+        expect(yield* providerDiagnostics).toEqual(diagnostics)
+        expect(yield* session.context(sessionID)).toEqual(context)
+      }),
+    )
+  }
 
   it.effect("persists a second context overflow after one recovery", () =>
     Effect.gen(function* () {
@@ -3897,6 +4048,49 @@ describe("SessionRunnerLLM", () => {
     }),
   )
 
+  it.effect(
+    "records one safe task diagnostic outside compaction even if a stream error is followed by transport failure",
+    () =>
+      Effect.gen(function* () {
+        yield* setup
+        const session = yield* SessionV2.Service
+        yield* session.prompt({ sessionID, prompt: Prompt.make({ text: "Fail outside compaction" }), resume: false })
+        responseStream = Stream.concat(
+          Stream.fromIterable([
+            LLMEvent.providerError({
+              message: "private-provider-message data:image/png;base64,PRIVATE",
+              code: "rate_limit_exceeded",
+              streamFailure: "streamLimit",
+              providerMetadata: { private: { authorization: "private-key" } },
+            }),
+            LLMEvent.providerError({ message: "private-duplicate", streamFailure: "stream" }),
+          ]),
+          Stream.fail(providerUnavailable()),
+        )
+        yield* session.resume(sessionID).pipe(Effect.flip)
+        expect(requests).toHaveLength(1)
+        const diagnostics = yield* providerDiagnostics
+        expect(diagnostics).toHaveLength(1)
+        expect(diagnostics[0]).toMatchObject({
+          purpose: "task",
+          category: "streamLimit",
+          code: "rate_limit_exceeded",
+          protocol: "openai-chat",
+          requestID: requests[0]?.id,
+        })
+        expect(JSON.stringify(diagnostics)).not.toContain("private")
+        expect(JSON.stringify(diagnostics)).not.toContain("PRIVATE")
+        const context = yield* session.context(sessionID)
+        expect(context.map((message) => message.type)).toEqual(["user", "assistant"])
+        expect(context.at(-1)).toMatchObject({
+          error: { message: "Provider reported a rate limit in the response stream" },
+        })
+        yield* replaySessionProjection(sessionID)
+        expect(yield* providerDiagnostics).toEqual(diagnostics)
+        expect(yield* session.context(sessionID)).toEqual(context)
+      }),
+  )
+
   it.effect("does not recover context overflow after durable assistant output", () =>
     Effect.gen(function* () {
       yield* setup
@@ -3967,6 +4161,9 @@ describe("SessionRunnerLLM", () => {
       responseStream = Stream.fail(failure)
 
       expect(yield* session.resume(sessionID).pipe(Effect.flip)).toBe(failure)
+      expect(yield* providerDiagnostics).toMatchObject([
+        { purpose: "task", category: "transport", protocol: "openai-chat" },
+      ])
       yield* replaySessionProjection(sessionID)
       expect(yield* session.context(sessionID)).toMatchObject([
         { type: "user", text: "Fail raw stream durably" },

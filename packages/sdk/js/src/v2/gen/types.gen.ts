@@ -5,6 +5,7 @@ export type ClientOptions = {
 }
 
 export type Event =
+  | EventSessionNextProviderFailed
   | EventModelsDevRefreshed
   | EventIntegrationUpdated
   | EventIntegrationConnectionUpdated
@@ -822,6 +823,15 @@ export type GlobalEvent = {
       }
     | {
         id: string
+        type: "session.next.provider.failed"
+        properties: {
+          timestamp: number
+          sessionID: string
+          diagnostic: ProviderDiagnosticFailure
+        }
+      }
+    | {
+        id: string
         type: "session.next.agent.switched"
         properties: {
           timestamp: number
@@ -1626,6 +1636,7 @@ export type GlobalEvent = {
     | SyncEventMessageRemoved
     | SyncEventMessagePartUpdated
     | SyncEventMessagePartRemoved
+    | SyncEventSessionNextProviderFailed
     | SyncEventSessionNextAgentSwitched
     | SyncEventSessionNextModelSwitched
     | SyncEventSessionNextMoved
@@ -2828,6 +2839,7 @@ export type UnknownError1 = {
 }
 
 export type SessionDurableEvent =
+  | SessionNextProviderFailed
   | SessionNextAgentSwitched
   | SessionNextModelSwitched
   | SessionNextMoved
@@ -2962,6 +2974,7 @@ export type QuestionRejected2 = {
 }
 
 export type V2Event =
+  | SessionNextProviderFailed
   | ModelsDevRefreshed
   | IntegrationUpdated
   | IntegrationConnectionUpdated
@@ -14966,3 +14979,90 @@ export type PtyConnectResponses = {
 }
 
 export type PtyConnectResponse = PtyConnectResponses[keyof PtyConnectResponses]
+
+export type ProviderDiagnosticFailure = {
+  purpose: "task" | "compaction"
+  requestID: string
+  protocol?:
+    | "openai-chat"
+    | "openai-compatible-chat"
+    | "openai-responses"
+    | "anthropic-messages"
+    | "gemini"
+    | "bedrock-converse"
+  category:
+    | "prepare"
+    | "rejected"
+    | "missing"
+    | "authentication"
+    | "limit"
+    | "quota"
+    | "policy"
+    | "server"
+    | "http"
+    | "stream"
+    | "streamLimit"
+    | "streamQuota"
+    | "streamPolicy"
+    | "decode"
+    | "transport"
+    | "route"
+    | "unknown"
+  code?:
+    | "context_length_exceeded"
+    | "model_context_window_exceeded"
+    | "insufficient_quota"
+    | "rate_limit_exceeded"
+    | "content_filter"
+    | "content_policy_violation"
+    | "invalid_api_key"
+    | "invalid_request_error"
+    | "server_error"
+  classification?: "context-overflow"
+  status?: number
+}
+
+export type SyncEventSessionNextProviderFailed = {
+  type: "sync"
+  id: string
+  syncEvent: {
+    type: "session.next.provider.failed.1"
+    id: string
+    seq: number
+    aggregateID: string
+    data: {
+      timestamp: number
+      sessionID: string
+      diagnostic: ProviderDiagnosticFailure
+    }
+  }
+}
+
+export type SessionNextProviderFailed = {
+  id: string
+  metadata?: {
+    [key: string]: unknown
+  }
+  type: "session.next.provider.failed"
+  durable?: {
+    aggregateID: string
+    seq: number
+    version: number
+  }
+  location?: LocationRef
+  data: {
+    timestamp: number
+    sessionID: string
+    diagnostic: ProviderDiagnosticFailure
+  }
+}
+
+export type EventSessionNextProviderFailed = {
+  id: string
+  type: "session.next.provider.failed"
+  properties: {
+    timestamp: number
+    sessionID: string
+    diagnostic: ProviderDiagnosticFailure
+  }
+}

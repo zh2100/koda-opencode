@@ -22,6 +22,7 @@ import {
 } from "../schema"
 import { JsonObject, optionalArray, optionalNull, ProviderShared } from "./shared"
 import { isContextOverflow } from "../provider-error"
+import { ProviderDiagnostic } from "@opencode-ai/schema/provider-diagnostic"
 import { OpenAIOptions } from "./utils/openai-options"
 import { Lifecycle } from "./utils/lifecycle"
 import { ToolSchemaProjection } from "./utils/tool-schema"
@@ -932,9 +933,15 @@ const providerErrorMessage = (event: OpenAIResponsesEvent, fallback: string): st
 const providerError = (event: OpenAIResponsesEvent, fallback: string) => {
   const code = event.code || event.response?.error?.code || undefined
   const message = providerErrorMessage(event, fallback)
+  const failure = ProviderDiagnostic.streamFailure([code])
   return LLMEvent.providerError({
     message,
-    classification: code === "context_length_exceeded" || isContextOverflow(message) ? "context-overflow" : undefined,
+    code: ProviderDiagnostic.code(code),
+    streamFailure: failure,
+    classification:
+      failure === "stream" && (code === "context_length_exceeded" || isContextOverflow(message))
+        ? "context-overflow"
+        : undefined,
   })
 }
 

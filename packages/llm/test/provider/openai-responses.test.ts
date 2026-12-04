@@ -1,7 +1,7 @@
 import { describe, expect } from "bun:test"
 import { ConfigProvider, Effect, Layer, Stream } from "effect"
 import { Headers, HttpClientRequest } from "effect/unstable/http"
-import { LLM, LLMError, Message, Model, ToolCallPart, Usage } from "../../src"
+import { LLM, LLMError, LLMEvent, Message, Model, ToolCallPart, Usage } from "../../src"
 import { Auth, LLMClient, RequestExecutor, WebSocketExecutor } from "../../src/route"
 import * as Azure from "../../src/providers/azure"
 import * as OpenAI from "../../src/providers/openai"
@@ -61,7 +61,9 @@ describe("OpenAI Responses route", () => {
       const prepared = yield* LLMClient.prepare(
         LLM.updateRequest(request, {
           providerOptions: { openai: { imageGeneration: true } },
-          tools: [{ name: "image_generation", description: "Independent image generation", inputSchema: { type: "object" } }],
+          tools: [
+            { name: "image_generation", description: "Independent image generation", inputSchema: { type: "object" } },
+          ],
         }),
       )
       expect(prepared.body).toMatchObject({ tools: [{ type: "function", name: "image_generation" }] })
@@ -1357,6 +1359,25 @@ describe("OpenAI Responses route", () => {
     }),
   )
 
+  for (const [code, failure] of [
+    ["rate_limit_exceeded", "streamLimit"],
+    ["insufficient_quota", "streamQuota"],
+    ["content_policy_violation", "streamPolicy"],
+    ["private-secret-code", "stream"],
+  ] as const) {
+    it.effect(`allowlists Responses stream code ${code} without treating quota/policy/limit as overflow`, () =>
+      Effect.gen(function* () {
+        const response = yield* LLMClient.generate(request).pipe(
+          Effect.provide(fixedResponse(sseEvents({ type: "error", code, message: "private-provider-message" }))),
+        )
+        const error = response.events.find(LLMEvent.is.providerError)
+        expect(error?.streamFailure).toBe(failure)
+        expect(error?.classification).toBeUndefined()
+        expect(error?.code).toBe(code === "private-secret-code" ? undefined : code)
+      }),
+    )
+  }
+
   it.effect("emits provider-error events for mid-stream provider errors", () =>
     Effect.gen(function* () {
       const response = yield* LLMClient.generate(request).pipe(
@@ -1367,7 +1388,14 @@ describe("OpenAI Responses route", () => {
       // sometimes-generic provider message. The bare message alone meant
       // production errors like rate limits were indistinguishable from
       // unrelated stream failures.
-      expect(response.events).toEqual([{ type: "provider-error", message: "rate_limit_exceeded: Slow down" }])
+      expect(response.events).toEqual([
+        {
+          type: "provider-error",
+          message: "rate_limit_exceeded: Slow down",
+          code: "rate_limit_exceeded",
+          streamFailure: "streamLimit",
+        },
+      ])
     }),
   )
 
@@ -1377,7 +1405,7 @@ describe("OpenAI Responses route", () => {
         Effect.provide(fixedResponse(sseEvents({ type: "error", code: "internal_error" }))),
       )
 
-      expect(response.events).toEqual([{ type: "provider-error", message: "internal_error" }])
+      expect(response.events).toEqual([{ type: "provider-error", message: "internal_error", streamFailure: "stream" }])
     }),
   )
 
@@ -1387,7 +1415,7 @@ describe("OpenAI Responses route", () => {
         Effect.provide(fixedResponse(sseEvents({ type: "error", code: "internal_error", message: "" }))),
       )
 
-      expect(response.events).toEqual([{ type: "provider-error", message: "internal_error" }])
+      expect(response.events).toEqual([{ type: "provider-error", message: "internal_error", streamFailure: "stream" }])
     }),
   )
 
@@ -1411,7 +1439,14 @@ describe("OpenAI Responses route", () => {
         ),
       )
 
-      expect(response.events).toEqual([{ type: "provider-error", message: "server_error: Upstream model unavailable" }])
+      expect(response.events).toEqual([
+        {
+          type: "provider-error",
+          message: "server_error: Upstream model unavailable",
+          code: "server_error",
+          streamFailure: "stream",
+        },
+      ])
     }),
   )
 
@@ -1428,7 +1463,7 @@ describe("OpenAI Responses route", () => {
         ),
       )
 
-      expect(response.events).toEqual([{ type: "provider-error", message: "invalid_prompt" }])
+      expect(response.events).toEqual([{ type: "provider-error", message: "invalid_prompt", streamFailure: "stream" }])
     }),
   )
 
@@ -1454,6 +1489,8 @@ describe("OpenAI Responses route", () => {
         {
           type: "provider-error",
           message: "context_length_exceeded: prompt too long",
+          code: "context_length_exceeded",
+          streamFailure: "stream",
           classification: "context-overflow",
         },
       ])
@@ -1466,7 +1503,9 @@ describe("OpenAI Responses route", () => {
         Effect.provide(fixedResponse(sseEvents({ type: "error" }))),
       )
 
-      expect(response.events).toEqual([{ type: "provider-error", message: "OpenAI Responses stream error" }])
+      expect(response.events).toEqual([
+        { type: "provider-error", message: "OpenAI Responses stream error", streamFailure: "stream" },
+      ])
     }),
   )
 
@@ -1476,7 +1515,9 @@ describe("OpenAI Responses route", () => {
         Effect.provide(fixedResponse(sseEvents({ type: "response.failed", response: { id: "resp_failed_3" } }))),
       )
 
-      expect(response.events).toEqual([{ type: "provider-error", message: "OpenAI Responses response failed" }])
+      expect(response.events).toEqual([
+        { type: "provider-error", message: "OpenAI Responses response failed", streamFailure: "stream" },
+      ])
     }),
   )
 

@@ -385,7 +385,9 @@ const layer = Layer.effect(
       const normalizedContext = yield* normalizeDocumentAttachments(context, (filepath) =>
         fs.readFile(filepath).pipe(Effect.catch(() => Effect.succeed(undefined))),
       )
+      const requestID = crypto.randomUUID()
       const request = LLM.request({
+        id: requestID,
         model,
         http: {
           headers: {
@@ -421,6 +423,21 @@ const layer = Layer.effect(
       const publish = (event: LLMEvent, outputPaths: ReadonlyArray<string> = []) =>
         withPublication(publisher.publish(event, outputPaths))
       let overflowFailure: ProviderErrorEvent | undefined
+      let failureRecorded = false
+      const recordFailure = (error: LLMError | ProviderErrorEvent) =>
+        Effect.gen(function* () {
+          if (failureRecorded) return
+          failureRecorded = true
+          yield* events.publish(SessionEvent.ProviderFailed, {
+            sessionID: session.id,
+            timestamp: yield* DateTime.now,
+            diagnostic: ToolErrorProjection.diagnostic(error, {
+              purpose: "task",
+              requestID,
+              protocol: model.route.protocol,
+            }),
+          })
+        })
       const frame = routeImage || planning ? imageResponseFrame(strictImage) : undefined
       const providerStream = llm.stream(request).pipe(
         Stream.flatMap((event) => Stream.fromIterable(frame ? frame.read(event) : [event])),
@@ -428,6 +445,7 @@ const layer = Layer.effect(
           Effect.gen(function* () {
             if (overflowFailure || publisher.hasProviderError()) return
             if (LLMEvent.is.providerError(event)) {
+              yield* recordFailure(event)
               if (isContextOverflowFailure(event) && !publisher.hasAssistantStarted()) {
                 overflowFailure = event
                 return
@@ -510,6 +528,7 @@ const layer = Layer.effect(
           const stream = yield* restore(providerStream).pipe(Effect.exit)
           const failure =
             stream._tag === "Failure" ? Option.getOrUndefined(Cause.findErrorOption(stream.cause)) : undefined
+          if (failure instanceof LLMError) yield* recordFailure(failure)
           if (
             recoverOverflow &&
             !publisher.hasAssistantStarted() &&

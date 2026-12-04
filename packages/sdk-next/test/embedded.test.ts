@@ -88,13 +88,49 @@ test("embedded client uses the real router and handlers", async () => {
       expect(wakeContext).toContainEqual(expect.objectContaining({ id: wake.id, type: "user" }))
       expect(context.some((message) => message.type === "model-switched")).toBe(true)
       expect(event).toMatchObject({ type: "session.next.model.switched", durable: { seq: 1 } })
-      expect(message).toEqual(modelMessage)
+      // Single-message reads include the durable sequence; active context may omit it.
+      expect(message).toEqual({ ...modelMessage, seq: 1 })
       expect(missing.map((error) => error._tag)).toEqual([
         "SessionNotFoundError",
         "SessionNotFoundError",
         "SessionNotFoundError",
       ])
       expect(missingMessage._tag).toBe("MessageNotFoundError")
+    })
+    await Effect.runPromise(Effect.scoped(program))
+  } finally {
+    await rm(directory, { recursive: true, force: true })
+  }
+})
+
+test("embedded message reads retain each persisted sequence independently of context", async () => {
+  const directory = await mkdtemp(join(tmpdir(), "opencode-embedded-message-seq-"))
+  const { AbsolutePath, Agent, Location, Model, OpenCode, Prompt, Provider, Session } = await import("../src")
+  const sessionID = Session.ID.make(`ses_embedded_${crypto.randomUUID()}`)
+  const model = Model.Ref.make({ id: Model.ID.make("embedded"), providerID: Provider.ID.make("test") })
+
+  try {
+    const program = Effect.gen(function* () {
+      const opencode = yield* OpenCode.create()
+      yield* opencode.sessions.create({
+        id: sessionID,
+        location: Location.Ref.make({ directory: AbsolutePath.make(directory) }),
+      })
+      yield* opencode.sessions.switchModel({ sessionID, model })
+      // Admission advances the durable sequence without creating a context message.
+      yield* opencode.sessions.prompt({ sessionID, prompt: Prompt.make({ text: "Do not run" }), resume: false })
+      yield* opencode.sessions.switchAgent({ sessionID, agent: Agent.ID.make("plan") })
+      const context = yield* opencode.sessions.context({ sessionID })
+      const events = yield* opencode.sessions.history({ sessionID })
+      expect(context.map((message) => message.type)).toEqual(["model-switched", "agent-switched"])
+      expect(events.data.map((event) => event.durable?.seq)).toEqual([1, 2, 3])
+      const messages = yield* Effect.forEach(context, (message) =>
+        opencode.sessions.message({ sessionID, messageID: message.id }),
+      )
+      expect(messages).toEqual([
+        { ...context[0], seq: 1 },
+        { ...context[1], seq: 3 },
+      ])
     })
     await Effect.runPromise(Effect.scoped(program))
   } finally {

@@ -2,7 +2,8 @@ export * as ToolErrorProjection from "./tool-error-projection"
 
 import { LLMError } from "./schema/errors"
 import type { ProviderErrorEvent } from "./schema/events"
-import { format, type Category } from "@opencode-ai/schema/provider-diagnostic"
+import { ProviderDiagnostic, format, type Category } from "@opencode-ai/schema/provider-diagnostic"
+import { Option, Schema } from "effect"
 import type { ProviderMetadata } from "./schema/ids"
 import type { ToolResultValue } from "./schema/messages"
 import { isRecord } from "./utils/record"
@@ -117,5 +118,39 @@ export function assistant(error: LLMError | ProviderErrorEvent) {
       return format("transport")
     default:
       return status === undefined ? providerMessage : http("http")
+  }
+}
+
+/** Reconstruct from a closed field set; never spread an untrusted error or metadata. */
+export function diagnostic(
+  error: LLMError | ProviderErrorEvent,
+  input: { readonly purpose: "task" | "compaction"; readonly requestID: string; readonly protocol: string },
+): ProviderDiagnostic.Failure {
+  const parsed = ProviderDiagnostic.parse(assistant(error))
+  const classification =
+    error instanceof LLMError
+      ? error.reason._tag === "InvalidRequest"
+        ? error.reason.classification
+        : undefined
+      : error.classification
+  const body = error instanceof LLMError && "http" in error.reason ? error.reason.http?.body : undefined
+  const decoded =
+    body === undefined
+      ? undefined
+      : Option.getOrUndefined(Schema.decodeUnknownOption(Schema.UnknownFromJsonString)(body))
+  const native = isRecord(decoded) && isRecord(decoded.error) ? decoded.error : decoded
+  return {
+    purpose: input.purpose,
+    requestID: input.requestID,
+    protocol: Schema.is(ProviderDiagnostic.Protocol)(input.protocol) ? input.protocol : undefined,
+    category: parsed?.category ?? "unknown",
+    status: parsed?.status === undefined ? undefined : Number(parsed.status),
+    code:
+      error instanceof LLMError
+        ? isRecord(native)
+          ? (ProviderDiagnostic.code(native.code) ?? ProviderDiagnostic.code(native.type))
+          : undefined
+        : ProviderDiagnostic.code(error.code),
+    classification: classification === "context-overflow" ? classification : undefined,
   }
 }

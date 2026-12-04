@@ -1,5 +1,9 @@
-// Step.Failed stores a human-readable message, including for older clients. Only
-// these fixed summaries and an observed HTTP error status cross that boundary.
+export * as ProviderDiagnostic from "./provider-diagnostic"
+
+import { Schema } from "effect"
+
+// Step.Failed keeps fixed summaries for older clients. ProviderFailed carries
+// separately allowlisted evidence, never provider messages, bodies, or headers.
 export const messages = {
   prepare: "Could not prepare the provider request",
   rejected: "Provider rejected the request",
@@ -20,6 +24,54 @@ export const messages = {
 } as const
 
 export type Category = keyof typeof messages
+
+export const Code = Schema.Literals([
+  "context_length_exceeded",
+  "model_context_window_exceeded",
+  "insufficient_quota",
+  "rate_limit_exceeded",
+  "content_filter",
+  "content_policy_violation",
+  "invalid_api_key",
+  "invalid_request_error",
+  "server_error",
+])
+export type Code = typeof Code.Type
+
+export const Protocol = Schema.Literals([
+  "openai-chat",
+  "openai-compatible-chat",
+  "openai-responses",
+  "anthropic-messages",
+  "gemini",
+  "bedrock-converse",
+])
+
+export const Failure = Schema.Struct({
+  purpose: Schema.Literals(["task", "compaction"]),
+  // Generated locally per provider turn, not copied from provider-controlled headers.
+  requestID: Schema.String.check(Schema.isUUID()),
+  protocol: Schema.optional(Protocol),
+  category: Schema.Literals([
+    ...Object.keys(messages).filter((key): key is Category => Object.hasOwn(messages, key)),
+    "unknown",
+  ]),
+  code: Schema.optional(Code),
+  classification: Schema.optional(Schema.Literal("context-overflow")),
+  status: Schema.optional(Schema.Int.check(Schema.isGreaterThanOrEqualTo(400), Schema.isLessThanOrEqualTo(599))),
+}).annotate({ identifier: "ProviderDiagnostic.Failure" })
+export type Failure = typeof Failure.Type
+
+export function code(value: unknown) {
+  return Schema.is(Code)(value) ? value : undefined
+}
+
+export function streamFailure(codes: readonly unknown[]) {
+  if (codes.includes("insufficient_quota")) return "streamQuota"
+  if (codes.includes("rate_limit_exceeded")) return "streamLimit"
+  if (codes.includes("content_filter") || codes.includes("content_policy_violation")) return "streamPolicy"
+  return "stream"
+}
 
 export function format(category: Category, status?: number) {
   return status !== undefined && Number.isInteger(status) && status >= 400 && status <= 599

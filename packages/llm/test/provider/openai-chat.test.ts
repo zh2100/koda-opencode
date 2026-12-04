@@ -1,7 +1,18 @@
 import { describe, expect } from "bun:test"
 import { Effect, Schema, Stream } from "effect"
 import { HttpClientRequest } from "effect/unstable/http"
-import { LLM, LLMError, LLMEvent, Message, Model, ToolCallPart, ToolErrorProjection, Usage } from "../../src"
+import {
+  LLM,
+  LLMError,
+  LLMEvent,
+  Message,
+  Model,
+  ToolCallPart,
+  ToolErrorProjection,
+  Usage,
+  isContextOverflowFailure,
+} from "../../src"
+import { OpenAICompatibleChat } from "../../src/protocols/openai-compatible-chat"
 import * as Azure from "../../src/providers/azure"
 import * as OpenAI from "../../src/providers/openai"
 import * as OpenAIChat from "../../src/protocols/openai-chat"
@@ -706,6 +717,49 @@ describe("OpenAI Chat route", () => {
         ])
       }),
     )
+  }
+
+  for (const route of [OpenAIChat.route, OpenAICompatibleChat.route]) {
+    for (const [error, overflow, expectedCode] of [
+      [{ code: "context_length_exceeded", message: "private diagnostic" }, true, "context_length_exceeded"],
+      [{ type: "model_context_window_exceeded" }, true, "model_context_window_exceeded"],
+      ["This model's maximum context length is 8192 tokens", true, undefined],
+      [{ code: "rate_limit_exceeded", message: "too many tokens" }, false, "rate_limit_exceeded"],
+      [{ type: "insufficient_quota", message: "context_length_exceeded" }, false, "insufficient_quota"],
+      [{ code: "content_filter", message: "prompt is too long" }, false, "content_filter"],
+      [{ code: "private-secret", message: "internal error" }, false, undefined],
+      [{ code: 413, message: "private diagnostic" }, false, undefined],
+      ["rate limit: too many tokens", false, undefined],
+    ] as const) {
+      it.effect(`${route.id} classifies stream failure ${JSON.stringify(error)} without leaking raw diagnostics`, () =>
+        Effect.gen(function* () {
+          let posts = 0
+          const events = yield* LLMClient.stream(
+            LLM.request({
+              model: route
+                .with({ endpoint: { baseURL: "https://provider.test/v1" } })
+                .model({ id: "test", provider: "test" }),
+              prompt: "hello",
+            }),
+          ).pipe(
+            Stream.runCollect,
+            Effect.provide(
+              dynamicResponse((input) =>
+                Effect.sync(() => {
+                  posts++
+                  return input.respond(sseEvents({ error }), { headers: { "content-type": "text/event-stream" } })
+                }),
+              ),
+            ),
+          )
+          const failures = events.filter(LLMEvent.is.providerError)
+          expect(failures).toHaveLength(1)
+          expect(isContextOverflowFailure(failures[0])).toBe(overflow)
+          expect(failures[0]?.code).toBe(expectedCode)
+          expect(posts).toBe(1)
+        }),
+      )
+    }
   }
 
   it.effect("distinguishes rejection during preparation (zero POSTs) from malformed provider output", () =>

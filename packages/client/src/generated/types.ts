@@ -848,6 +848,60 @@ export type SessionsHistoryOutput = {
     | {
         readonly id: string
         readonly metadata?: { readonly [x: string]: JsonValue }
+        readonly type: "session.next.provider.failed"
+        readonly durable?: { readonly aggregateID: string; readonly seq: number; readonly version: number }
+        readonly location?: { readonly directory: string; readonly workspaceID?: string }
+        readonly data: {
+          readonly timestamp: number
+          readonly sessionID: string
+          readonly diagnostic: {
+            readonly purpose: "task" | "compaction"
+            readonly requestID: string
+            readonly protocol?:
+              | "openai-chat"
+              | "openai-compatible-chat"
+              | "openai-responses"
+              | "anthropic-messages"
+              | "gemini"
+              | "bedrock-converse"
+              | null
+            readonly category:
+              | "prepare"
+              | "rejected"
+              | "missing"
+              | "authentication"
+              | "limit"
+              | "quota"
+              | "policy"
+              | "server"
+              | "http"
+              | "stream"
+              | "streamLimit"
+              | "streamQuota"
+              | "streamPolicy"
+              | "decode"
+              | "transport"
+              | "route"
+              | "unknown"
+            readonly code?:
+              | "context_length_exceeded"
+              | "model_context_window_exceeded"
+              | "insufficient_quota"
+              | "rate_limit_exceeded"
+              | "content_filter"
+              | "content_policy_violation"
+              | "invalid_api_key"
+              | "invalid_request_error"
+              | "server_error"
+              | null
+            readonly classification?: "context-overflow" | null
+            readonly status?: number | null
+          }
+        }
+      }
+    | {
+        readonly id: string
+        readonly metadata?: { readonly [x: string]: JsonValue }
         readonly type: "session.next.request.failed"
         readonly durable?: { readonly aggregateID: string; readonly seq: number; readonly version: number }
         readonly location?: { readonly directory: string; readonly workspaceID?: string }
@@ -1356,6 +1410,60 @@ export type SessionsEventsInput = {
 }
 
 export type SessionsEventsOutput =
+  | {
+      readonly id: string
+      readonly metadata?: { readonly [x: string]: unknown }
+      readonly type: "session.next.provider.failed"
+      readonly durable?: { readonly aggregateID: string; readonly seq: number; readonly version: number }
+      readonly location?: { readonly directory: string; readonly workspaceID?: string }
+      readonly data: {
+        readonly timestamp: number
+        readonly sessionID: string
+        readonly diagnostic: {
+          readonly purpose: "task" | "compaction"
+          readonly requestID: string
+          readonly protocol?:
+            | "openai-chat"
+            | "openai-compatible-chat"
+            | "openai-responses"
+            | "anthropic-messages"
+            | "gemini"
+            | "bedrock-converse"
+            | undefined
+          readonly category:
+            | "prepare"
+            | "rejected"
+            | "missing"
+            | "authentication"
+            | "limit"
+            | "quota"
+            | "policy"
+            | "server"
+            | "http"
+            | "stream"
+            | "streamLimit"
+            | "streamQuota"
+            | "streamPolicy"
+            | "decode"
+            | "transport"
+            | "route"
+            | "unknown"
+          readonly code?:
+            | "context_length_exceeded"
+            | "model_context_window_exceeded"
+            | "insufficient_quota"
+            | "rate_limit_exceeded"
+            | "content_filter"
+            | "content_policy_violation"
+            | "invalid_api_key"
+            | "invalid_request_error"
+            | "server_error"
+            | undefined
+          readonly classification?: "context-overflow" | undefined
+          readonly status?: number | undefined
+        }
+      }
+    }
   | {
       readonly id: string
       readonly metadata?: { readonly [x: string]: unknown }

@@ -3,6 +3,7 @@ import { ContentBlockID, FinishReason, ProtocolID, ProviderMetadata, RouteID, To
 import { ModelSchema } from "./options"
 import { Message, ToolCallPart, ToolOutput, ToolResultPart, ToolResultValue, type ContentPart } from "./messages"
 import { ProviderFailureClassification } from "./errors"
+import { Code } from "@opencode-ai/schema/provider-diagnostic"
 
 /**
  * Token usage reported by an LLM provider.
@@ -202,6 +203,7 @@ export const ProviderErrorEvent = Schema.Struct({
   message: Schema.String,
   streamFailure: Schema.optional(Schema.Literals(["stream", "streamLimit", "streamQuota", "streamPolicy"])),
   classification: Schema.optional(ProviderFailureClassification),
+  code: Schema.optional(Code),
   retryable: Schema.optional(Schema.Boolean),
   providerMetadata: Schema.optional(ProviderMetadata),
 }).annotate({ identifier: "LLM.Event.ProviderError" })

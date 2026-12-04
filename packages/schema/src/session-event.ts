@@ -12,6 +12,7 @@ import { SessionID } from "./session-id"
 import { Location } from "./location"
 import { SessionMessage } from "./session-message"
 import { Revert } from "./revert"
+import { Failure } from "./provider-diagnostic"
 
 export { FileAttachment }
 
@@ -50,6 +51,14 @@ const stepSettlementOptions = {
 
 export const UnknownError = SessionMessage.UnknownError
 export type UnknownError = SessionMessage.UnknownError
+
+// Independent of transcript messages: also records recovered task failures and
+// failed summary requests without creating a visible assistant turn.
+export const ProviderFailed = Event.define({
+  type: "session.next.provider.failed",
+  ...options,
+  schema: { ...Base, diagnostic: Failure },
+})
 
 export const RequestFailed = Event.define({
   type: "session.next.request.failed",
@@ -464,6 +473,7 @@ export namespace RevertEvent {
 }
 
 export const DurableDefinitions = Event.inventory(
+  ProviderFailed,
   RequestFailed,
   ImageEditResult,
   AgentSwitched,
@@ -497,6 +507,7 @@ export const DurableDefinitions = Event.inventory(
 )
 
 export const Definitions = Event.inventory(
+  ProviderFailed,
   RequestFailed,
   ImageEditResult,
   AgentSwitched,
