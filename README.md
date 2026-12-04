@@ -4,17 +4,17 @@ Koda 是面向本地项目的 AI 编程桌面应用，基于 [OpenCode](https://
 
 [源码仓库](https://github.com/zh2100/koda-opencode) · [已发布版本](https://github.com/zh2100/koda-opencode/releases) · [问题反馈](https://github.com/zh2100/koda-opencode/issues)
 
-> **源码与安装包是两回事。** `dev` 是本仓库的默认开发分支。桌面版目标版本 `v1.1.2` 修复了文件检查后普通文字回复被误判为图片响应的问题，详见[修复报告](specs/response-framing-fix-report-2026-12-01.md)。跨平台安装包由 [GitHub Actions](https://github.com/zh2100/koda-opencode/actions/workflows/koda-release.yml) 构建并检查，下载时请核对 Release 的版本号；`v1.1.1` 不包含此修复。
+> **源码与安装包是两回事。** `dev` 是本仓库的默认开发分支。桌面版目标版本 `v1.1.3` 包含聊天文件链接、截图附件保留、新建项目目录修复，以及供应商安全诊断和部分上下文超限恢复，详见[发布说明](specs/release-v1.1.3.md)。跨平台安装包由 [GitHub Actions](https://github.com/zh2100/koda-opencode/actions/workflows/koda-release.yml) 构建并检查；只有构建完成且 Release 发布后才可下载，不代表当前安装程序已更新。此次发布尚不能保证解决所有“与提供商通信失败”。
 
 ## 桌面版下载
 
 可在[最新正式版下载页](https://github.com/zh2100/koda-opencode/releases/latest)选择对应系统和架构：
 
-| 系统 | 架构 | 安装格式 |
-| --- | --- | --- |
-| Windows | x64 | `.exe` |
-| macOS | Intel（x64）、Apple Silicon（ARM64） | `.dmg`、`.zip` |
-| Linux | x64、ARM64 | `.AppImage`、`.deb` |
+| 系统    | 架构                                 | 安装格式            |
+| ------- | ------------------------------------ | ------------------- |
+| Windows | x64                                  | `.exe`              |
+| macOS   | Intel（x64）、Apple Silicon（ARM64） | `.dmg`、`.zip`      |
+| Linux   | x64、ARM64                           | `.AppImage`、`.deb` |
 
 Release 同时提供 `SHA256SUMS.txt` 和 Windows／macOS／Linux 自动更新文件；macOS 更新文件同时包含两种架构。macOS 未配置 Developer ID 签名时请使用对应架构的 DMG 手动更新。Windows x64 内置 GDAL，其他平台不内置。
 
@@ -51,11 +51,11 @@ Release 同时提供 `SHA256SUMS.txt` 和 Windows／macOS／Linux 自动更新�
 
 在 **设置 → 模型 → 独立图像生成** 中启用功能，选择已连接的图像模型，或填写 `provider/model`。图像模型可与聊天模型不同，使用对应提供商的凭据。
 
-| 提供商的接口契约 | 选择的图像接口 |
-| --- | --- |
-| `/images/generations`，返回内嵌 `b64_json` | OpenAI Images |
-| `/chat/completions`，在响应中返回内嵌 Base64 图像 | OpenAI 兼容对话 |
-| Gemini 或 DashScope 原生图像协议 | Google Gemini 或阿里云 DashScope |
+| 提供商的接口契约                                  | 选择的图像接口                   |
+| ------------------------------------------------- | -------------------------------- |
+| `/images/generations`，返回内嵌 `b64_json`        | OpenAI Images                    |
+| `/chat/completions`，在响应中返回内嵌 Base64 图像 | OpenAI 兼容对话                  |
+| Gemini 或 DashScope 原生图像协议                  | Google Gemini 或阿里云 DashScope |
 
 保存设置后，可在会话中提出绘图要求。只有返回受支持的真实图像数据才算交付；仅有图片网址或“已完成”文字不构成有效回执。编辑入口、格式和遮罩能力以所选接口及界面支持为准，不能从聊天模型的名称推断生图能力。
 
@@ -133,16 +133,16 @@ bun run test:unit
 
 ## 目录导航
 
-| 路径 | 用途 |
-| --- | --- |
-| `packages/app` | 共享 Web 界面与浏览器测试 |
-| `packages/desktop` | Electron 主进程、桌面集成和打包 |
-| `packages/core` | 会话运行、工具、提供商集成和持久化核心 |
-| `packages/llm` | 模型协议、请求转换与流解析 |
-| `packages/schema`、`packages/protocol` | 公共数据与协议定义 |
-| `packages/server`、`packages/client` | 服务端 API 与客户端 |
-| `packages/opencode`、`packages/cli`、`packages/tui` | CLI 入口、兼容实现与终端界面 |
-| `specs` | 实施方案、验收摘要与历史技术记录 |
+| 路径                                                | 用途                                   |
+| --------------------------------------------------- | -------------------------------------- |
+| `packages/app`                                      | 共享 Web 界面与浏览器测试              |
+| `packages/desktop`                                  | Electron 主进程、桌面集成和打包        |
+| `packages/core`                                     | 会话运行、工具、提供商集成和持久化核心 |
+| `packages/llm`                                      | 模型协议、请求转换与流解析             |
+| `packages/schema`、`packages/protocol`              | 公共数据与协议定义                     |
+| `packages/server`、`packages/client`                | 服务端 API 与客户端                    |
+| `packages/opencode`、`packages/cli`、`packages/tui` | CLI 入口、兼容实现与终端界面           |
+| `specs`                                             | 实施方案、验收摘要与历史技术记录       |
 
 修改公共 Protocol 或 Server `HttpApi` 后，在 `packages/client` 运行 `bun run generate`，不要手改生成客户端。贡献前请阅读 [AGENTS.md](AGENTS.md)，提交只包含明确审查的源码、测试和文档。
 
