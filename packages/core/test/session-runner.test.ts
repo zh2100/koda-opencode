@@ -4172,6 +4172,79 @@ describe("SessionRunnerLLM", () => {
     }),
   )
 
+  it.effect("can continue after a partial stream failure and an immediately failed manual follow-up", () =>
+    Effect.gen(function* () {
+      yield* setup
+      const session = yield* SessionV2.Service
+      const failure = providerUnavailable()
+      yield* session.prompt({ sessionID, prompt: Prompt.make({ text: "Start working" }), resume: false })
+      responseStream = Stream.concat(
+        Stream.fromIterable(fragmentFixture("text", "text-before-disconnect", ["Partial answer"]).partialEvents),
+        Stream.fail(failure),
+      )
+
+      expect(yield* session.resume(sessionID).pipe(Effect.flip)).toBe(failure)
+      expect(requests).toHaveLength(1)
+      yield* replaySessionProjection(sessionID)
+      expect(yield* session.context(sessionID)).toMatchObject([
+        { type: "user", text: "Start working" },
+        { type: "assistant", finish: "error", content: [{ type: "text", text: "Partial answer" }] },
+      ])
+
+      yield* session.prompt({ sessionID, prompt: Prompt.make({ text: "Continue working" }), resume: false })
+      responseStream = Stream.fail(failure)
+      expect(yield* session.resume(sessionID).pipe(Effect.flip)).toBe(failure)
+      expect(requests).toHaveLength(2)
+      const diagnostics = yield* providerDiagnostics
+      expect(diagnostics).toHaveLength(2)
+      expect(diagnostics).toMatchObject(requests.map((request) => ({ requestID: request.id })))
+      expect(new Set(diagnostics.map((diagnostic) => diagnostic.requestID)).size).toBe(2)
+      expect(diagnostics.map((diagnostic) => diagnostic.category)).toEqual(["transport", "transport"])
+      const followup = requests[1]
+      if (!followup) return yield* Effect.die("Missing manual follow-up request")
+      expect(userTexts(followup)).toEqual(["Start working", "Continue working"])
+      expect(
+        followup.messages.flatMap((message) =>
+          message.role === "assistant"
+            ? message.content.flatMap((part) => (part.type === "text" ? [part.text] : []))
+            : [],
+        ),
+      ).toContain("Partial answer")
+      expect(JSON.stringify(requests[1])).not.toContain("Provider transport failed")
+      expect(JSON.stringify(requests[1])).not.toContain("Provider unavailable")
+
+      yield* replaySessionProjection(sessionID)
+      expect(yield* providerDiagnostics).toEqual(diagnostics)
+      response = fragmentFixture("text", "text-after-recovery", ["Recovered answer"]).completeEvents
+      yield* session.prompt({ sessionID, prompt: Prompt.make({ text: "Try again after recovery" }), resume: false })
+      yield* session.resume(sessionID)
+      expect(requests).toHaveLength(3)
+      expect(new Set(requests.map((request) => request.id)).size).toBe(3)
+      const recovered = requests[2]
+      if (!recovered) return yield* Effect.die("Missing recovered request")
+      expect(userTexts(recovered)).toEqual(["Start working", "Continue working", "Try again after recovery"])
+      expect(
+        recovered.messages.flatMap((message) =>
+          message.role === "assistant"
+            ? message.content.flatMap((part) => (part.type === "text" ? [part.text] : []))
+            : [],
+        ),
+      ).toContain("Partial answer")
+      expect(JSON.stringify(requests[2])).not.toContain("Provider transport failed")
+      expect(JSON.stringify(requests[2])).not.toContain("Provider unavailable")
+      expect(yield* providerDiagnostics).toEqual(diagnostics)
+      const context = yield* session.context(sessionID)
+      expect(context.filter((message) => message.type === "assistant" && message.finish === "error")).toHaveLength(2)
+      expect(context.at(-1)).toMatchObject({
+        type: "assistant",
+        finish: "stop",
+        content: [{ type: "text", text: "Recovered answer" }],
+      })
+      yield* replaySessionProjection(sessionID)
+      expect(yield* session.context(sessionID)).toEqual(context)
+    }),
+  )
+
   it.effect("does not continue automatically after a provider error follows a local tool call", () =>
     Effect.gen(function* () {
       yield* setup
