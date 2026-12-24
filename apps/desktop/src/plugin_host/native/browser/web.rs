@@ -1,0 +1,191 @@
+//! Browser (`wasm32`) host stubs for the `Browser` JS service and `ui.browserSurface`.
+//!
+//! No CEF sidecar runs in a browser, so `Browser.Available()` is `false`, `Browser.Engine()`
+//! reports `"unsupported"`, and no browser tabs exist — matching `browser-pane` without its
+//! `engine` feature.
+
+use std::hash::{Hash, Hasher};
+use std::rc::Rc;
+
+use opencode_plugin_runtime::js::{
+    Completer, Data, HostCtx, JsError, JsResult, Val, arg_str, arg_str_vec, arg_val, async_method,
+    data_to_val, map, method, record,
+};
+use rune::{El, Ime, col};
+use rune_psychoscript::NodeArgs;
+
+use crate::App;
+use crate::plugin_host::cx::{self, Dep};
+use crate::plugin_host::services::lazy_signals;
+use crate::plugin_host::vm::Vmx;
+
+const UNSUPPORTED: &str = "The browser isn't available on this platform yet in Koda";
+
+pub fn build(ctx: &mut HostCtx<'_>, vmx: &Rc<Vmx>, obj: Val) -> JsResult<()> {
+    method(ctx, obj, "Tabs", |ctx, _| {
+        cx::read(Dep::Browser);
+        Ok(ctx.new_array(0))
+    });
+    method(ctx, obj, "Get", |_, _| {
+        cx::read(Dep::Browser);
+        Ok(Val::NULL)
+    });
+    method(ctx, obj, "List", |ctx, args| {
+        let _sid = arg_str(ctx, args, 0)?;
+        let open = if arg_val(args, 1).is_nullish() {
+            Vec::new()
+        } else {
+            arg_str_vec(ctx, args, 1)?
+        };
+        cx::read(Dep::Browser);
+        let rows = open
+            .into_iter()
+            .map(|raw| {
+                map([
+                    ("id", Data::String(raw)),
+                    ("url", Data::String(String::new())),
+                    ("title", Data::String(String::new())),
+                    ("open", Data::Bool(false)),
+                ])
+            })
+            .collect();
+        Ok(data_to_val(ctx, &Data::List(rows)))
+    });
+    method(ctx, obj, "Active", |_, _| {
+        cx::read(Dep::Browser);
+        Ok(Val::NULL)
+    });
+    method(ctx, obj, "Selected", |_, _| {
+        cx::read(Dep::Browser);
+        Ok(Val::NULL)
+    });
+    method(ctx, obj, "Focused", |_, _| {
+        cx::read(Dep::Browser);
+        Ok(Val::NULL)
+    });
+    method(ctx, obj, "Available", |_, _| {
+        cx::read(Dep::Browser);
+        Ok(Val::bool(false))
+    });
+    method(ctx, obj, "SessionLinks", |ctx, _| {
+        cx::read(Dep::Browser);
+        Ok(ctx.new_array(0))
+    });
+    method(ctx, obj, "SessionLinkKey", |ctx, args| {
+        let url = arg_str(ctx, args, 0)?;
+        Ok(ctx.new_str(&url))
+    });
+    method(ctx, obj, "Engine", |ctx, _| {
+        cx::read(Dep::Browser);
+        Ok(data_to_val(
+            ctx,
+            &map([
+                ("state", Data::String("unsupported".into())),
+                ("message", Data::Nil),
+                ("downloads", Data::Bool(false)),
+                ("policy", Data::Bool(false)),
+                ("preview", Data::Bool(false)),
+                ("find", Data::Bool(false)),
+                ("extensions", Data::Bool(false)),
+                ("cookies", Data::Bool(false)),
+                ("clearCache", Data::Bool(false)),
+                ("hardReload", Data::Bool(false)),
+            ]),
+        ))
+    });
+    method(ctx, obj, "NormalizeUrl", |_, _| Err(JsError::runtime(UNSUPPORTED)));
+    method(ctx, obj, "Prepare", |_, _| Ok(Val::UNDEFINED));
+    method(ctx, obj, "TakeAppLinkReview", |_, _| Ok(Val::NULL));
+    method(ctx, obj, "HistoryPrepare", |_, _| Ok(Val::UNDEFINED));
+    method(ctx, obj, "HistorySearch", |ctx, _| Ok(ctx.new_array(0)));
+    method(ctx, obj, "HistoryVisit", |_, _| Ok(Val::UNDEFINED));
+    method(ctx, obj, "HistoryRetitle", |_, _| Ok(Val::UNDEFINED));
+    method(ctx, obj, "HistoryAdopt", |_, _| Ok(Val::UNDEFINED));
+    method(ctx, obj, "HistoryForget", |_, _| Ok(Val::bool(false)));
+    method(ctx, obj, "HistoryClear", |_, _| Ok(Val::bool(false)));
+    method(ctx, obj, "HistoryCount", |_, _| Ok(Val::from(0i64)));
+    method(ctx, obj, "HistoryImportSources", |ctx, _| Ok(ctx.new_array(0)));
+    method(ctx, obj, "HistoryImportIcon", |_, _| Ok(Val::UNDEFINED));
+    method(ctx, obj, "HistoryImportProfile", |ctx, _| {
+        Ok(record(ctx, 1, |o| {
+            o.str("error", "Browser history import is available in the desktop app.");
+        }))
+    });
+    async_method(ctx, obj, "HistoryImportProfileAsync", |_, _, done: Completer| {
+        done.complete(map([(
+            "error",
+            Data::String("Browser history import is available in the desktop app.".into()),
+        )]));
+        Ok(())
+    })?;
+    method(ctx, obj, "ExtAvailable", |_, _| Ok(Val::bool(false)));
+    method(ctx, obj, "ExtList", |ctx, _| Ok(ctx.new_array(0)));
+    method(ctx, obj, "ExtBrowserSources", |ctx, _| Ok(ctx.new_array(0)));
+    method(ctx, obj, "ExtBrowserList", |ctx, _| Ok(ctx.new_array(0)));
+    method(ctx, obj, "ExtCancelReview", |_, _| Ok(Val::UNDEFINED));
+    method(ctx, obj, "ExtSetEnabled", |ctx, _| {
+        Ok(data_to_val(ctx, &map([("ok", Data::Bool(false))])))
+    });
+    method(ctx, obj, "ExtRemove", |ctx, _| {
+        Ok(data_to_val(ctx, &map([("ok", Data::Bool(false))])))
+    });
+    method(ctx, obj, "ExtSync", |_, _| Ok(Val::UNDEFINED));
+    method(ctx, obj, "ExtActions", |ctx, _| Ok(ctx.new_array(0)));
+    method(ctx, obj, "ExtClick", |_, _| Ok(Val::UNDEFINED));
+    method(ctx, obj, "ExtClosePopup", |_, _| Ok(Val::UNDEFINED));
+
+    for name in [
+        "ExtStageStoreAsync",
+        "ExtStageBrowserAsync",
+        "ExtStageFolderAsync",
+        "ExtApproveAsync",
+    ] {
+        async_method(ctx, obj, name, |_, _, done: Completer| {
+            done.complete(map([
+                ("type", Data::String("failed".into())),
+                ("reason", Data::String("load".into())),
+            ]));
+            Ok(())
+        })?;
+    }
+    async_method(ctx, obj, "OpenAsync", |_, _, done: Completer| {
+        done.complete(Data::Nil);
+        Ok(())
+    })?;
+    lazy_signals(
+        ctx,
+        vmx,
+        obj,
+        "Browser",
+        &["Changed", "Picked", "SiteBack", "AddressSelectionChanged", "ImportSite"],
+    )
+}
+
+/// Preserves `Dep::Browser` invalidation for `Layout.RegionOpen` even without `browser-pane`.
+pub fn version(app: &App) -> u64 {
+    let mut h = std::hash::DefaultHasher::new();
+    let side = app.kernel.slots.get(&crate::panels::SIDE);
+    (
+        rune::Tracked::untracked(&app.composer).focused,
+        side.focus.is_focused(),
+        format!("{:?}", side.active_pane_focus),
+    )
+        .hash(&mut h);
+    app.panel_session_id()
+        .and_then(|sid| side.sessions.get(sid))
+        .map(|st| st.visibility.open())
+        .hash(&mut h);
+    h.finish()
+}
+
+pub fn pages(_: &App, _include_find: bool) -> Vec<(String, u64)> {
+    Vec::new()
+}
+
+pub fn view(_: &mut NodeArgs) -> Result<El, String> {
+    Ok(col().key("browser-no-page").grow(1.0).w_full())
+}
+
+pub fn ime(_: &mut App, _: &Ime) -> bool {
+    false
+}

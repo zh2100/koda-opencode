@@ -1,0 +1,372 @@
+//! OpenCode desktop persistence in one place, as Desktop keeps it (`packages/desktop/AGENTS.md:22`,
+//! `packages/desktop/src/main/storage/`): one SQLite database per process on native targets,
+//! `localStorage` and `IndexedDB` on `wasm32`. Callers never see a path or a file.
+//!
+//! - **Reads come from memory.** [`Storage::open`] hydrates what the first frame draws in one
+//!   read transaction; everything else loads on the storage thread when asked ([`Lookup::Pending`]).
+//! - **Writes go behind.** A write updates memory at once and queues a row: `state` and window
+//!   frames coalesce for 250 ms, documents for 500 ms (Desktop's `WriteBehind`,
+//!   [`machine::write_behind`]). Outbox rows and plugin enable/trust are Tier 0: committed with
+//!   `synchronous = FULL` before their callback runs.
+//! - **Flush hooks** ([`Storage::flush`]) land every queued row on hide, close, quit, session
+//!   end and update restart; a flush with nothing queued touches nothing.
+
+mod boot_packet;
+pub mod cache;
+pub mod chunk;
+pub mod machine;
+pub mod model;
+mod outbox;
+mod plugins;
+mod stores;
+
+/// The draft journal (native: `native::journal`): what the composer has, kept through a kill
+/// even while the database's writes wait on a busy disk. A no-op on the web.
+pub mod journal {
+    #[cfg(not(target_arch = "wasm32"))]
+    pub use crate::native::journal::{is_draft_key, latest, record, record_journaled};
+
+    #[cfg(target_arch = "wasm32")]
+    pub fn record(_key: &str, _text: Option<&str>) -> u64 {
+        0
+    }
+
+    #[cfg(target_arch = "wasm32")]
+    pub fn record_journaled(_key: &str, _text: Option<&str>) -> (u64, bool) {
+        (0, false)
+    }
+
+    #[cfg(target_arch = "wasm32")]
+    pub fn latest(_key: &str) -> u64 {
+        0
+    }
+
+    #[cfg(target_arch = "wasm32")]
+    pub fn is_draft_key(key: &str) -> bool {
+        key.starts_with("opencode.window.") && key.contains(".dat:draft:")
+    }
+}
+
+#[cfg(not(target_arch = "wasm32"))]
+pub mod native;
+#[cfg(target_arch = "wasm32")]
+pub mod web;
+
+use std::sync::{Arc, Mutex, MutexGuard};
+
+pub use boot_packet::{BootPacket, BootSource};
+pub use cache::Lookup;
+pub use model::{FlushReason, FlushReport, ImportGroup, OutboxAttachment, OutboxRow, WindowFrame};
+pub use outbox::{OutboxBuild, OutboxEntry, OutboxPut, OutboxRead, OutboxStore, OutboxUpdate};
+pub use plugins::{HOST_KEY_PREFIX, PluginRecord, PluginStore};
+pub use stores::{CacheStore, DocumentStore, PreviewStore, StateStore, WindowStore};
+
+/// Why writes to the database fail, while they keep failing: the disk is full, or something else
+/// (the error's words). What failed stays in memory and is written again once a write succeeds
+/// (the write-behind buffers retry; an outbox row that couldn't be saved is answered as not
+/// saved). A failed transaction rolls back whole, so what was saved before stays as it was.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub enum WriteTrouble {
+    DiskFull,
+    Failed(String),
+}
+
+static TROUBLE: Mutex<Option<WriteTrouble>> = Mutex::new(None);
+
+/// The trouble writes are in now: `None` once the last write succeeded.
+pub fn write_trouble() -> Option<WriteTrouble> {
+    TROUBLE.lock().unwrap_or_else(std::sync::PoisonError::into_inner).clone()
+}
+
+/// Whether this process holds the profile (its lease), so may write what else lives beside the
+/// database (the crash record, the updater's staging): `None` until the storage's open decides.
+/// The browser build has one profile per page: always.
+pub fn holds_profile() -> Option<bool> {
+    #[cfg(not(target_arch = "wasm32"))]
+    return native::lease::holds();
+    #[cfg(target_arch = "wasm32")]
+    Some(true)
+}
+
+/// Whether a held first frame (`BootSource::held`) was held for another copy of the app finishing
+/// a save, not for another program holding the file.
+pub fn held_by_another_copy() -> bool {
+    #[cfg(not(target_arch = "wasm32"))]
+    return native::lease::held_by_copy();
+    #[cfg(target_arch = "wasm32")]
+    false
+}
+
+/// What an open refused for another copy gives as its reason (`BootReport::error`): the app says
+/// it in its own words. The browser build never refuses one.
+pub const IN_USE: &str = "another copy of OpenCode has this profile open";
+
+/// A write's outcome, for [`write_trouble`]: `error` is the failure's words, `full` when it says
+/// the disk is full.
+#[cfg_attr(target_arch = "wasm32", allow(dead_code))]
+pub(crate) fn note_write(error: Option<(String, bool)>) {
+    *TROUBLE.lock().unwrap_or_else(std::sync::PoisonError::into_inner) = error.map(|(why, full)| if full { WriteTrouble::DiskFull } else { WriteTrouble::Failed(why) });
+}
+
+// The same names on both targets: what differs is behind the backend.
+#[cfg(not(target_arch = "wasm32"))]
+use native::Backend;
+#[cfg(not(target_arch = "wasm32"))]
+pub use native::{BootReport, Opening, StorageConfig, count_sqlite_memory, desktop_recent_tabs, sqlite_memory};
+#[cfg(target_arch = "wasm32")]
+use web::Backend;
+#[cfg(target_arch = "wasm32")]
+pub use web::{BootReport, Opening, StorageConfig, desktop_recent_tabs};
+
+/// Where the app keeps its state, as the app knows it; each backend takes what it uses. Native:
+/// `opencode.sqlite` in `data`, the legacy files there (and the updater's in `updates`) imported
+/// for the cut-over `groups`, a fresh profile seeded from Desktop's `official` folders; the old
+/// files' server addresses are classified with `sidecar` (the app's own server's). Web: the
+/// browser's stores; the folders mean nothing there.
+pub struct AppStorage {
+    pub data: Option<std::path::PathBuf>,
+    pub updates: Option<std::path::PathBuf>,
+    pub official: Vec<std::path::PathBuf>,
+    pub sidecar: Vec<String>,
+    pub groups: Vec<ImportGroup>,
+    /// Wall-clock milliseconds since the epoch.
+    pub clock: fn() -> i64,
+}
+
+/// A storage failure handed to a Tier 0 callback.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct StorageError(pub String);
+
+impl std::fmt::Display for StorageError {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.write_str(&self.0)
+    }
+}
+
+/// A Tier 0 write's answer: runs on the storage thread once the row is durable (or failed).
+pub type Done = Box<dyn FnOnce(Result<(), StorageError>) + Send>;
+/// A session preview read's answer: its `updated_at` and bytes.
+pub type PreviewRead = Box<dyn FnOnce(Option<(i64, Vec<u8>)>) + Send>;
+/// Runs on the storage thread once a load put its rows in memory: wake the UI with it.
+pub type Loaded = Box<dyn FnOnce() + Send>;
+
+/// The `state` namespaces the first frame draws, carried whole in the boot record and hydrated
+/// at open: the window list and app settings (`opencode.settings`), the app-wide keys
+/// (`opencode.global.dat`), the small plugin namespaces read before the first frame
+/// (`plugin.file`, `plugin.browser`, `plugin.updater`), the developer tools' (`rune.dev`), the
+/// dormant built-ins' first-use records (`rune.plugins`: what each registered, so its commands
+/// are there before it runs; ~19 KB), and
+/// every window's tabs, page and panes (`opencode.window.<id>.dat`). The rest (plugin
+/// stores, terminal workspaces, the legacy archive) load on the storage thread when asked.
+/// Everything here is read before the first frame on every launch: keep it to what that frame
+/// draws, and large values out (a record past 64 KiB costs a positioned read per page).
+pub const BOOT_NAMESPACES: [&str; 7] = ["opencode.settings", "opencode.global.dat", "plugin.file", "plugin.browser", "plugin.updater", "rune.dev", "rune.plugins"];
+
+pub fn is_boot_namespace(name: &str) -> bool {
+    BOOT_NAMESPACES.contains(&name) || name.starts_with("opencode.window.")
+}
+
+/// Plugin namespaces loaded lazily after the first frame (never read from the boot record):
+/// keeping them out of the plugin slice avoids scanning multi-megabyte terminal buffers on every
+/// boot record rebuild and avoids triggering rebuilds/checkpoints on terminal saves.
+pub const LAZY_PLUGIN_NAMESPACES: [&str; 1] = ["plugin.terminal"];
+
+pub fn is_lazy_plugin_namespace(name: &str) -> bool {
+    LAZY_PLUGIN_NAMESPACES.contains(&name)
+}
+
+/// Whether a change to `name`/`key` can change the boot record: a boot namespace's row, or a
+/// plugin value its plugin slice may carry (any session's: which sessions show changes too).
+#[cfg(not(target_arch = "wasm32"))]
+pub(crate) fn in_boot_record(name: &str, key: &str) -> bool {
+    is_boot_namespace(name)
+        || (name.starts_with("plugin.")
+            && !is_lazy_plugin_namespace(name)
+            && !key.starts_with(HOST_KEY_PREFIX))
+}
+
+/// Every boot namespace's rows, as SQL (the boot record's rebuild and stage B's read).
+#[cfg(not(target_arch = "wasm32"))]
+pub(crate) fn boot_state_query() -> &'static str {
+    static SQL: std::sync::OnceLock<String> = std::sync::OnceLock::new();
+    SQL.get_or_init(|| {
+        let names: Vec<String> = BOOT_NAMESPACES.iter().map(|n| format!("'{n}'")).collect();
+        format!("SELECT name, key, value FROM state WHERE name IN ({}) OR (name >= 'opencode.window.' AND name < 'opencode.window/')", names.join(", "))
+    })
+}
+
+/// A window's `state` namespace (Desktop's `windowStorage`, `persistence/storage.ts:366-370`).
+pub fn window_namespace(window_id: &str) -> String {
+    let safe: String = window_id.chars().map(|c| if c.is_ascii_alphanumeric() || matches!(c, '.' | '_' | '-') { c } else { '-' }).collect();
+    format!("opencode.window.{}.dat", if safe.is_empty() { "browser" } else { &safe })
+}
+
+/// The document a window's draft for tab `tab_key` (its encoded `TabKey`) is kept under.
+pub fn draft_document(window_id: &str, tab_key: &str) -> String {
+    format!("{}:draft:{tab_key}", window_namespace(window_id))
+}
+
+/// A plugin's own `state` namespace (Desktop's `plugin/storage.ts:31`).
+pub fn plugin_namespace(plugin_id: &str) -> String {
+    format!("plugin.{plugin_id}")
+}
+
+/// The sent-prompt history document (normal and shell lists).
+pub const PROMPT_HISTORY_DOCUMENT: &str = "opencode.global.dat:prompt-history.v1";
+
+pub(crate) use outbox::OutboxOp;
+
+/// What the stores send the storage thread (or the web backend).
+pub(crate) enum Cmd {
+    State { name: String, key: String, value: Option<Arc<str>> },
+    ClearState { name: String },
+    /// `rev`: the draft journal's revision of this text (0 for a document it doesn't record).
+    Doc {
+        key: String,
+        value: Option<Arc<str>>,
+        #[cfg(not(target_arch = "wasm32"))]
+        rev: u64,
+    },
+    Blob { id: String, data: Arc<[u8]> },
+    Window { id: String, frame: Option<WindowFrame> },
+    PluginRecord { id: String, record: PluginRecord, done: Option<Done> },
+    Outbox { op: OutboxOp, done: Option<Done> },
+    LoadState { names: Vec<String>, done: Option<Loaded> },
+    LoadDocs { keys: Vec<String>, done: Option<Loaded> },
+    LoadOutbox { done: Option<Loaded> },
+    GetBlob { id: String, done: Box<dyn FnOnce(Option<Vec<u8>>) + Send> },
+    Preview { server: String, session: String, value: Option<(i64, Arc<[u8]>)> },
+    GetPreview { server: String, session: String, done: PreviewRead },
+    Cache { key: String, value: Option<(i64, Arc<[u8]>)> },
+    GetCache { key: String, version: i64, done: Box<dyn FnOnce(Option<Vec<u8>>) + Send> },
+    /// Commit the state, document and window rows set so far at the storage thread's next turn.
+    CommitSoon,
+}
+
+pub(crate) const BUFFER_STATE: u8 = 1;
+pub(crate) const BUFFER_DOCS: u8 = 2;
+pub(crate) const BUFFER_WINDOWS: u8 = 4;
+pub(crate) const BUFFER_PREVIEWS: u8 = 8;
+pub(crate) const BUFFER_CACHES: u8 = 16;
+
+impl Cmd {
+    /// The write-behind buffer that coalesces this write (`BUFFER_*`), if any: while that buffer's
+    /// timer is armed the write waits for it and needs no wake of its own.
+    #[cfg_attr(target_arch = "wasm32", allow(dead_code))]
+    pub(crate) fn buffer(&self) -> u8 {
+        match self {
+            Cmd::State { .. } => BUFFER_STATE,
+            Cmd::Doc { .. } => BUFFER_DOCS,
+            Cmd::Window { .. } => BUFFER_WINDOWS,
+            Cmd::Preview { .. } => BUFFER_PREVIEWS,
+            Cmd::Cache { .. } => BUFFER_CACHES,
+            _ => 0,
+        }
+    }
+}
+
+/// The process's storage. Clone it freely: every clone shares one cache and one writer.
+#[derive(Clone)]
+pub struct Storage {
+    inner: Arc<Inner>,
+}
+
+pub(crate) struct Inner {
+    pub(crate) cache: Arc<Mutex<cache::Cache>>,
+    pub(crate) backend: Backend,
+}
+
+impl Storage {
+    /// Storage that keeps everything in memory for this run: fixtures, tests, unattended runs.
+    pub fn memory() -> Storage {
+        let cache = Arc::new(Mutex::new(cache::Cache { complete: true, outbox: cache::OutboxCache::Loaded(Default::default()), ..Default::default() }));
+        Storage { inner: Arc::new(Inner { backend: Backend::memory(), cache }) }
+    }
+
+    pub(crate) fn from_parts(cache: Arc<Mutex<cache::Cache>>, backend: Backend) -> Storage {
+        Storage { inner: Arc::new(Inner { cache, backend }) }
+    }
+
+    pub fn state(&self) -> StateStore<'_> {
+        StateStore { storage: self }
+    }
+
+    pub fn documents(&self) -> DocumentStore<'_> {
+        DocumentStore { storage: self }
+    }
+
+    pub fn windows(&self) -> WindowStore<'_> {
+        WindowStore { storage: self }
+    }
+
+    pub fn plugins(&self) -> PluginStore<'_> {
+        PluginStore { storage: self }
+    }
+
+    pub fn outbox(&self) -> OutboxStore<'_> {
+        OutboxStore { storage: self }
+    }
+
+    pub fn previews(&self) -> PreviewStore<'_> {
+        PreviewStore { storage: self }
+    }
+
+    pub fn caches(&self) -> CacheStore<'_> {
+        CacheStore { storage: self }
+    }
+
+    /// Lands every queued row and waits up to `deadline` for it. Call on window hide, close,
+    /// app quit, session end and update restart. Nothing queued: returns at once, touching nothing.
+    pub fn flush(&self, reason: FlushReason, deadline: std::time::Duration) -> FlushReport {
+        self.inner.backend.flush(reason, deadline)
+    }
+
+    /// The kill-safe tier: the state, document and window rows set so far are committed to the
+    /// WAL at the storage thread's next turn, rather than when their write-behind timer fires.
+    /// Calls made before that turn share one commit. The commit hands the rows to the operating
+    /// system without a sync, so they survive the process being killed at any moment after it;
+    /// a power cut can still lose what came after the last synced checkpoint. For what the user
+    /// just did: a keystroke's draft (once per frame), a tab, panel or window change.
+    pub fn commit_soon(&self) {
+        self.send(Cmd::CommitSoon);
+    }
+
+    /// The first frame is on screen: the work that waited for it (removing imported files, the
+    /// first-run seed from Desktop's database, the blob sweep's clock) starts on the storage
+    /// thread. `done` runs there once a seed put new rows in memory.
+    pub fn first_frame_presented(&self, done: Option<Loaded>) {
+        self.inner.backend.first_frame(done);
+    }
+
+    /// Flushes and stops the writer. The database closes; later writes stay in memory only.
+    pub fn close(&self) -> FlushReport {
+        self.inner.backend.close()
+    }
+
+    pub(crate) fn cache(&self) -> MutexGuard<'_, cache::Cache> {
+        self.inner.cache.lock().unwrap_or_else(std::sync::PoisonError::into_inner)
+    }
+
+    pub(crate) fn send(&self, cmd: Cmd) {
+        self.inner.backend.send(cmd);
+    }
+}
+
+/// A storage-thread operation executed against the host's [`Storage`] instance (now when open,
+/// or queued until storage finishes opening).
+pub type StorageOp = Box<dyn FnOnce(&Storage) + Send>;
+
+static RUNNER: std::sync::OnceLock<fn(StorageOp)> = std::sync::OnceLock::new();
+
+/// Registers the host's process-wide [`Storage`] runner. Call once during startup before feature
+/// crates queue direct storage operations; subsequent calls are ignored.
+pub fn configure_runner(run: fn(StorageOp)) {
+    RUNNER.get_or_init(|| run);
+}
+
+/// Runs `op` against the host's [`Storage`] (no-op if [`configure_runner`] was not called).
+pub fn with_storage(op: StorageOp) {
+    if let Some(run) = RUNNER.get() {
+        run(op);
+    }
+}

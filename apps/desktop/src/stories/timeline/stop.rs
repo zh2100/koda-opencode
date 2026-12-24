@@ -1,0 +1,96 @@
+//! The storybook's Stop story (Timeline › Stop): a run streams its answer under Working. S
+//! stops it as the composer's Stop does: on the press Stop's square shrinks into Send's arrow
+//! and Interrupted rises into Working's place, the words already on their way still land, and
+//! a moment later the server ends the step as interrupted.
+
+use rune::Play;
+use serde_json::json;
+
+use crate::App;
+use crate::stories::{Trigger, emit, replay, sid};
+
+pub const KEYS: &[Trigger] = &[replay(open), Trigger { key: 's', label: "Stop (Esc)", run: |s, _| s.stop() }];
+
+/// The reported state: a finished parent with six detached helpers still working.
+pub fn background(s: &mut App) {
+    crate::stories::scenes::open_scene(s);
+    s.finish_stream();
+    s.running.clear();
+    let parent = sid(s);
+    let from = s.session(&parent).cloned().unwrap_or_default();
+    s.sessions.retain(|i| !i.id.starts_with("ses_stop_background_"));
+    for k in 0..6 {
+        let id = format!("ses_stop_background_{k}");
+        s.sessions.push(opencode_kit::model::SessionInfo {
+            id: id.clone(), parent: Some(parent.clone()), title: format!("Background helper {}", k + 1),
+            agent: "general".into(), ..from.clone()
+        });
+        s.running.insert(id);
+    }
+}
+
+const BG_VARIANTS: &[(&str, usize)] = &[("Six helpers", 0), ("Transitions", 1)];
+
+fn add_helper(s: &mut App, parent: &str, k: usize) {
+    let from = s.session(parent).cloned().unwrap_or_default();
+    let id = format!("ses_stop_background_{k}");
+    if !s.sessions.iter().any(|i| i.id == id) {
+        s.sessions.push(opencode_kit::model::SessionInfo {
+            id: id.clone(),
+            parent: Some(parent.to_owned()),
+            title: format!("Background helper {}", k + 1),
+            agent: "general".into(),
+            ..from
+        });
+    }
+    s.running.insert(id);
+}
+
+fn bg_open(s: &mut App, tx: &mut Play<App>) {
+    if *s.fixture_run.variant == 0 {
+        background(s);
+        return;
+    }
+    crate::stories::scenes::open_scene(s);
+    s.finish_stream();
+    s.running.clear();
+    s.sessions.retain(|i| !i.id.starts_with("ses_stop_background_"));
+    let parent = sid(s);
+    add_helper(s, &parent, 0);
+    let p1 = parent.clone();
+    tx.after(0.8, move |s, tx| { tx.animated(); add_helper(s, &p1, 1); });
+    let p2 = parent.clone();
+    tx.after(1.6, move |s, tx| {
+        tx.animated();
+        let data = json!({ "info": { "id": "sh_story_1", "status": "running", "command": "cargo test", "metadata": { "sessionID": p2 }, "time": { "started": 1000 } } });
+        crate::subagents::shells::event(s, "shell.created", &data);
+    });
+    tx.after(2.4, |s, tx| { tx.animated(); s.running.remove("ses_stop_background_1"); });
+    tx.after(3.2, |s, tx| { tx.animated(); s.running.remove("ses_stop_background_0"); });
+}
+
+const BACKGROUND: &[Trigger] = &[replay(bg_open)];
+
+const REPLY: &str = "msg_zzzzstorystop";
+
+fn open(s: &mut App, tx: &mut Play<App>) {
+    s.finish_stream();
+    let id = sid(s);
+    s.running.insert(id.clone());
+    s.composer.focused = true;
+    emit(s, "session.execution.started", json!({ "assistantMessageID": REPLY }), tx);
+    emit(s, "session.step.started", json!({ "assistantMessageID": REPLY, "agent": "build", "model": { "id": "claude-opus-5-5", "providerID": "anthropic" } }), tx);
+    emit(s, "session.text.started", json!({ "assistantMessageID": REPLY, "ordinal": 0 }), tx);
+    let words = "Reading the reconnect loop first, then the backoff it sleeps on, then the tests that wait on real timers and how long each of them takes to run on a busy machine.";
+    for (k, w) in words.split_inclusive(' ').enumerate() {
+        s.schedule(*s.clock + 0.2 + k as f64 * 0.12, "session.text.delta", json!({ "sessionID": id, "assistantMessageID": REPLY, "ordinal": 0, "delta": w }));
+    }
+    s.wake_at_playback();
+}
+
+rune_register::register!(crate::stories::STORY_LIST: crate::stories::Story = [
+    crate::stories::Story::session("Timeline/Stop", KEYS),
+    crate::stories::Story::session("Composer/Background helpers", BACKGROUND).variants(BG_VARIANTS),
+]);
+
+rune_register::register!(crate::stories::scenes::SCENE_LIST: crate::stories::scenes::Scene = [("stop-background", background)]);

@@ -1,0 +1,2822 @@
+name: OpenCode (Rune) Release
+
+# Builds, signs, notarizes, and publishes OpenCode (Rune) (apps/desktop) to
+# https://anoma.ly/release (docs/releasing.md), split the way Hex's and OpenCode's releases are:
+#
+# - build and verify jobs run repository code with no environment, secrets, or id-token, and
+#   produce unsigned files.
+# - sign and publish jobs run in the `release` environment (deployment branch: dev only), check
+#   out only /.github/release/ at github.sha, run only those scripts and SHA-pinned actions, and
+#   treat artifacts strictly as SHA-256-verified data. Their secrets come from AWS Secrets Manager
+#   through GitHub OIDC (role github/opencode-rune-release, anomalyco/secrets), step-scoped: the
+#   AWS session is only a step output of configure-aws-credentials, passed to the one step that
+#   reads secrets (.github/release/with-secrets.sh). The environment holds only non-secret
+#   variables (AZURE_*, APPLE_NOTARY_KEY_ID, APPLE_NOTARY_ISSUER_ID).
+# - every artifact carries a SHA256SUMS whose digest the job that made it reports as an output;
+#   every job that downloads it checks that digest (.github/release/verify-artifacts.sh).
+#
+# This file and .github/release/ are the security boundary for releases; changing .github/ needs
+# Dax (.github/CODEOWNERS and the `release boundary (.github needs Dax)` ruleset). The release
+# service authorizes publish jobs by their OIDC token: anomalyco/opencode-rune, this file,
+# refs/heads/dev, environment release (anomalyco/release registry/opencode.json for desktop and
+# registry/opencode-rune.json for browser-engine).
+#
+# Scheduled dev checks follow the official desktop's six-hour cadence. Only plan runs when
+# no app or engine files changed and the live browser-engine index already serves this commit's
+# engines. Each desktop or engine publish replaces the whole channel in one request.
+# - workflow_dispatch from dev builds now, whatever changed: check (build, sign, verify desktop
+#   and browser engines; publish nothing), dev, or engine (browser engines only; refuses if this
+#   commit's version is already complete in the live index).
+# - dev is the only desktop channel; there is no stable. Every dev release, once it is on the
+#   release service, is tagged v0.0.0-dev-<n> and mirrored byte for byte to a GitHub release
+#   marked latest. Tags start nothing.
+#
+# A run always releases the commit it runs on (github.sha): there is no ref input, every job
+# checks out github.sha, and the plan fails unless that is the commit it checked out on dev.
+
+on:
+  schedule:
+    - cron: "17 */6 * * *"
+  workflow_dispatch:
+    inputs:
+      channel:
+        description: Run from dev. check (build and verify), dev (desktop), engine (browser engines), or office-engine (office engines)
+        type: choice
+        options: [check, dev, engine, office-engine]
+        default: check
+
+run-name: >-
+  ${{ (github.event_name == 'schedule' || inputs.channel == 'dev') && 'dev: full desktop matrix'
+  || inputs.channel == 'engine' && 'browser engine release'
+  || inputs.channel == 'office-engine' && 'office engine release'
+  || 'check: full desktop matrix' }}
+
+permissions:
+  contents: read
+
+# Finish the active release; only the newest pending run per channel waits.
+concurrency:
+  group: opencode-rune-${{ inputs.channel || 'dev' }}
+  cancel-in-progress: false
+
+defaults:
+  run:
+    shell: bash
+
+env:
+  SEER_TEAM_ID: 5NZ4Q7NXJ4
+  # A release build starts from the cache, not from an earlier build of its own: incremental
+  # state only makes CI's build slower and its cache larger.
+  CARGO_INCREMENTAL: "0"
+
+jobs:
+  plan:
+    if: github.ref == 'refs/heads/dev'
+    runs-on: blacksmith-2vcpu-ubuntu-2404
+    permissions:
+      contents: read
+      actions: read
+    outputs:
+      channel: ${{ steps.plan.outputs.channel }}
+      service: ${{ steps.plan.outputs.service }}
+      tag: ${{ steps.plan.outputs.tag }}
+      notes-url: ${{ steps.plan.outputs.notes-url }}
+      release-channel: ${{ steps.plan.outputs.release-channel }}
+      release-version: ${{ steps.plan.outputs.release-version }}
+      build-desktop: ${{ steps.plan.outputs.build-desktop }}
+      cef-version: ${{ steps.plan.outputs.cef-version }}
+      engine-version: ${{ steps.plan.outputs.engine-version }}
+      engine-release-version: ${{ steps.plan.outputs.engine-release-version }}
+      build-cef: ${{ steps.plan.outputs.build-cef }}
+      build-wrapper: ${{ steps.plan.outputs.build-wrapper }}
+      build-engine: ${{ steps.plan.outputs.build-engine }}
+      linux-x64-sha256: ${{ steps.plan.outputs.linux-x64-sha256 }}
+      linux-arm64-sha256: ${{ steps.plan.outputs.linux-arm64-sha256 }}
+      cef-linux-x64-sha256: ${{ steps.plan.outputs.cef-linux-x64-sha256 }}
+      cef-linux-arm64-sha256: ${{ steps.plan.outputs.cef-linux-arm64-sha256 }}
+      office-version: ${{ steps.plan.outputs.office-version }}
+      office-release-version: ${{ steps.plan.outputs.office-release-version }}
+      build-office-engine: ${{ steps.plan.outputs.build-office-engine }}
+      office-linux-x64-sha256: ${{ steps.plan.outputs.office-linux-x64-sha256 }}
+      office-linux-arm64-sha256: ${{ steps.plan.outputs.office-linux-arm64-sha256 }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          ref: ${{ github.sha }}
+          sparse-checkout: |
+            /.github/release/
+            /apps/browser-engine/Cargo.lock
+            /crates/browser-pane/src/installer.rs
+            /apps/office-engine/Cargo.lock
+            /features/office/src/engine/installer.rs
+          sparse-checkout-cone-mode: false
+          persist-credentials: false
+      - id: plan
+        run: SHA=$(git rev-parse HEAD) bash .github/release/opencode-rune-plan.sh
+        env:
+          EVENT: ${{ github.event_name }}
+          REF_NAME: ${{ github.ref_name }}
+          CHANNEL: ${{ github.event_name == 'workflow_dispatch' && inputs.channel || 'dev' }}
+          GH_TOKEN: ${{ github.token }}
+
+  # Which signing values the release environment holds, read on Linux, so a Windows or macOS
+  # runner is booked only to sign. Every desktop or engine channel requires both. The Apple
+  # certificate and notary key aren't here: they're read from AWS in the signing step itself,
+  # which fails if either is empty.
+  credentials:
+    needs: plan
+    if: ${{ needs.plan.outputs.build-desktop == 'true' || needs.plan.outputs.build-engine == 'true' || needs.plan.outputs.build-office-engine == 'true' }}
+    runs-on: blacksmith-2vcpu-ubuntu-2404
+    timeout-minutes: 5
+    environment: release
+    steps:
+      - id: check
+        env:
+          AZURE_CLIENT_ID: ${{ vars.AZURE_CLIENT_ID }}
+          AZURE_TENANT_ID: ${{ vars.AZURE_TENANT_ID }}
+          AZURE_SUBSCRIPTION_ID: ${{ vars.AZURE_SUBSCRIPTION_ID }}
+          AZURE_TRUSTED_SIGNING_ENDPOINT: ${{ vars.AZURE_TRUSTED_SIGNING_ENDPOINT }}
+          AZURE_TRUSTED_SIGNING_ACCOUNT_NAME: ${{ vars.AZURE_TRUSTED_SIGNING_ACCOUNT_NAME }}
+          AZURE_TRUSTED_SIGNING_CERTIFICATE_PROFILE: ${{ vars.AZURE_TRUSTED_SIGNING_CERTIFICATE_PROFILE }}
+          APPLE_NOTARY_KEY_ID: ${{ vars.APPLE_NOTARY_KEY_ID }}
+          APPLE_NOTARY_ISSUER_ID: ${{ vars.APPLE_NOTARY_ISSUER_ID }}
+        run: |
+          missing() { for name in "$@"; do [ -n "$(printenv "$name")" ] || printf ' %s' "$name"; done; }
+          azure=$(missing AZURE_CLIENT_ID AZURE_TENANT_ID AZURE_SUBSCRIPTION_ID AZURE_TRUSTED_SIGNING_ENDPOINT AZURE_TRUSTED_SIGNING_ACCOUNT_NAME AZURE_TRUSTED_SIGNING_CERTIFICATE_PROFILE)
+          apple=$(missing APPLE_NOTARY_KEY_ID APPLE_NOTARY_ISSUER_ID)
+          if [ -n "$azure$apple" ]; then
+            echo "::error::Desktop releases need signed Windows and macOS builds; the release environment lacks:$azure$apple."
+            exit 1
+          fi
+
+  # ---- Build: repository code; no environment, secrets, or id-token ----------
+
+  build-macos:
+    needs: [plan, credentials]
+    if: ${{ needs.plan.outputs.build-desktop == 'true' }}
+    strategy: &mac-strategy
+      matrix:
+        include:
+          - { arch: arm64, host: blacksmith-6vcpu-macos-26 }
+          - { arch: x64, host: macos-26-intel }
+    # Cross-build x86_64-apple-darwin on fast Apple Silicon (like build-windows cross-builds arm64);
+    # verify-macos still runs on matrix.host (macos-26-intel for x64) for real native verification.
+    runs-on: blacksmith-6vcpu-macos-26
+    timeout-minutes: 120
+    env:
+      OPENCODE_RUNE_VERSION: ${{ needs.plan.outputs.release-version }}
+      OPENCODE_RUNE_BUILD_CHANNEL: ${{ needs.plan.outputs.release-channel }}
+      OPENCODE_RUNE_TARGET: ${{ matrix.arch == 'x64' && 'x86_64-apple-darwin' || 'aarch64-apple-darwin' }}
+      OPENCODE_RUNE_PROFILE: release-thin
+    outputs: &arch-digests
+      digest-x64: ${{ steps.digest.outputs.digest-x64 }}
+      digest-arm64: ${{ steps.digest.outputs.digest-arm64 }}
+    steps:
+      - &build-checkout
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          ref: ${{ github.sha }}
+          persist-credentials: false
+      # rust-toolchain.toml picks the toolchain; x64 cross-builds on the arm64 runner.
+      - name: Rust toolchain
+        run: |
+          rustup toolchain install
+          [ "${{ matrix.arch }}" = arm64 ] || rustup target add x86_64-apple-darwin
+      - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
+        with:
+          key: macos-${{ matrix.arch }}-${{ env.OPENCODE_RUNE_PROFILE }}
+          save-if: ${{ github.ref == 'refs/heads/dev' }}
+      # The terminal's libghostty-vt, and the Zig that builds it, live outside target/.
+      - uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: ~/.cache/seer/ghostty-vt
+          key: ghostty-vt-macos-${{ matrix.arch }}-${{ hashFiles('crates/terminal/build.rs', 'crates/terminal/build_support.rs') }}
+      - id: zig
+        name: Zig version
+        run: |
+          version=$(sed -n 's/^pub const ZIG_VERSION: &str = "\(.*\)";$/\1/p' crates/terminal/build_support.rs)
+          [[ "$version" =~ ^[0-9]+\.[0-9]+\.[0-9]+$ ]] || { echo "::error::Could not read ZIG_VERSION from crates/terminal/build_support.rs." >&2; exit 1; }
+          echo "version=$version" >> "$GITHUB_OUTPUT"
+      # The Zig toolchain on its own, keyed on its version alone: ghostty-vt's key follows
+      # build.rs and build_support.rs, so without this every change there downloads Zig again.
+      - uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: ~/.cache/seer/ghostty-vt/zig-*-${{ steps.zig.outputs.version }}
+          key: zig-${{ runner.os }}-${{ runner.arch }}-${{ steps.zig.outputs.version }}
+      - name: Install NASM for the x86 video decoder
+        if: matrix.arch == 'x64'
+        run: brew install nasm
+      - name: Build OpenCode (Rune).app
+        run: |
+          apps/desktop/scripts/set-crate-version.sh "$PWD" "$OPENCODE_RUNE_VERSION"
+          mkdir -p "$RUNNER_TEMP/app" "$RUNNER_TEMP/macos"
+          apps/desktop/scripts/build-app.sh "$RUNNER_TEMP/app"
+          if [ "${{ matrix.arch }}" = arm64 ]; then
+            OPENCODE_RUNE_SMOKE_HEADLESS=1 apps/desktop/scripts/smoke-app.sh "$RUNNER_TEMP/app/OpenCode (Rune).app"
+          fi
+          /usr/bin/ditto -c -k --sequesterRsrc --keepParent "$RUNNER_TEMP/app/OpenCode (Rune).app" "$RUNNER_TEMP/macos/OpenCode-Rune.app.zip"
+      - id: upload
+        uses: ./.github/release/upload
+        with:
+          name: build-opencode-rune-macos-${{ matrix.arch }}
+          path: ${{ runner.temp }}/macos
+          retention-days: "7"
+      - &report-digest
+        id: digest
+        run: echo "digest-${{ matrix.arch }}=${{ steps.upload.outputs.digest }}" >> "$GITHUB_OUTPUT"
+
+  build-linux:
+    needs: [plan, credentials, build-cef-linux, build-engine-linux, build-office-linux]
+    if: >-
+      ${{ !cancelled()
+      && needs.plan.outputs.build-desktop == 'true'
+      && needs.credentials.result == 'success'
+      && (needs.plan.outputs.build-cef != 'true' || needs.build-cef-linux.result == 'success')
+      && (needs.plan.outputs.build-wrapper != 'true' || needs.build-engine-linux.result == 'success')
+      && (needs.plan.outputs.build-office-engine != 'true' || needs.build-office-linux.result == 'success') }}
+    strategy:
+      matrix:
+        include:
+          - { arch: x64, host: blacksmith-4vcpu-ubuntu-2404 }
+          - { arch: arm64, host: blacksmith-4vcpu-ubuntu-2404-arm }
+    runs-on: ${{ matrix.host }}
+    timeout-minutes: 120
+    env:
+      OPENCODE_RUNE_VERSION: ${{ needs.plan.outputs.release-version }}
+      OPENCODE_RUNE_BUILD_CHANNEL: ${{ needs.plan.outputs.release-channel }}
+    outputs:
+      digest-x64: ${{ steps.digest.outputs.digest-x64 }}
+      digest-arm64: ${{ steps.digest.outputs.digest-arm64 }}
+      linux-x64-engine-sha256: ${{ steps.engine-trust.outputs.linux-x64-engine-sha256 }}
+      linux-arm64-engine-sha256: ${{ steps.engine-trust.outputs.linux-arm64-engine-sha256 }}
+      linux-x64-cef-sha256: ${{ steps.engine-trust.outputs.linux-x64-cef-sha256 }}
+      linux-arm64-cef-sha256: ${{ steps.engine-trust.outputs.linux-arm64-cef-sha256 }}
+      linux-x64-office-sha256: ${{ steps.office-trust.outputs.linux-x64-office-sha256 }}
+      linux-arm64-office-sha256: ${{ steps.office-trust.outputs.linux-arm64-office-sha256 }}
+    steps:
+      - *build-checkout
+      - name: Install native build and packaging dependencies
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y --no-install-recommends clang cmake pkg-config nasm libfontconfig1-dev libxkbcommon-dev libwayland-dev libx11-dev libxcb1-dev libdbus-1-dev libudev-dev libssl-dev rpm squashfs-tools
+      - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
+        with:
+          key: linux-${{ matrix.arch }}
+          save-if: ${{ github.ref == 'refs/heads/dev' }}
+      - uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: ~/.cache/seer/ghostty-vt
+          key: ghostty-vt-linux-${{ matrix.arch }}-${{ hashFiles('crates/terminal/build.rs', 'crates/terminal/build_support.rs') }}
+      - id: zig
+        name: Zig version
+        run: |
+          version=$(sed -n 's/^pub const ZIG_VERSION: &str = "\(.*\)";$/\1/p' crates/terminal/build_support.rs)
+          [[ "$version" =~ ^[0-9]+\.[0-9]+\.[0-9]+$ ]] || { echo "::error::Could not read ZIG_VERSION from crates/terminal/build_support.rs." >&2; exit 1; }
+          echo "version=$version" >> "$GITHUB_OUTPUT"
+      # The Zig toolchain on its own, keyed on its version alone: ghostty-vt's key follows
+      # build.rs and build_support.rs, so without this every change there downloads Zig again.
+      - uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: ~/.cache/seer/ghostty-vt/zig-*-${{ steps.zig.outputs.version }}
+          key: zig-${{ runner.os }}-${{ runner.arch }}-${{ steps.zig.outputs.version }}
+      - id: engine-trust
+        name: Resolve Linux ${{ matrix.arch }} browser engine and CEF sha256 pins
+        env:
+          PINNED_SHA256: ${{ needs.plan.outputs.build-wrapper == 'true' && needs.build-engine-linux.outputs[format('sha256-{0}', matrix.arch)] || needs.plan.outputs[format('linux-{0}-sha256', matrix.arch)] }}
+          PINNED_CEF_SHA256: ${{ needs.plan.outputs.build-cef == 'true' && needs.build-cef-linux.outputs[format('sha256-{0}', matrix.arch)] || needs.plan.outputs[format('cef-linux-{0}-sha256', matrix.arch)] }}
+        run: |
+          [[ "$PINNED_SHA256" =~ ^[0-9a-f]{64}$ ]] || { echo "::error::Invalid Linux ${{ matrix.arch }} browser engine sha256 '$PINNED_SHA256'." >&2; exit 1; }
+          if [ -n "$PINNED_CEF_SHA256" ]; then
+            [[ "$PINNED_CEF_SHA256" =~ ^[0-9a-f]{64}$ ]] || { echo "::error::Invalid Linux ${{ matrix.arch }} CEF sha256 '$PINNED_CEF_SHA256'." >&2; exit 1; }
+          fi
+          echo "linux-${{ matrix.arch }}-engine-sha256=$PINNED_SHA256" >> "$GITHUB_OUTPUT"
+          echo "linux-${{ matrix.arch }}-cef-sha256=$PINNED_CEF_SHA256" >> "$GITHUB_OUTPUT"
+      - id: office-trust
+        name: Resolve Linux ${{ matrix.arch }} office engine sha256 pin
+        env:
+          PINNED_SHA256: ${{ needs.plan.outputs.build-office-engine == 'true' && needs.build-office-linux.outputs[format('sha256-{0}', matrix.arch)] || needs.plan.outputs[format('office-linux-{0}-sha256', matrix.arch)] }}
+        run: |
+          [[ "$PINNED_SHA256" =~ ^[0-9a-f]{64}$ ]] || { echo "::error::Invalid Linux ${{ matrix.arch }} office engine sha256 '$PINNED_SHA256'." >&2; exit 1; }
+          echo "linux-${{ matrix.arch }}-office-sha256=$PINNED_SHA256" >> "$GITHUB_OUTPUT"
+      - name: Build and package desktop
+        env:
+          LINUX_ENGINE_SHA256: ${{ steps.engine-trust.outputs[format('linux-{0}-engine-sha256', matrix.arch)] }}
+          LINUX_CEF_SHA256: ${{ steps.engine-trust.outputs[format('linux-{0}-cef-sha256', matrix.arch)] }}
+          LINUX_OFFICE_SHA256: ${{ steps.office-trust.outputs[format('linux-{0}-office-sha256', matrix.arch)] }}
+        run: |
+          export OPENCODE_BROWSER_ENGINE_TRUST="sha256:$LINUX_ENGINE_SHA256"
+          if [ -n "$LINUX_CEF_SHA256" ]; then
+            export OPENCODE_BROWSER_CEF_TRUST="sha256:$LINUX_CEF_SHA256"
+          fi
+          export OPENCODE_OFFICE_ENGINE_TRUST="sha256:$LINUX_OFFICE_SHA256"
+          apps/desktop/scripts/set-crate-version.sh "$PWD" "$OPENCODE_RUNE_VERSION"
+          cargo build --locked -p opencode-desktop --profile release-quick
+          bash apps/desktop/scripts/package-linux.sh target/release-quick/opencode-desktop "$RUNNER_TEMP/linux"
+      - id: upload
+        uses: ./.github/release/upload
+        with:
+          name: build-opencode-rune-linux-${{ matrix.arch }}
+          path: ${{ runner.temp }}/linux
+          retention-days: "7"
+      - *report-digest
+
+  build-windows:
+    needs: [plan, credentials]
+    if: ${{ needs.plan.outputs.build-desktop == 'true' }}
+    strategy:
+      fail-fast: false
+      matrix:
+        arch: [x64, arm64]
+    runs-on: blacksmith-16vcpu-windows-2025
+    timeout-minutes: 120
+    env:
+      OPENCODE_RUNE_VERSION: ${{ needs.plan.outputs.release-version }}
+      OPENCODE_RUNE_BUILD_CHANNEL: ${{ needs.plan.outputs.release-channel }}
+    # One output per arch: a matrix job's outputs are shared by its legs.
+    outputs:
+      digest-x64: ${{ steps.digest.outputs.digest-x64 }}
+      digest-arm64: ${{ steps.digest.outputs.digest-arm64 }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          ref: ${{ github.sha }}
+          persist-credentials: false
+      # rust-toolchain.toml picks the toolchain; arm64 cross-builds on the x64 runner.
+      - name: Rust toolchain
+        run: |
+          rustup toolchain install
+          [ "${{ matrix.arch }}" = x64 ] || rustup target add aarch64-pc-windows-msvc
+      - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
+        with:
+          key: windows-${{ matrix.arch }}
+          save-if: ${{ github.ref == 'refs/heads/dev' }}
+      # The terminal's libghostty-vt, and the Zig that builds it, live outside target/.
+      - uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: ~/AppData/Local/seer/ghostty-vt
+          key: ghostty-vt-windows-${{ matrix.arch }}-${{ hashFiles('crates/terminal/build.rs', 'crates/terminal/build_support.rs') }}
+      - id: zig
+        name: Zig version
+        run: |
+          version=$(sed -n 's/^pub const ZIG_VERSION: &str = "\(.*\)";$/\1/p' crates/terminal/build_support.rs)
+          [[ "$version" =~ ^[0-9]+\.[0-9]+\.[0-9]+$ ]] || { echo "::error::Could not read ZIG_VERSION from crates/terminal/build_support.rs." >&2; exit 1; }
+          echo "version=$version" >> "$GITHUB_OUTPUT"
+      # The Zig toolchain on its own, keyed on its version alone: ghostty-vt's key follows
+      # build.rs and build_support.rs, so without this every change there downloads Zig again.
+      - uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: ~/AppData/Local/seer/ghostty-vt/zig-*-${{ steps.zig.outputs.version }}
+          key: zig-${{ runner.os }}-${{ runner.arch }}-${{ steps.zig.outputs.version }}
+      - name: Build the setup and the update archives
+        shell: pwsh
+        run: apps/installer/scripts/package.ps1 -Out "$env:RUNNER_TEMP/windows" -Arch ${{ matrix.arch }}
+      - id: upload
+        uses: ./.github/release/upload
+        with:
+          name: build-opencode-rune-windows-${{ matrix.arch }}
+          path: ${{ runner.temp }}/windows
+          retention-days: "7"
+      - id: digest
+        run: echo "digest-${{ matrix.arch }}=${{ steps.upload.outputs.digest }}" >> "$GITHUB_OUTPUT"
+
+  # The setup around the install folder sign-windows signed, so it installs the same signed files
+  # the updater downloads. Repository code: a build, after the signing job (as OpenCode's
+  # build-desktop-windows-installer); sign-windows-setup signs the setup next.
+  package-windows:
+    needs: [plan, sign-windows]
+    if: ${{ !cancelled() && needs.sign-windows.result == 'success' }}
+    strategy:
+      fail-fast: false
+      matrix:
+        arch: [x64, arm64]
+    runs-on: blacksmith-8vcpu-windows-2025
+    timeout-minutes: 60
+    env:
+      OPENCODE_RUNE_VERSION: ${{ needs.plan.outputs.release-version }}
+      OPENCODE_RUNE_BUILD_CHANNEL: ${{ needs.plan.outputs.release-channel }}
+    outputs:
+      digest-x64: ${{ steps.digest.outputs.digest-x64 }}
+      digest-arm64: ${{ steps.digest.outputs.digest-arm64 }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          ref: ${{ github.sha }}
+          persist-credentials: false
+      - name: Rust toolchain
+        run: |
+          rustup toolchain install
+          [ "${{ matrix.arch }}" = x64 ] || rustup target add aarch64-pc-windows-msvc
+      # No cache: the setup and its few dependencies build in less time than a cache takes to
+      # restore and save, and the app's caches keep the repository's 10 GB.
+      - uses: ./.github/release/download
+        with:
+          pattern: sign-opencode-rune-windows-app
+          digests: sign-opencode-rune-windows-app=${{ needs.sign-windows.outputs.digest }}
+      - name: Build the setup around the signed tar.zst
+        shell: pwsh
+        run: |
+          $archive = "$env:RUNNER_TEMP/in/sign-opencode-rune-windows-app/OpenCode-Rune-$env:OPENCODE_RUNE_VERSION-windows-${{ matrix.arch }}.tar.zst"
+          apps/installer/scripts/package.ps1 -Out "$env:RUNNER_TEMP/setup" -Arch ${{ matrix.arch }} -Payload $archive
+      # Not build-opencode-rune-windows-*: that pattern names the unsigned builds.
+      - id: upload
+        uses: ./.github/release/upload
+        with:
+          name: setup-opencode-rune-windows-${{ matrix.arch }}
+          path: ${{ runner.temp }}/setup
+          retention-days: "7"
+      - id: digest
+        run: echo "digest-${{ matrix.arch }}=${{ steps.upload.outputs.digest }}" >> "$GITHUB_OUTPUT"
+
+  # ---- Sign: release environment; only .github/release/ is checked out -------
+
+  # Authenticode-signs opencode-desktop.exe and every program and library of the install folders
+  # through Azure Artifact Signing, as OpenCode's and Hex's
+  # release workflows do (GitHub OIDC into the release environment's AZURE_* values), then zips the
+  # signed folders: the updater's windows-<arch> targets, which it checks against
+  # updater::windows::EXPECTED_PUBLISHER. package-windows builds the setups around those zips and
+  # sign-windows-setup signs them.
+  sign-windows:
+    needs: [plan, build-windows]
+    runs-on: blacksmith-4vcpu-windows-2025
+    timeout-minutes: 30
+    environment: release
+    permissions:
+      contents: read
+      id-token: write
+    env: &windows-sign-env
+      CHANNEL: ${{ needs.plan.outputs.channel }}
+      VERSION: ${{ needs.plan.outputs.release-version }}
+      ARCHES: x64 arm64
+      AZURE_CLIENT_ID: ${{ vars.AZURE_CLIENT_ID }}
+      AZURE_TENANT_ID: ${{ vars.AZURE_TENANT_ID }}
+      AZURE_SUBSCRIPTION_ID: ${{ vars.AZURE_SUBSCRIPTION_ID }}
+      AZURE_TRUSTED_SIGNING_ENDPOINT: ${{ vars.AZURE_TRUSTED_SIGNING_ENDPOINT }}
+      AZURE_TRUSTED_SIGNING_ACCOUNT_NAME: ${{ vars.AZURE_TRUSTED_SIGNING_ACCOUNT_NAME }}
+      AZURE_TRUSTED_SIGNING_CERTIFICATE_PROFILE: ${{ vars.AZURE_TRUSTED_SIGNING_CERTIFICATE_PROFILE }}
+    outputs:
+      digest: ${{ steps.upload.outputs.digest }}
+    steps:
+      - &checkout-release
+        name: Check out the release scripts
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          ref: ${{ github.sha }}
+          sparse-checkout: /.github/release/
+          sparse-checkout-cone-mode: false
+          persist-credentials: false
+      - name: Download the unsigned builds
+        uses: ./.github/release/download
+        with:
+          pattern: build-opencode-rune-windows-*
+          digests: >-
+            build-opencode-rune-windows-x64=${{ needs.build-windows.outputs.digest-x64 }}
+            build-opencode-rune-windows-arm64=${{ needs.build-windows.outputs.digest-arm64 }}
+      - name: Unpack the install folders
+        shell: pwsh
+        run: |
+          foreach ($arch in $env:ARCHES -split ' ') {
+            Expand-Archive -LiteralPath "$env:RUNNER_TEMP/in/build-opencode-rune-windows-$arch/OpenCode-Rune-$env:VERSION-windows-$arch.zip" -DestinationPath "$env:RUNNER_TEMP/work/windows-$arch"
+          }
+      - &azure-login
+        name: Sign in to Azure
+        uses: azure/login@a641126d1b8aa4d1fa005f4f92df94a3a4c4c906 # v3
+        with:
+          client-id: ${{ env.AZURE_CLIENT_ID }}
+          tenant-id: ${{ env.AZURE_TENANT_ID }}
+          subscription-id: ${{ env.AZURE_SUBSCRIPTION_ID }}
+      - &azure-sign
+        name: Sign
+        uses: azure/artifact-signing-action@c7ab2a863ab5f9a846ddb8265964877ef296ee82 # v2
+        with:
+          endpoint: ${{ env.AZURE_TRUSTED_SIGNING_ENDPOINT }}
+          signing-account-name: ${{ env.AZURE_TRUSTED_SIGNING_ACCOUNT_NAME }}
+          certificate-profile-name: ${{ env.AZURE_TRUSTED_SIGNING_CERTIFICATE_PROFILE }}
+          files-folder: ${{ runner.temp }}\work
+          files-folder-filter: exe,dll
+          files-folder-recurse: true
+          file-digest: SHA256
+          timestamp-rfc3161: http://timestamp.acs.microsoft.com
+          timestamp-digest: SHA256
+          description: OpenCode (Rune)
+          description-url: https://github.com/anomalyco/opencode-rune
+          exclude-environment-credential: true
+          exclude-workload-identity-credential: true
+          exclude-managed-identity-credential: true
+          exclude-shared-token-cache-credential: true
+          exclude-visual-studio-credential: true
+          exclude-visual-studio-code-credential: true
+          exclude-azure-cli-credential: false
+          exclude-azure-powershell-credential: true
+          exclude-azure-developer-cli-credential: true
+          exclude-interactive-browser-credential: true
+          # Fetch the signing tools fresh: the Actions cache is shared with build jobs that run
+          # repository code, so a restored entry could be a poisoned module run here.
+          cache-dependencies: false
+      - &azure-verify
+        name: Check the signatures
+        shell: pwsh
+        run: .github/release/opencode-rune-verify-windows.ps1 -Folders "$env:RUNNER_TEMP/work"
+      - name: Archive the signed install folders (.zip and .tar.zst)
+        shell: pwsh
+        run: |
+          $tarExe = Join-Path $env:SystemRoot 'System32\tar.exe'
+          New-Item -ItemType Directory -Force "$env:RUNNER_TEMP/out" | Out-Null
+          foreach ($arch in $env:ARCHES -split ' ') {
+            $dir = "$env:RUNNER_TEMP/work/windows-$arch"
+            $stem = "$env:RUNNER_TEMP/out/OpenCode-Rune-$env:VERSION-windows-$arch"
+            Compress-Archive -Path "$dir/*" -DestinationPath "$stem.zip"
+            $entries = @(Get-ChildItem -LiteralPath $dir | Sort-Object Name | ForEach-Object Name)
+            & $tarExe --format paxr --zstd --options 'zstd:compression-level=19,zstd:threads=0' -cf "$stem.tar.zst" -C $dir -- @entries
+            if ($LASTEXITCODE -ne 0) { throw "Failed to create $stem.tar.zst." }
+          }
+      - id: upload
+        uses: ./.github/release/upload
+        with:
+          name: sign-opencode-rune-windows-app
+          path: ${{ runner.temp }}/out
+
+  sign-windows-setup:
+    needs: [plan, sign-windows, package-windows]
+    if: ${{ !cancelled() && needs.sign-windows.result == 'success' && needs.package-windows.result == 'success' }}
+    runs-on: blacksmith-4vcpu-windows-2025
+    timeout-minutes: 30
+    environment: release
+    permissions:
+      contents: read
+      id-token: write
+    env: *windows-sign-env
+    outputs:
+      digest: ${{ steps.upload.outputs.digest }}
+    steps:
+      - *checkout-release
+      - name: Download the setups
+        uses: ./.github/release/download
+        with:
+          pattern: setup-opencode-rune-windows-*
+          digests: >-
+            setup-opencode-rune-windows-x64=${{ needs.package-windows.outputs.digest-x64 }}
+            setup-opencode-rune-windows-arm64=${{ needs.package-windows.outputs.digest-arm64 }}
+      - name: Download the signed archives
+        uses: ./.github/release/download
+        with:
+          pattern: sign-opencode-rune-windows-app
+          digests: sign-opencode-rune-windows-app=${{ needs.sign-windows.outputs.digest }}
+          folder: app
+      - name: Gather the setups
+        run: |
+          temp=$(cygpath -u "$RUNNER_TEMP")
+          mkdir -p "$temp/work" && cp "$temp"/in/setup-opencode-rune-windows-*/*.exe "$temp/work/"
+      - *azure-login
+      - *azure-sign
+      - *azure-verify
+      - name: Gather the release files
+        run: |
+          temp=$(cygpath -u "$RUNNER_TEMP")
+          mkdir -p "$temp/out" && cp "$temp"/work/*.exe "$temp"/app/sign-opencode-rune-windows-app/*.zip "$temp"/app/sign-opencode-rune-windows-app/*.tar.zst "$temp/out/"
+      - id: upload
+        uses: ./.github/release/upload
+        with:
+          name: sign-opencode-rune-windows
+          path: ${{ runner.temp }}/out
+
+  # Developer ID signing and notarization, whenever this run built macOS; booked only when the
+  # release environment holds the notary IDs (`credentials`).
+  sign-macos:
+    needs: [plan, build-macos]
+    strategy: *mac-strategy
+    runs-on: blacksmith-6vcpu-macos-26
+    timeout-minutes: 90
+    environment: release
+    permissions:
+      contents: read
+      id-token: write
+    env:
+      OPENCODE_RUNE_VERSION: ${{ needs.plan.outputs.release-version }}
+      CHANNEL: ${{ needs.plan.outputs.channel }}
+    outputs: *arch-digests
+    steps:
+      - *checkout-release
+      - name: Download unsigned app
+        uses: ./.github/release/download
+        with:
+          pattern: build-opencode-rune-macos-${{ matrix.arch }}
+          digests: build-opencode-rune-macos-${{ matrix.arch }}=${{ needs.build-macos.outputs[format('digest-{0}', matrix.arch)] }}
+      # AWS credentials only as this action's step outputs (never in the job's environment), for
+      # the one step below that reads the secrets.
+      - id: aws
+        name: Configure AWS credentials
+        uses: aws-actions/configure-aws-credentials@e1253824e5c10ff9df46874f81ed3ec929e19cfd # v6.3.0
+        with:
+          role-to-assume: arn:aws:iam::604439173067:role/github/opencode-rune-release
+          role-session-name: opencode-rune-${{ github.run_id }}
+          role-duration-seconds: 900
+          aws-region: us-east-1
+          output-env-credentials: false
+          output-credentials: true
+      - name: Import the certificate and notary key
+        env:
+          AWS_ACCESS_KEY_ID: ${{ steps.aws.outputs.aws-access-key-id }}
+          AWS_SECRET_ACCESS_KEY: ${{ steps.aws.outputs.aws-secret-access-key }}
+          AWS_SESSION_TOKEN: ${{ steps.aws.outputs.aws-session-token }}
+        run: |
+          bash .github/release/with-secrets.sh \
+            APPLE_SIGNING_CERTIFICATE=shared/APPLE_SIGNING_CERTIFICATE \
+            APPLE_NOTARY_KEY=shared/APPLE_NOTARY_KEY \
+            -- bash .github/release/macos-credentials.sh "$RUNNER_TEMP/credentials"
+      - name: Sign, notarize, and staple
+        run: bash .github/release/opencode-rune-sign-macos.sh "$RUNNER_TEMP/in/build-opencode-rune-macos-${{ matrix.arch }}/OpenCode-Rune.app.zip" "$RUNNER_TEMP/out" "${{ matrix.arch }}"
+        env:
+          SEER_NOTARY_KEY_ID: ${{ vars.APPLE_NOTARY_KEY_ID }}
+          SEER_NOTARY_ISSUER: ${{ vars.APPLE_NOTARY_ISSUER_ID }}
+      - name: Remove the credentials
+        if: always()
+        run: |
+          security delete-keychain "$RUNNER_TEMP/credentials/signing.keychain-db" 2>/dev/null || true
+          rm -rf "$RUNNER_TEMP/credentials"
+      - id: upload
+        uses: ./.github/release/upload
+        with:
+          name: sign-opencode-rune-macos-${{ matrix.arch }}
+          path: ${{ runner.temp }}/out
+      - *report-digest
+
+  # ---- Verify: repository code on the signed files; no secrets ---------------
+
+  verify-macos:
+    needs: [plan, sign-macos]
+    if: ${{ !cancelled() && needs.sign-macos.result == 'success' }}
+    strategy: *mac-strategy
+    runs-on: ${{ matrix.host }}
+    timeout-minutes: 30
+    env:
+      OPENCODE_RUNE_VERSION: ${{ needs.plan.outputs.release-version }}
+      OPENCODE_RUNE_BUILD_CHANNEL: ${{ needs.plan.outputs.release-channel }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          ref: ${{ github.sha }}
+          persist-credentials: false
+      - uses: ./.github/release/download
+        with:
+          pattern: sign-opencode-rune-macos-${{ matrix.arch }}
+          digests: sign-opencode-rune-macos-${{ matrix.arch }}=${{ needs.sign-macos.outputs[format('digest-{0}', matrix.arch)] }}
+      - name: Verify signed app, updater archives (.tar.zst and .zip), and DMG
+        run: |
+          stem="$RUNNER_TEMP/in/sign-opencode-rune-macos-${{ matrix.arch }}/OpenCode-Rune-$OPENCODE_RUNE_VERSION-macos-${{ matrix.arch }}"
+          dmg="$stem.dmg"
+          zip="$stem.zip"
+          tar_zst="$stem.tar.zst"
+          [ -f "$tar_zst" ] || { echo "::error::Missing $tar_zst." >&2; exit 1; }
+          xcrun stapler validate "$dmg"
+          spctl --assess --type open --context context:primary-signature --verbose=2 "$dmg"
+          check=$(mktemp -d)
+          hdiutil attach -quiet -nobrowse -readonly -mountpoint "$check/dmg" "$dmg"
+          /usr/bin/ditto -x -k "$zip" "$check/update"
+          tar_types=$(zstd -dc "$tar_zst" | /usr/bin/tar -tvf - | awk '{print substr($1,1,1)}' | sort -u)
+          if [ -z "$tar_types" ] || printf '%s\n' "$tar_types" | grep -qvE '^[-dl]$'; then
+            echo "::error::$tar_zst contains empty or disallowed tar entry types (only -, d, l are permitted): $tar_types" >&2
+            exit 1
+          fi
+          mkdir -p "$check/zst"
+          zstd -dc "$tar_zst" | /usr/bin/tar -xf - -C "$check/zst"
+          apps/desktop/scripts/validate-app.sh "$check/dmg/OpenCode (Rune).app" "$OPENCODE_RUNE_VERSION" "$OPENCODE_RUNE_BUILD_CHANNEL"
+          apps/desktop/scripts/validate-app.sh "$check/update/OpenCode (Rune).app" "$OPENCODE_RUNE_VERSION" "$OPENCODE_RUNE_BUILD_CHANNEL"
+          apps/desktop/scripts/validate-app.sh "$check/zst/OpenCode (Rune).app" "$OPENCODE_RUNE_VERSION" "$OPENCODE_RUNE_BUILD_CHANNEL"
+          xcrun stapler validate "$check/update/OpenCode (Rune).app"
+          xcrun stapler validate "$check/zst/OpenCode (Rune).app"
+          codesign --verify --deep --strict -R="$(cat apps/desktop/update-requirement.txt)" "$check/update/OpenCode (Rune).app"
+          codesign --verify --deep --strict -R="$(cat apps/desktop/update-requirement.txt)" "$check/zst/OpenCode (Rune).app"
+          spctl --assess --type execute --verbose=2 "$check/dmg/OpenCode (Rune).app"
+          spctl --assess --type execute --verbose=2 "$check/zst/OpenCode (Rune).app"
+          diff -qr "$check/dmg/OpenCode (Rune).app" "$check/update/OpenCode (Rune).app"
+          diff -qr "$check/dmg/OpenCode (Rune).app" "$check/zst/OpenCode (Rune).app"
+          OPENCODE_RUNE_SMOKE_HEADLESS=1 apps/desktop/scripts/smoke-app.sh "$check/dmg/OpenCode (Rune).app"
+          hdiutil detach -quiet "$check/dmg" || hdiutil detach -force -quiet "$check/dmg"
+          codesign -dv "$check/zst/OpenCode (Rune).app" 2>&1 | grep -E '^(Identifier|TeamIdentifier|Authority=Developer)' >> "$GITHUB_STEP_SUMMARY"
+
+  # The publisher every signed file carries must be the one the updater checks, read from the app.
+  verify-windows:
+    needs: [plan, sign-windows-setup]
+    if: ${{ !cancelled() && needs.sign-windows-setup.result == 'success' }}
+    runs-on: blacksmith-4vcpu-windows-2025
+    timeout-minutes: 20
+    env:
+      OPENCODE_RUNE_VERSION: ${{ needs.plan.outputs.release-version }}
+      OPENCODE_RUNE_BUILD_CHANNEL: ${{ needs.plan.outputs.release-channel }}
+      ARCHES: x64 arm64
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          ref: ${{ github.sha }}
+          sparse-checkout: |
+            /.github/release/
+            /features/updater/src/windows.rs
+          sparse-checkout-cone-mode: false
+          persist-credentials: false
+      - uses: ./.github/release/download
+        with:
+          pattern: sign-opencode-rune-windows
+          digests: sign-opencode-rune-windows=${{ needs.sign-windows-setup.outputs.digest }}
+      - name: Verify the signed install folders and setups
+        shell: pwsh
+        run: |
+          $in = "$env:RUNNER_TEMP/in/sign-opencode-rune-windows"
+          $publisher = [regex]::Match((Get-Content -Raw features/updater/src/windows.rs), 'pub const EXPECTED_PUBLISHER: &str = "([^"]+)";').Groups[1].Value
+          if (-not $publisher) { throw 'Could not read EXPECTED_PUBLISHER from features/updater/src/windows.rs.' }
+          $tarExe = Join-Path $env:SystemRoot 'System32\tar.exe'
+          foreach ($arch in $env:ARCHES -split ' ') {
+            foreach ($name in "OpenCode-Rune-$env:OPENCODE_RUNE_VERSION-windows-$arch.zip", "OpenCode-Rune-$env:OPENCODE_RUNE_VERSION-windows-$arch.tar.zst", "OpenCode-Rune-$env:OPENCODE_RUNE_VERSION-windows-$arch-setup.exe") {
+              if (-not (Test-Path -LiteralPath "$in/$name")) { throw "The signed artifact has no $name." }
+            }
+          }
+          .github/release/opencode-rune-verify-windows.ps1 -Folders $in -Publisher $publisher
+          foreach ($arch in $env:ARCHES -split ' ') {
+            $zstPath = "$in/OpenCode-Rune-$env:OPENCODE_RUNE_VERSION-windows-$arch.tar.zst"
+            $tarList = @(& $tarExe -tvf $zstPath)
+            if ($LASTEXITCODE -ne 0 -or $tarList.Count -eq 0) { throw "Could not inspect windows-$arch tar.zst." }
+            foreach ($line in $tarList) {
+              $modeChar = if ($line.Length -gt 0) { $line.Substring(0, 1) } else { '' }
+              if ($modeChar -ne '-' -and $modeChar -ne 'd') {
+                throw "windows-$arch .tar.zst contains disallowed tar entry type '$modeChar': $line"
+              }
+            }
+            $zipDir = Join-Path $env:RUNNER_TEMP "verify-zip-$arch"
+            $zstDir = Join-Path $env:RUNNER_TEMP "verify-zst-$arch"
+            New-Item -ItemType Directory -Force -Path $zipDir, $zstDir | Out-Null
+            Expand-Archive -LiteralPath "$in/OpenCode-Rune-$env:OPENCODE_RUNE_VERSION-windows-$arch.zip" -DestinationPath $zipDir
+            & $tarExe -xf $zstPath -C $zstDir
+            if ($LASTEXITCODE -ne 0) { throw "Could not unpack windows-$arch tar.zst." }
+            $zipTree = @(Get-ChildItem -LiteralPath $zipDir -Recurse -File | ForEach-Object { "$($_.FullName.Substring($zipDir.Length + 1).Replace('\', '/')):$((Get-FileHash -Algorithm SHA256 -LiteralPath $_.FullName).Hash)" } | Sort-Object)
+            $zstTree = @(Get-ChildItem -LiteralPath $zstDir -Recurse -File | ForEach-Object { "$($_.FullName.Substring($zstDir.Length + 1).Replace('\', '/')):$((Get-FileHash -Algorithm SHA256 -LiteralPath $_.FullName).Hash)" } | Sort-Object)
+            if (($zipTree -join "`n") -ne ($zstTree -join "`n")) {
+              throw "windows-$arch .tar.zst contents differ from .zip."
+            }
+          }
+          $app = Join-Path $env:RUNNER_TEMP 'verify-zst-x64'
+          $reported = (& "$app/opencode-desktop.exe" --version | Out-String).Trim()
+          if ($reported -ne "opencode-rune $env:OPENCODE_RUNE_VERSION ($env:OPENCODE_RUNE_BUILD_CHANNEL)") { throw "opencode-desktop --version reported '$reported'." }
+          "Windows: every program and library in the tar.zst and zip, and the setup, is signed by $publisher ($reported)." >> $env:GITHUB_STEP_SUMMARY
+
+  # ---- Browser CEF runtime: build (only when CEF version in Cargo.lock changes) ----
+  # Produces unsigned CEF runtime bundles (no Rust build). Runs only when plan finds
+  # browser-engine/stable.json lacks this commit's *-cef targets for <cef> (or on check).
+
+  build-cef-windows:
+    needs: [plan, credentials]
+    if: ${{ needs.plan.outputs.build-cef == 'true' }}
+    strategy:
+      fail-fast: false
+      matrix:
+        arch: [x64, arm64]
+    runs-on: blacksmith-8vcpu-windows-2025
+    timeout-minutes: 45
+    outputs: *arch-digests
+    steps:
+      - *build-checkout
+      - name: Stage Windows CEF runtime (no Cargo build)
+        shell: pwsh
+        run: |
+          $stageOut = Join-Path $env:RUNNER_TEMP 'stage'
+          $tarOut = Join-Path $env:RUNNER_TEMP 'cef'
+          New-Item -ItemType Directory -Force -Path $stageOut, $tarOut | Out-Null
+          apps/browser-engine/scripts/package-windows.ps1 -Arch ${{ matrix.arch }} -Component Cef -Out $stageOut -StageOnly
+          & "$env:SystemRoot\System32\tar.exe" -cf "$tarOut/cef-windows-${{ matrix.arch }}.tar" -C "$stageOut/stage-cef-${{ matrix.arch }}" "OpenCode Browser Engine"
+          if ($LASTEXITCODE -ne 0) { throw 'Failed to pack Windows CEF runtime stage.' }
+      - id: upload
+        uses: ./.github/release/upload
+        with:
+          name: build-cef-windows-${{ matrix.arch }}
+          path: ${{ runner.temp }}/cef
+          retention-days: "7"
+      - *report-digest
+
+  build-cef-macos:
+    needs: [plan, credentials]
+    if: ${{ needs.plan.outputs.build-cef == 'true' }}
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - { arch: arm64, host: blacksmith-6vcpu-macos-26 }
+          - { arch: x64, host: macos-26-intel }
+    runs-on: ${{ matrix.host }}
+    timeout-minutes: 45
+    outputs: *arch-digests
+    steps:
+      - *build-checkout
+      - name: Assemble unsigned macOS ${{ matrix.arch }} CEF framework (no Cargo build)
+        run: |
+          mkdir -p "$RUNNER_TEMP/macos"
+          bash apps/browser-engine/scripts/package-release.sh --arch "${{ matrix.arch }}" --component cef --assemble-only "$RUNNER_TEMP/macos/Chromium-Embedded-Framework.zip"
+      - id: upload
+        uses: ./.github/release/upload
+        with:
+          name: build-cef-macos-${{ matrix.arch }}
+          path: ${{ runner.temp }}/macos
+          retention-days: "7"
+      - *report-digest
+
+  build-cef-linux:
+    needs: [plan, credentials]
+    if: ${{ needs.plan.outputs.build-cef == 'true' }}
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - { arch: x64, host: blacksmith-4vcpu-ubuntu-2404 }
+          - { arch: arm64, host: blacksmith-4vcpu-ubuntu-2404-arm }
+    runs-on: ${{ matrix.host }}
+    timeout-minutes: 45
+    env:
+      CEF_VERSION: ${{ needs.plan.outputs.cef-version }}
+    outputs:
+      digest-x64: ${{ steps.digest.outputs.digest-x64 }}
+      digest-arm64: ${{ steps.digest.outputs.digest-arm64 }}
+      sha256-x64: ${{ steps.archive-hash.outputs.sha256-x64 }}
+      sha256-arm64: ${{ steps.archive-hash.outputs.sha256-arm64 }}
+    steps:
+      - *build-checkout
+      - name: Install Linux CEF packaging dependencies
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y --no-install-recommends binutils bzip2 curl jq zstd
+      - id: package-cef-linux
+        name: Package Linux ${{ matrix.arch }} CEF runtime (no Cargo build)
+        run: bash apps/browser-engine/scripts/package-linux.sh --arch "${{ matrix.arch }}" --component cef "$RUNNER_TEMP/cef"
+      - id: upload
+        uses: ./.github/release/upload
+        with:
+          name: build-cef-linux-${{ matrix.arch }}
+          path: ${{ runner.temp }}/cef
+          retention-days: "7"
+      - *report-digest
+      - id: archive-hash
+        name: Report Linux ${{ matrix.arch }} CEF archive sha256
+        run: |
+          archive="OpenCode-Browser-CEF-$CEF_VERSION-linux-${{ matrix.arch }}.tar.zst"
+          sha=$(awk -v f="$archive" 'substr($0, 67) == f { print $1 }' "$RUNNER_TEMP/cef/SHA256SUMS")
+          [[ "$sha" =~ ^[0-9a-f]{64}$ ]] || { echo "::error::Missing $archive in SHA256SUMS." >&2; exit 1; }
+          echo "sha256-${{ matrix.arch }}=$sha" >> "$GITHUB_OUTPUT"
+
+  # ---- Browser CEF runtime: sign (release environment; /.github/release/ only) ----
+
+  sign-cef-windows:
+    needs: [plan, build-cef-windows]
+    runs-on: blacksmith-4vcpu-windows-2025
+    timeout-minutes: 45
+    environment: release
+    permissions:
+      contents: read
+      id-token: write
+    env:
+      CEF_VERSION: ${{ needs.plan.outputs.cef-version }}
+      ARCHES: x64 arm64
+      AZURE_CLIENT_ID: ${{ vars.AZURE_CLIENT_ID }}
+      AZURE_TENANT_ID: ${{ vars.AZURE_TENANT_ID }}
+      AZURE_SUBSCRIPTION_ID: ${{ vars.AZURE_SUBSCRIPTION_ID }}
+      AZURE_TRUSTED_SIGNING_ENDPOINT: ${{ vars.AZURE_TRUSTED_SIGNING_ENDPOINT }}
+      AZURE_TRUSTED_SIGNING_ACCOUNT_NAME: ${{ vars.AZURE_TRUSTED_SIGNING_ACCOUNT_NAME }}
+      AZURE_TRUSTED_SIGNING_CERTIFICATE_PROFILE: ${{ vars.AZURE_TRUSTED_SIGNING_CERTIFICATE_PROFILE }}
+    outputs:
+      digest: ${{ steps.upload.outputs.digest }}
+    steps:
+      - *checkout-release
+      - name: Download unsigned Windows CEF runtimes
+        uses: ./.github/release/download
+        with:
+          pattern: build-cef-windows-*
+          digests: >-
+            build-cef-windows-x64=${{ needs.build-cef-windows.outputs.digest-x64 }}
+            build-cef-windows-arm64=${{ needs.build-cef-windows.outputs.digest-arm64 }}
+      - name: Unpack and verify Windows CEF PE allowlist
+        shell: pwsh
+        run: |
+          foreach ($arch in $env:ARCHES -split ' ') {
+            .github/release/opencode-rune-package-engine-windows.ps1 `
+              -Mode Unpack `
+              -Component Cef `
+              -Arch $arch `
+              -WorkDir "$env:RUNNER_TEMP/work" `
+              -InputTar "$env:RUNNER_TEMP/in/build-cef-windows-$arch/cef-windows-$arch.tar"
+          }
+      - *azure-login
+      - name: Sign Windows CEF runtimes
+        uses: azure/artifact-signing-action@c7ab2a863ab5f9a846ddb8265964877ef296ee82 # v2
+        with:
+          endpoint: ${{ env.AZURE_TRUSTED_SIGNING_ENDPOINT }}
+          signing-account-name: ${{ env.AZURE_TRUSTED_SIGNING_ACCOUNT_NAME }}
+          certificate-profile-name: ${{ env.AZURE_TRUSTED_SIGNING_CERTIFICATE_PROFILE }}
+          files-folder: ${{ runner.temp }}\work
+          files-folder-filter: exe,dll
+          files-folder-recurse: true
+          file-digest: SHA256
+          timestamp-rfc3161: http://timestamp.acs.microsoft.com
+          timestamp-digest: SHA256
+          description: OpenCode Browser CEF Runtime
+          description-url: https://github.com/anomalyco/opencode-rune
+          exclude-environment-credential: true
+          exclude-workload-identity-credential: true
+          exclude-managed-identity-credential: true
+          exclude-shared-token-cache-credential: true
+          exclude-visual-studio-credential: true
+          exclude-visual-studio-code-credential: true
+          exclude-azure-cli-credential: false
+          exclude-azure-powershell-credential: true
+          exclude-azure-developer-cli-credential: true
+          exclude-interactive-browser-credential: true
+          cache-dependencies: false
+      - name: Check Windows CEF signatures
+        shell: pwsh
+        run: .github/release/opencode-rune-verify-windows.ps1 -Folders "$env:RUNNER_TEMP/work" -Publisher "Anomaly Innovations, Inc https://anoma.ly/"
+      - name: Archive signed Windows CEF runtimes
+        shell: pwsh
+        run: |
+          foreach ($arch in $env:ARCHES -split ' ') {
+            .github/release/opencode-rune-package-engine-windows.ps1 `
+              -Mode Archive `
+              -Component Cef `
+              -Arch $arch `
+              -WorkDir "$env:RUNNER_TEMP/work" `
+              -OutDir "$env:RUNNER_TEMP/out" `
+              -Version $env:CEF_VERSION
+          }
+      - id: upload
+        uses: ./.github/release/upload
+        with:
+          name: sign-cef-windows
+          path: ${{ runner.temp }}/out
+
+  sign-cef-macos:
+    needs: [plan, build-cef-macos]
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - { arch: arm64, host: blacksmith-6vcpu-macos-26 }
+          - { arch: x64, host: macos-26-intel }
+    runs-on: blacksmith-6vcpu-macos-26
+    timeout-minutes: 60
+    environment: release
+    permissions:
+      contents: read
+      id-token: write
+    env:
+      CEF_VERSION: ${{ needs.plan.outputs.cef-version }}
+    outputs: *arch-digests
+    steps:
+      - *checkout-release
+      - name: Download unsigned macOS ${{ matrix.arch }} CEF framework
+        uses: ./.github/release/download
+        with:
+          pattern: build-cef-macos-${{ matrix.arch }}
+          digests: build-cef-macos-${{ matrix.arch }}=${{ needs.build-cef-macos.outputs[format('digest-{0}', matrix.arch)] }}
+      - id: aws
+        name: Configure AWS credentials
+        uses: aws-actions/configure-aws-credentials@e1253824e5c10ff9df46874f81ed3ec929e19cfd # v6.3.0
+        with:
+          role-to-assume: arn:aws:iam::604439173067:role/github/opencode-rune-release
+          role-session-name: opencode-rune-cef-${{ matrix.arch }}-${{ github.run_id }}
+          role-duration-seconds: 900
+          aws-region: us-east-1
+          output-env-credentials: false
+          output-credentials: true
+      - name: Import the certificate and notary key
+        env:
+          AWS_ACCESS_KEY_ID: ${{ steps.aws.outputs.aws-access-key-id }}
+          AWS_SECRET_ACCESS_KEY: ${{ steps.aws.outputs.aws-secret-access-key }}
+          AWS_SESSION_TOKEN: ${{ steps.aws.outputs.aws-session-token }}
+        run: |
+          bash .github/release/with-secrets.sh \
+            APPLE_SIGNING_CERTIFICATE=shared/APPLE_SIGNING_CERTIFICATE \
+            APPLE_NOTARY_KEY=shared/APPLE_NOTARY_KEY \
+            -- bash .github/release/macos-credentials.sh "$RUNNER_TEMP/credentials"
+      - name: Sign and notarize macOS ${{ matrix.arch }} CEF framework
+        run: bash .github/release/opencode-rune-sign-engine-macos.sh --component cef "$RUNNER_TEMP/in/build-cef-macos-${{ matrix.arch }}/Chromium-Embedded-Framework.zip" "$RUNNER_TEMP/out" "${{ matrix.arch }}"
+        env:
+          SEER_NOTARY_KEY_ID: ${{ vars.APPLE_NOTARY_KEY_ID }}
+          SEER_NOTARY_ISSUER: ${{ vars.APPLE_NOTARY_ISSUER_ID }}
+      - name: Remove the credentials
+        if: always()
+        run: |
+          security delete-keychain "$RUNNER_TEMP/credentials/signing.keychain-db" 2>/dev/null || true
+          rm -rf "$RUNNER_TEMP/credentials"
+      - id: upload
+        uses: ./.github/release/upload
+        with:
+          name: sign-cef-macos-${{ matrix.arch }}
+          path: ${{ runner.temp }}/out
+      - *report-digest
+
+  # ---- Browser CEF runtime: verify (no environment, secrets, or id-token) ----
+
+  verify-cef-windows:
+    needs: [plan, sign-cef-windows]
+    if: ${{ !cancelled() && needs.sign-cef-windows.result == 'success' }}
+    runs-on: blacksmith-4vcpu-windows-2025
+    timeout-minutes: 20
+    env:
+      CEF_VERSION: ${{ needs.plan.outputs.cef-version }}
+      ARCHES: x64 arm64
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          ref: ${{ github.sha }}
+          sparse-checkout: |
+            /.github/release/
+            /features/updater/src/windows.rs
+          sparse-checkout-cone-mode: false
+          persist-credentials: false
+      - uses: ./.github/release/download
+        with:
+          pattern: sign-cef-windows
+          digests: sign-cef-windows=${{ needs.sign-cef-windows.outputs.digest }}
+      - name: Verify signed Windows CEF runtime archives
+        shell: pwsh
+        run: |
+          $in = "$env:RUNNER_TEMP/in/sign-cef-windows"
+          $publisher = [regex]::Match((Get-Content -Raw features/updater/src/windows.rs), 'pub const EXPECTED_PUBLISHER: &str = "([^"]+)";').Groups[1].Value
+          if (-not $publisher) { throw 'Could not read EXPECTED_PUBLISHER from features/updater/src/windows.rs.' }
+          $unpacked = Join-Path $env:RUNNER_TEMP 'verify-cef'
+          New-Item -ItemType Directory -Force -Path $unpacked | Out-Null
+          foreach ($arch in $env:ARCHES -split ' ') {
+            $name = "OpenCode-Browser-CEF-$env:CEF_VERSION-windows-$arch.tar.zst"
+            $archive = Join-Path $in $name
+            if (-not (Test-Path -LiteralPath $archive)) { throw "Signed Windows CEF artifact lacks $name." }
+            $dest = Join-Path $unpacked $arch
+            New-Item -ItemType Directory -Force -Path $dest | Out-Null
+            & "$env:SystemRoot\System32\tar.exe" -xf $archive -C $dest
+            if ($LASTEXITCODE -ne 0) { throw "Could not unpack $name." }
+            foreach ($file in 'libcef.dll', 'dxcompiler.dll', 'icudtl.dat', 'resources.pak', 'v8_context_snapshot.bin') {
+              if (-not (Test-Path -LiteralPath (Join-Path $dest "OpenCode Browser Engine/$file"))) {
+                throw "$name lacks OpenCode Browser Engine/$file."
+              }
+            }
+          }
+          .github/release/opencode-rune-verify-windows.ps1 -Folders $unpacked -Publisher $publisher
+          "Windows CEF runtimes ($env:CEF_VERSION, x64 + arm64): signed by $publisher." >> $env:GITHUB_STEP_SUMMARY
+
+  verify-cef-macos:
+    needs: [plan, sign-cef-macos]
+    if: ${{ !cancelled() && needs.sign-cef-macos.result == 'success' }}
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - { arch: arm64, host: blacksmith-6vcpu-macos-26 }
+          - { arch: x64, host: macos-26-intel }
+    runs-on: ${{ matrix.host }}
+    timeout-minutes: 20
+    env:
+      CEF_VERSION: ${{ needs.plan.outputs.cef-version }}
+    steps:
+      - *checkout-release
+      - uses: ./.github/release/download
+        with:
+          pattern: sign-cef-macos-${{ matrix.arch }}
+          digests: sign-cef-macos-${{ matrix.arch }}=${{ needs.sign-cef-macos.outputs[format('digest-{0}', matrix.arch)] }}
+      - name: Verify signed macOS ${{ matrix.arch }} CEF framework
+        run: |
+          zip="$RUNNER_TEMP/in/sign-cef-macos-${{ matrix.arch }}/OpenCode-Browser-CEF-$CEF_VERSION-macos-${{ matrix.arch }}.zip"
+          [ -f "$zip" ] || { echo "::error::Signed macOS CEF artifact lacks $(basename "$zip")." >&2; exit 1; }
+          check=$(mktemp -d)
+          trap 'rm -rf "$check"' EXIT
+          /usr/bin/ditto -x -k "$zip" "$check"
+          fw="$check/Chromium Embedded Framework.framework"
+          expected_cpu=$([ "${{ matrix.arch }}" = arm64 ] && echo arm64 || echo x86_64)
+          for req in "Chromium Embedded Framework" "Libraries/libcef_sandbox.dylib" "Resources/icudtl.dat" "Resources/resources.pak" "Resources/v8_context_snapshot.$expected_cpu.bin"; do
+            [ -f "$fw/$req" ] || { echo "::error::Missing $req in $fw." >&2; exit 1; }
+          done
+          for bin in "$fw/Chromium Embedded Framework" "$fw/Libraries/libcef_sandbox.dylib"; do
+            actual_cpu=$(lipo -archs "$bin")
+            [ "$actual_cpu" = "$expected_cpu" ] || {
+              echo "::error::$bin arch is '$actual_cpu', expected '$expected_cpu'." >&2; exit 1;
+            }
+          done
+          codesign --verify --deep --strict -R="anchor apple generic and certificate leaf[subject.OU] = \"$SEER_TEAM_ID\"" "$fw"
+          codesign -dv "$fw" 2>&1 | grep -E '^(Identifier|TeamIdentifier|Authority=Developer)' >> "$GITHUB_STEP_SUMMARY"
+
+  # ---- Browser engine wrapper: build (~1.8–3.4 MB; no environment, secrets, or id-token) ----
+  # Builds whenever ENGINE_REVISION bumps (or CEF changes / check dispatch), without repacking
+  # or re-signing the 127–142 MB CEF runtime when CEF is already published.
+
+  build-engine-windows:
+    needs: [plan, credentials]
+    if: ${{ needs.plan.outputs.build-wrapper == 'true' }}
+    strategy:
+      fail-fast: false
+      matrix:
+        arch: [x64, arm64]
+    runs-on: blacksmith-8vcpu-windows-2025
+    timeout-minutes: 60
+    outputs: *arch-digests
+    steps:
+      - *build-checkout
+      - name: Rust toolchain
+        run: |
+          rustup toolchain install
+          [ "${{ matrix.arch }}" = x64 ] || rustup target add aarch64-pc-windows-msvc
+      - name: Ensure CMake and Ninja
+        shell: pwsh
+        run: |
+          $vswhere = "${env:ProgramFiles(x86)}\Microsoft Visual Studio\Installer\vswhere.exe"
+          if ((-not (Get-Command cmake -ErrorAction SilentlyContinue) -or -not (Get-Command ninja -ErrorAction SilentlyContinue)) -and (Test-Path -LiteralPath $vswhere)) {
+            $vs = (& $vswhere -latest -products * -property installationPath | Select-Object -First 1)
+            if ($vs) {
+              foreach ($sub in 'Common7\IDE\CommonExtensions\Microsoft\CMake\CMake\bin', 'Common7\IDE\CommonExtensions\Microsoft\CMake\Ninja') {
+                $dir = Join-Path $vs $sub
+                if (Test-Path -LiteralPath $dir) {
+                  $env:PATH = "$dir;$env:PATH"
+                  $dir | Out-File -FilePath $env:GITHUB_PATH -Encoding utf8 -Append
+                }
+              }
+            }
+          }
+          $missing = @('cmake', 'ninja') | Where-Object { -not (Get-Command $_ -ErrorAction SilentlyContinue) }
+          if ($missing.Count -gt 0) {
+            throw "Missing required build tool(s) on Windows runner image ($($missing -join ', ')): expected on PATH or bundled with Visual Studio."
+          }
+          cmake --version
+          ninja --version
+      - name: Build and stage Windows browser engine wrapper
+        shell: pwsh
+        run: |
+          $stageOut = Join-Path $env:RUNNER_TEMP 'stage'
+          $tarOut = Join-Path $env:RUNNER_TEMP 'engine'
+          New-Item -ItemType Directory -Force -Path $stageOut, $tarOut | Out-Null
+          apps/browser-engine/scripts/package-windows.ps1 -Arch ${{ matrix.arch }} -Component Wrapper -Out $stageOut -StageOnly
+          & "$env:SystemRoot\System32\tar.exe" -cf "$tarOut/engine-wrapper-windows-${{ matrix.arch }}.tar" -C "$stageOut/stage-wrapper-${{ matrix.arch }}" "OpenCode Browser Engine"
+          if ($LASTEXITCODE -ne 0) { throw 'Failed to pack Windows browser engine wrapper stage.' }
+      - id: upload
+        uses: ./.github/release/upload
+        with:
+          name: build-engine-windows-${{ matrix.arch }}
+          path: ${{ runner.temp }}/engine
+          retention-days: "7"
+      - *report-digest
+
+  build-engine-macos:
+    needs: [plan, credentials]
+    if: ${{ needs.plan.outputs.build-wrapper == 'true' }}
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - { arch: arm64, host: blacksmith-6vcpu-macos-26 }
+          - { arch: x64, host: macos-26-intel }
+    runs-on: ${{ matrix.host }}
+    timeout-minutes: 60
+    outputs: *arch-digests
+    steps:
+      - *build-checkout
+      - name: Check release engine entitlements match repository copy
+        run: cmp -s .github/release/opencode-rune-engine.entitlements apps/browser-engine/entitlements.plist
+      - name: Ensure CMake and Ninja
+        run: |
+          if ! command -v cmake > /dev/null || ! command -v ninja > /dev/null; then
+            brew install cmake ninja
+          fi
+      - name: Rust toolchain
+        run: rustup toolchain install
+      - name: Assemble unsigned macOS ${{ matrix.arch }} browser engine wrapper
+        run: |
+          mkdir -p "$RUNNER_TEMP/macos"
+          bash apps/browser-engine/scripts/package-release.sh --arch "${{ matrix.arch }}" --component wrapper --assemble-only "$RUNNER_TEMP/macos/OpenCode-Browser-Engine-Wrapper.app.zip"
+      - id: upload
+        uses: ./.github/release/upload
+        with:
+          name: build-engine-macos-${{ matrix.arch }}
+          path: ${{ runner.temp }}/macos
+          retention-days: "7"
+      - *report-digest
+
+  build-engine-linux:
+    needs: [plan, credentials, build-cef-linux]
+    if: >-
+      ${{ !cancelled()
+      && needs.plan.outputs.build-wrapper == 'true'
+      && needs.credentials.result == 'success'
+      && (needs.plan.outputs.build-cef != 'true' || needs.build-cef-linux.result == 'success') }}
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - { arch: x64, host: blacksmith-4vcpu-ubuntu-2404 }
+          - { arch: arm64, host: blacksmith-4vcpu-ubuntu-2404-arm }
+    runs-on: ${{ matrix.host }}
+    timeout-minutes: 60
+    env:
+      CEF_VERSION: ${{ needs.plan.outputs.cef-version }}
+      ENGINE_VERSION: ${{ needs.plan.outputs.engine-version }}
+      BUILD_CEF: ${{ needs.plan.outputs.build-cef }}
+      LIVE_CEF_SHA256: ${{ needs.plan.outputs[format('cef-linux-{0}-sha256', matrix.arch)] }}
+    outputs:
+      digest-x64: ${{ steps.digest.outputs.digest-x64 }}
+      digest-arm64: ${{ steps.digest.outputs.digest-arm64 }}
+      sha256-x64: ${{ steps.archive-hash.outputs.sha256-x64 }}
+      sha256-arm64: ${{ steps.archive-hash.outputs.sha256-arm64 }}
+      combined-sha256-x64: ${{ steps.archive-hash.outputs.combined-sha256-x64 }}
+      combined-sha256-arm64: ${{ steps.archive-hash.outputs.combined-sha256-arm64 }}
+    steps:
+      - *build-checkout
+      - name: Install Linux browser engine build and packaging dependencies
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y --no-install-recommends build-essential cmake ninja-build binutils bzip2 curl jq zstd libnss3 libnspr4 libatk1.0-0 libatk-bridge2.0-0 libcups2 libdrm2 libdbus-1-3 libxkbcommon0 libxcomposite1 libxdamage1 libxfixes3 libxrandr2 libgbm1 libpango-1.0-0 libcairo2 libasound2t64
+      - name: Rust toolchain
+        run: rustup toolchain install
+      - if: needs.plan.outputs.build-cef == 'true'
+        uses: ./.github/release/download
+        with:
+          pattern: build-cef-linux-${{ matrix.arch }}
+          digests: build-cef-linux-${{ matrix.arch }}=${{ needs.build-cef-linux.outputs[format('digest-{0}', matrix.arch)] }}
+          folder: cef
+      - id: package-linux
+        name: Package Linux ${{ matrix.arch }} wrapper and legacy combined archive
+        run: |
+          bash apps/browser-engine/scripts/package-linux.sh --arch "${{ matrix.arch }}" --component wrapper "$RUNNER_TEMP/engine"
+          combo=$(mktemp -d)
+          trap 'rm -rf "$combo"' EXIT
+          if [ "$BUILD_CEF" = true ]; then
+            cef_archive="$RUNNER_TEMP/cef/build-cef-linux-${{ matrix.arch }}/OpenCode-Browser-CEF-$CEF_VERSION-linux-${{ matrix.arch }}.tar.zst"
+          else
+            cef_archive="$combo/cef.tar.zst"
+            idx="$combo/live.json"
+            curl -fsS --retry 3 "https://anoma.ly/release/opencode-rune/browser-engine/stable.json" -o "$idx"
+            live_ver=$(jq -er '.release.version' "$idx")
+            [ "${live_ver%-*}" = "$CEF_VERSION" ] || { echo "::error::Live index version '$live_ver' does not match CEF $CEF_VERSION." >&2; exit 1; }
+            cef_rel=$(jq -er --arg t "linux-${{ matrix.arch }}-cef" '.release.targets[$t].url' "$idx")
+            cef_sha=$(jq -er --arg t "linux-${{ matrix.arch }}-cef" '.release.targets[$t].sha256' "$idx")
+            [ "$cef_sha" = "$LIVE_CEF_SHA256" ] || { echo "::error::Live linux-${{ matrix.arch }}-cef sha256 '$cef_sha' != planned '$LIVE_CEF_SHA256'." >&2; exit 1; }
+            cef_url=$(case "$cef_rel" in http*) echo "$cef_rel" ;; /*) echo "https://anoma.ly$cef_rel" ;; *) echo "https://anoma.ly/release/opencode-rune/browser-engine/$cef_rel" ;; esac)
+            curl -fsSL --retry 3 -o "$cef_archive" "$cef_url"
+            [ "$(sha256sum "$cef_archive" | cut -d' ' -f1)" = "$cef_sha" ] || { echo "::error::Downloaded Linux CEF archive sha256 mismatch." >&2; exit 1; }
+          fi
+          mkdir -p "$combo/stage"
+          tar --zstd -xf "$cef_archive" -C "$combo/stage"
+          tar --zstd -xf "$RUNNER_TEMP/engine/OpenCode-Browser-Engine-Wrapper-$ENGINE_VERSION-linux-${{ matrix.arch }}.tar.zst" -C "$combo/stage"
+          combined_name="OpenCode-Browser-Engine-$ENGINE_VERSION-linux-${{ matrix.arch }}.tar.zst"
+          tar --format=ustar --sort=name --mtime=@0 --owner=0 --group=0 -C "$combo/stage" -cf - "OpenCode Browser Engine" | zstd -T2 -10 -o "$RUNNER_TEMP/engine/$combined_name"
+      - name: Verify split Linux ${{ matrix.arch }} wrapper + CEF boots and loads a page
+        run: |
+          if ! unshare -Ur true 2>/dev/null; then
+            echo "Linux unprivileged user namespaces are restricted on this runner; skipping live sandbox probe." >> "$GITHUB_STEP_SUMMARY"
+            exit 0
+          fi
+          probe=$(mktemp -d)
+          trap 'rm -rf "$probe"' EXIT
+          tar --zstd -xf "$RUNNER_TEMP/engine/OpenCode-Browser-Engine-$ENGINE_VERSION-linux-${{ matrix.arch }}.tar.zst" -C "$probe"
+          python3 .github/release/opencode-rune-verify-engine-sandbox.py linux "$probe/OpenCode Browser Engine/opencode-browser-engine"
+          echo "Linux ${{ matrix.arch }} split wrapper + CEF (and combined archive): starts and loads a page (renderer sandbox state reported, not required)." >> "$GITHUB_STEP_SUMMARY"
+      - id: upload
+        if: ${{ always() && steps.package-linux.outcome == 'success' }}
+        uses: ./.github/release/upload
+        with:
+          name: build-engine-linux-${{ matrix.arch }}
+          path: ${{ runner.temp }}/engine
+          retention-days: "7"
+      - *report-digest
+      - id: archive-hash
+        name: Report Linux ${{ matrix.arch }} wrapper and combined archive sha256
+        run: |
+          wrapper="OpenCode-Browser-Engine-Wrapper-$ENGINE_VERSION-linux-${{ matrix.arch }}.tar.zst"
+          combined="OpenCode-Browser-Engine-$ENGINE_VERSION-linux-${{ matrix.arch }}.tar.zst"
+          wsha=$(awk -v f="$wrapper" 'substr($0, 67) == f { print $1 }' "$RUNNER_TEMP/engine/SHA256SUMS")
+          csha=$(awk -v f="$combined" 'substr($0, 67) == f { print $1 }' "$RUNNER_TEMP/engine/SHA256SUMS")
+          [[ "$wsha" =~ ^[0-9a-f]{64}$ ]] || { echo "::error::Missing $wrapper in SHA256SUMS." >&2; exit 1; }
+          [[ "$csha" =~ ^[0-9a-f]{64}$ ]] || { echo "::error::Missing $combined in SHA256SUMS." >&2; exit 1; }
+          echo "sha256-${{ matrix.arch }}=$wsha" >> "$GITHUB_OUTPUT"
+          echo "combined-sha256-${{ matrix.arch }}=$csha" >> "$GITHUB_OUTPUT"
+
+  # ---- Browser engine wrapper + legacy combined: sign (release environment) ----
+
+  sign-engine-windows:
+    needs: [plan, build-engine-windows, sign-cef-windows]
+    if: >-
+      ${{ !cancelled()
+      && needs.build-engine-windows.result == 'success'
+      && (needs.plan.outputs.build-cef != 'true' || needs.sign-cef-windows.result == 'success') }}
+    runs-on: blacksmith-4vcpu-windows-2025
+    timeout-minutes: 45
+    environment: release
+    permissions:
+      contents: read
+      id-token: write
+    env:
+      CEF_VERSION: ${{ needs.plan.outputs.cef-version }}
+      ENGINE_VERSION: ${{ needs.plan.outputs.engine-version }}
+      BUILD_CEF: ${{ needs.plan.outputs.build-cef }}
+      ARCHES: x64 arm64
+      AZURE_CLIENT_ID: ${{ vars.AZURE_CLIENT_ID }}
+      AZURE_TENANT_ID: ${{ vars.AZURE_TENANT_ID }}
+      AZURE_SUBSCRIPTION_ID: ${{ vars.AZURE_SUBSCRIPTION_ID }}
+      AZURE_TRUSTED_SIGNING_ENDPOINT: ${{ vars.AZURE_TRUSTED_SIGNING_ENDPOINT }}
+      AZURE_TRUSTED_SIGNING_ACCOUNT_NAME: ${{ vars.AZURE_TRUSTED_SIGNING_ACCOUNT_NAME }}
+      AZURE_TRUSTED_SIGNING_CERTIFICATE_PROFILE: ${{ vars.AZURE_TRUSTED_SIGNING_CERTIFICATE_PROFILE }}
+    outputs:
+      digest: ${{ steps.upload.outputs.digest }}
+    steps:
+      - *checkout-release
+      - name: Download unsigned Windows browser engine wrappers
+        uses: ./.github/release/download
+        with:
+          pattern: build-engine-windows-*
+          digests: >-
+            build-engine-windows-x64=${{ needs.build-engine-windows.outputs.digest-x64 }}
+            build-engine-windows-arm64=${{ needs.build-engine-windows.outputs.digest-arm64 }}
+      - if: needs.plan.outputs.build-cef == 'true'
+        uses: ./.github/release/download
+        with:
+          pattern: sign-cef-windows
+          digests: sign-cef-windows=${{ needs.sign-cef-windows.outputs.digest }}
+          folder: cef
+      - name: Unpack and verify Windows wrapper 3-PE allowlist and CEF runtime (before Azure login)
+        shell: pwsh
+        run: |
+          $liveIndex = $null
+          if ($env:BUILD_CEF -ne 'true') {
+            $liveIndex = Invoke-RestMethod 'https://anoma.ly/release/opencode-rune/browser-engine/stable.json'
+            $liveCef = ($liveIndex.release.version -split '-')[0]
+            if ($liveCef -ne $env:CEF_VERSION) { throw "Live index CEF version $liveCef != $env:CEF_VERSION." }
+          }
+          foreach ($arch in $env:ARCHES -split ' ') {
+            .github/release/opencode-rune-package-engine-windows.ps1 `
+              -Mode Unpack `
+              -Component Wrapper `
+              -Arch $arch `
+              -WorkDir "$env:RUNNER_TEMP/work" `
+              -InputTar "$env:RUNNER_TEMP/in/build-engine-windows-$arch/engine-wrapper-windows-$arch.tar"
+
+            if ($env:BUILD_CEF -eq 'true') {
+              $cefArchive = "$env:RUNNER_TEMP/cef/sign-cef-windows/OpenCode-Browser-CEF-$env:CEF_VERSION-windows-$arch.tar.zst"
+            } else {
+              $cefEntry = $liveIndex.release.targets."windows-$arch-cef"
+              if (-not $cefEntry) { throw "Live index lacks windows-$arch-cef." }
+              $expectedName = "OpenCode-Browser-CEF-$env:CEF_VERSION-windows-$arch.tar.zst"
+              $relUrl = [string]$cefEntry.url
+              $expectedSha = ([string]$cefEntry.sha256).ToLower()
+              if ($expectedSha -notmatch '^[0-9a-f]{64}$') { throw "Invalid live windows-$arch-cef sha256 '$expectedSha'." }
+              $expectedPath = "/release/opencode-rune/files/$expectedSha/$expectedName"
+              if ($relUrl -ne $expectedPath -and $relUrl -ne "https://anoma.ly$expectedPath") {
+                throw "Unexpected live windows-$arch-cef URL '$relUrl' (expected $expectedPath)."
+              }
+              $cefUrl = "https://anoma.ly$expectedPath"
+              $cefArchive = Join-Path $env:RUNNER_TEMP "cef-signed-$arch.tar.zst"
+              & curl.exe -fsSL --retry 3 -o $cefArchive $cefUrl
+              if ($LASTEXITCODE -ne 0) { throw "Could not download signed windows-$arch-cef from $cefUrl." }
+              $actualSha = (Get-FileHash -Algorithm SHA256 -LiteralPath $cefArchive).Hash.ToLower()
+              if ($actualSha -ne $expectedSha) { throw "Downloaded windows-$arch-cef sha256 $actualSha != $expectedSha." }
+            }
+            .github/release/opencode-rune-package-engine-windows.ps1 `
+              -Mode Unpack `
+              -Component Cef `
+              -Arch $arch `
+              -WorkDir "$env:RUNNER_TEMP/combined" `
+              -InputTar $cefArchive
+          }
+          .github/release/opencode-rune-verify-windows.ps1 -Folders "$env:RUNNER_TEMP/combined" -Publisher "Anomaly Innovations, Inc https://anoma.ly/"
+      - *azure-login
+      - name: Sign Windows browser engine wrappers
+        uses: azure/artifact-signing-action@c7ab2a863ab5f9a846ddb8265964877ef296ee82 # v2
+        with:
+          endpoint: ${{ env.AZURE_TRUSTED_SIGNING_ENDPOINT }}
+          signing-account-name: ${{ env.AZURE_TRUSTED_SIGNING_ACCOUNT_NAME }}
+          certificate-profile-name: ${{ env.AZURE_TRUSTED_SIGNING_CERTIFICATE_PROFILE }}
+          files-folder: ${{ runner.temp }}\work
+          files-folder-filter: exe,dll
+          files-folder-recurse: true
+          file-digest: SHA256
+          timestamp-rfc3161: http://timestamp.acs.microsoft.com
+          timestamp-digest: SHA256
+          description: OpenCode Browser Engine
+          description-url: https://github.com/anomalyco/opencode-rune
+          exclude-environment-credential: true
+          exclude-workload-identity-credential: true
+          exclude-managed-identity-credential: true
+          exclude-shared-token-cache-credential: true
+          exclude-visual-studio-credential: true
+          exclude-visual-studio-code-credential: true
+          exclude-azure-cli-credential: false
+          exclude-azure-powershell-credential: true
+          exclude-azure-developer-cli-credential: true
+          exclude-interactive-browser-credential: true
+          cache-dependencies: false
+      - name: Check Windows wrapper signatures
+        shell: pwsh
+        run: .github/release/opencode-rune-verify-windows.ps1 -Folders "$env:RUNNER_TEMP/work" -Publisher "Anomaly Innovations, Inc https://anoma.ly/"
+      - name: Archive signed Windows wrappers and legacy combined archives
+        shell: pwsh
+        run: |
+          foreach ($arch in $env:ARCHES -split ' ') {
+            .github/release/opencode-rune-package-engine-windows.ps1 `
+              -Mode Archive `
+              -Component Wrapper `
+              -Arch $arch `
+              -WorkDir "$env:RUNNER_TEMP/work" `
+              -OutDir "$env:RUNNER_TEMP/out" `
+              -Version $env:ENGINE_VERSION
+
+            foreach ($pe in 'opencode-browser-engine.exe', 'chrome_elf.dll', 'opencode-browser-engine.dll') {
+              Copy-Item -LiteralPath "$env:RUNNER_TEMP/work/windows-$arch/OpenCode Browser Engine/$pe" -Destination "$env:RUNNER_TEMP/combined/windows-$arch/OpenCode Browser Engine/$pe" -Force
+            }
+          }
+          .github/release/opencode-rune-verify-windows.ps1 -Folders "$env:RUNNER_TEMP/combined" -Publisher "Anomaly Innovations, Inc https://anoma.ly/"
+          foreach ($arch in $env:ARCHES -split ' ') {
+            .github/release/opencode-rune-package-engine-windows.ps1 `
+              -Mode Archive `
+              -Component Combined `
+              -Arch $arch `
+              -WorkDir "$env:RUNNER_TEMP/combined" `
+              -OutDir "$env:RUNNER_TEMP/out" `
+              -Version $env:ENGINE_VERSION
+          }
+      - id: upload
+        uses: ./.github/release/upload
+        with:
+          name: sign-engine-windows
+          path: ${{ runner.temp }}/out
+
+  sign-engine-macos:
+    needs: [plan, build-engine-macos, sign-cef-macos]
+    if: >-
+      ${{ !cancelled()
+      && needs.build-engine-macos.result == 'success'
+      && (needs.plan.outputs.build-cef != 'true' || needs.sign-cef-macos.result == 'success') }}
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - { arch: arm64, host: blacksmith-6vcpu-macos-26 }
+          - { arch: x64, host: macos-26-intel }
+    runs-on: blacksmith-6vcpu-macos-26
+    timeout-minutes: 90
+    environment: release
+    permissions:
+      contents: read
+      id-token: write
+    env:
+      CEF_VERSION: ${{ needs.plan.outputs.cef-version }}
+      ENGINE_VERSION: ${{ needs.plan.outputs.engine-version }}
+      BUILD_CEF: ${{ needs.plan.outputs.build-cef }}
+    outputs: *arch-digests
+    steps:
+      - *checkout-release
+      - name: Download unsigned macOS ${{ matrix.arch }} browser engine wrapper
+        uses: ./.github/release/download
+        with:
+          pattern: build-engine-macos-${{ matrix.arch }}
+          digests: build-engine-macos-${{ matrix.arch }}=${{ needs.build-engine-macos.outputs[format('digest-{0}', matrix.arch)] }}
+      - if: needs.plan.outputs.build-cef == 'true'
+        uses: ./.github/release/download
+        with:
+          pattern: sign-cef-macos-${{ matrix.arch }}
+          digests: sign-cef-macos-${{ matrix.arch }}=${{ needs.sign-cef-macos.outputs[format('digest-{0}', matrix.arch)] }}
+          folder: cef
+      - name: Prepare macOS ${{ matrix.arch }} legacy combined bundle (before credentials)
+        run: |
+          wrapper_unsigned="$RUNNER_TEMP/in/build-engine-macos-${{ matrix.arch }}/OpenCode-Browser-Engine-Wrapper.app.zip"
+          combo=$(mktemp -d)
+          trap 'rm -rf "$combo"' EXIT
+          if [ "$BUILD_CEF" = true ]; then
+            cef_zip="$RUNNER_TEMP/cef/sign-cef-macos-${{ matrix.arch }}/OpenCode-Browser-CEF-$CEF_VERSION-macos-${{ matrix.arch }}.zip"
+          else
+            cef_zip="$combo/cef.zip"
+            idx="$combo/live.json"
+            curl -fsS --retry 3 "https://anoma.ly/release/opencode-rune/browser-engine/stable.json" -o "$idx"
+            live_ver=$(jq -er '.release.version' "$idx")
+            [ "${live_ver%-*}" = "$CEF_VERSION" ] || { echo "::error::Live index version '$live_ver' does not match CEF $CEF_VERSION." >&2; exit 1; }
+            cef_rel=$(jq -er --arg t "macos-${{ matrix.arch }}-cef" '.release.targets[$t].url' "$idx")
+            cef_sha=$(jq -er --arg t "macos-${{ matrix.arch }}-cef" '.release.targets[$t].sha256' "$idx")
+            [[ "$cef_sha" =~ ^[0-9a-f]{64}$ ]] || { echo "::error::Invalid live macos-${{ matrix.arch }}-cef sha256 '$cef_sha'." >&2; exit 1; }
+            expected_path="/release/opencode-rune/files/$cef_sha/OpenCode-Browser-CEF-$CEF_VERSION-macos-${{ matrix.arch }}.zip"
+            [ "$cef_rel" = "$expected_path" ] || [ "$cef_rel" = "https://anoma.ly$expected_path" ] || {
+              echo "::error::Unexpected live macos-${{ matrix.arch }}-cef URL '$cef_rel' (expected $expected_path)." >&2; exit 1
+            }
+            curl -fsSL --retry 3 -o "$cef_zip" "https://anoma.ly$expected_path"
+            [ "$(shasum -a 256 "$cef_zip" | awk '{print $1}')" = "$cef_sha" ] || { echo "::error::Downloaded macos-${{ matrix.arch }}-cef sha256 mismatch." >&2; exit 1; }
+          fi
+          python3 - "$cef_zip" <<'PY'
+          import os, sys, zipfile
+          with zipfile.ZipFile(sys.argv[1]) as zf:
+              for info in zf.infolist():
+                  name = info.filename
+                  if not name or name.startswith("/") or "\\" in name or ".." in name.split("/"):
+                      raise SystemExit(f"unsafe zip entry path: {name!r}")
+                  if (info.external_attr >> 16) & 0o170000 == 0o120000:
+                      raise SystemExit(f"symlink zip entry: {name!r}")
+                  if name != "Chromium Embedded Framework.framework/" and not name.startswith("Chromium Embedded Framework.framework/"):
+                      raise SystemExit(f"unexpected zip entry outside framework: {name!r}")
+          PY
+          /usr/bin/ditto -x -k "$cef_zip" "$combo/cef"
+          fw="$combo/cef/Chromium Embedded Framework.framework"
+          [ -d "$fw" ] && [ ! -L "$fw" ] || { echo "::error::Unpacked CEF framework is missing or a symlink." >&2; exit 1; }
+          codesign --verify --deep --strict -R="anchor apple generic and certificate leaf[subject.OU] = \"$SEER_TEAM_ID\"" "$fw"
+          /usr/bin/ditto -x -k "$wrapper_unsigned" "$combo/app"
+          /usr/bin/ditto "$fw" "$combo/app/OpenCode Browser Engine.app/Contents/Frameworks/Chromium Embedded Framework.framework"
+          /usr/bin/ditto -c -k --sequesterRsrc --keepParent "$combo/app/OpenCode Browser Engine.app" "$RUNNER_TEMP/combined-unsigned.zip"
+      - id: aws
+        name: Configure AWS credentials
+        uses: aws-actions/configure-aws-credentials@e1253824e5c10ff9df46874f81ed3ec929e19cfd # v6.3.0
+        with:
+          role-to-assume: arn:aws:iam::604439173067:role/github/opencode-rune-release
+          role-session-name: opencode-rune-engine-${{ matrix.arch }}-${{ github.run_id }}
+          role-duration-seconds: 900
+          aws-region: us-east-1
+          output-env-credentials: false
+          output-credentials: true
+      - name: Import the certificate and notary key
+        env:
+          AWS_ACCESS_KEY_ID: ${{ steps.aws.outputs.aws-access-key-id }}
+          AWS_SECRET_ACCESS_KEY: ${{ steps.aws.outputs.aws-secret-access-key }}
+          AWS_SESSION_TOKEN: ${{ steps.aws.outputs.aws-session-token }}
+        run: |
+          bash .github/release/with-secrets.sh \
+            APPLE_SIGNING_CERTIFICATE=shared/APPLE_SIGNING_CERTIFICATE \
+            APPLE_NOTARY_KEY=shared/APPLE_NOTARY_KEY \
+            -- bash .github/release/macos-credentials.sh "$RUNNER_TEMP/credentials"
+      - name: Sign, notarize, and staple macOS ${{ matrix.arch }} wrapper and legacy combined bundle
+        env:
+          SEER_NOTARY_KEY_ID: ${{ vars.APPLE_NOTARY_KEY_ID }}
+          SEER_NOTARY_ISSUER: ${{ vars.APPLE_NOTARY_ISSUER_ID }}
+        run: |
+          wrapper_unsigned="$RUNNER_TEMP/in/build-engine-macos-${{ matrix.arch }}/OpenCode-Browser-Engine-Wrapper.app.zip"
+          bash .github/release/opencode-rune-sign-engine-macos.sh --component wrapper "$wrapper_unsigned" "$RUNNER_TEMP/out" "${{ matrix.arch }}"
+          bash .github/release/opencode-rune-sign-engine-macos.sh --component combined "$RUNNER_TEMP/combined-unsigned.zip" "$RUNNER_TEMP/out" "${{ matrix.arch }}"
+      - name: Remove the credentials
+        if: always()
+        run: |
+          security delete-keychain "$RUNNER_TEMP/credentials/signing.keychain-db" 2>/dev/null || true
+          rm -rf "$RUNNER_TEMP/credentials"
+      - id: upload
+        uses: ./.github/release/upload
+        with:
+          name: sign-engine-macos-${{ matrix.arch }}
+          path: ${{ runner.temp }}/out
+      - *report-digest
+
+  # ---- Browser engine wrapper + combined: verify (no secrets or id-token) ----
+
+  verify-engine-windows:
+    needs: [plan, sign-engine-windows, sign-cef-windows]
+    if: >-
+      ${{ !cancelled()
+      && needs.sign-engine-windows.result == 'success'
+      && (needs.plan.outputs.build-cef != 'true' || needs.sign-cef-windows.result == 'success') }}
+    runs-on: blacksmith-4vcpu-windows-2025
+    timeout-minutes: 25
+    env:
+      CEF_VERSION: ${{ needs.plan.outputs.cef-version }}
+      ENGINE_VERSION: ${{ needs.plan.outputs.engine-version }}
+      BUILD_CEF: ${{ needs.plan.outputs.build-cef }}
+      ARCHES: x64 arm64
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          ref: ${{ github.sha }}
+          sparse-checkout: |
+            /.github/release/
+            /features/updater/src/windows.rs
+          sparse-checkout-cone-mode: false
+          persist-credentials: false
+      - uses: ./.github/release/download
+        with:
+          pattern: sign-engine-windows
+          digests: sign-engine-windows=${{ needs.sign-engine-windows.outputs.digest }}
+      - if: needs.plan.outputs.build-cef == 'true'
+        uses: ./.github/release/download
+        with:
+          pattern: sign-cef-windows
+          digests: sign-cef-windows=${{ needs.sign-cef-windows.outputs.digest }}
+          folder: cef
+      - name: Verify signed Windows wrapper + combined archives and pair x64 with signed CEF
+        shell: pwsh
+        run: |
+          $in = "$env:RUNNER_TEMP/in/sign-engine-windows"
+          $publisher = [regex]::Match((Get-Content -Raw features/updater/src/windows.rs), 'pub const EXPECTED_PUBLISHER: &str = "([^"]+)";').Groups[1].Value
+          if (-not $publisher) { throw 'Could not read EXPECTED_PUBLISHER from features/updater/src/windows.rs.' }
+          $unpacked = Join-Path $env:RUNNER_TEMP 'verify-engine'
+          $combinedUnpacked = Join-Path $env:RUNNER_TEMP 'verify-combined'
+          New-Item -ItemType Directory -Force -Path $unpacked, $combinedUnpacked | Out-Null
+          foreach ($arch in $env:ARCHES -split ' ') {
+            $name = "OpenCode-Browser-Engine-Wrapper-$env:ENGINE_VERSION-windows-$arch.tar.zst"
+            $archive = Join-Path $in $name
+            if (-not (Test-Path -LiteralPath $archive)) { throw "Signed Windows wrapper artifact lacks $name." }
+            $dest = Join-Path $unpacked $arch
+            New-Item -ItemType Directory -Force -Path $dest | Out-Null
+            & "$env:SystemRoot\System32\tar.exe" -xf $archive -C $dest
+            if ($LASTEXITCODE -ne 0) { throw "Could not unpack $name." }
+            foreach ($bin in 'opencode-browser-engine.exe', 'chrome_elf.dll', 'opencode-browser-engine.dll') {
+              if (-not (Test-Path -LiteralPath (Join-Path $dest "OpenCode Browser Engine/$bin"))) {
+                throw "$name lacks OpenCode Browser Engine/$bin."
+              }
+            }
+            $exePath = Join-Path $dest 'OpenCode Browser Engine/opencode-browser-engine.exe'
+            $peBytes = [IO.File]::ReadAllBytes($exePath)
+            $peOff = [BitConverter]::ToInt32($peBytes, 0x3C)
+            $stackReserve = [BitConverter]::ToUInt64($peBytes, $peOff + 24 + 72)
+            if ($stackReserve -lt 8388608) {
+              throw "$name opencode-browser-engine.exe has SizeOfStackReserve=$stackReserve (< 8 MiB)."
+            }
+
+            $cname = "OpenCode-Browser-Engine-$env:ENGINE_VERSION-windows-$arch.tar.zst"
+            $carchive = Join-Path $in $cname
+            if (-not (Test-Path -LiteralPath $carchive)) { throw "Signed Windows combined artifact lacks $cname." }
+            $cdest = Join-Path $combinedUnpacked $arch
+            New-Item -ItemType Directory -Force -Path $cdest | Out-Null
+            & "$env:SystemRoot\System32\tar.exe" -xf $carchive -C $cdest
+            if ($LASTEXITCODE -ne 0) { throw "Could not unpack $cname." }
+            foreach ($bin in 'opencode-browser-engine.exe', 'chrome_elf.dll', 'opencode-browser-engine.dll', 'libcef.dll', 'dxcompiler.dll') {
+              if (-not (Test-Path -LiteralPath (Join-Path $cdest "OpenCode Browser Engine/$bin"))) {
+                throw "$cname lacks OpenCode Browser Engine/$bin."
+              }
+            }
+          }
+          if ($env:BUILD_CEF -eq 'true') {
+            $cefArchive = "$env:RUNNER_TEMP/cef/sign-cef-windows/OpenCode-Browser-CEF-$env:CEF_VERSION-windows-x64.tar.zst"
+          } else {
+            $liveIndex = Invoke-RestMethod 'https://anoma.ly/release/opencode-rune/browser-engine/stable.json'
+            $liveCef = ($liveIndex.release.version -split '-')[0]
+            if ($liveCef -ne $env:CEF_VERSION) { throw "Live index CEF version $liveCef != $env:CEF_VERSION." }
+            $cefEntry = $liveIndex.release.targets.'windows-x64-cef'
+            if (-not $cefEntry) { throw 'Live index lacks windows-x64-cef.' }
+            $relUrl = $cefEntry.url
+            $cefUrl = if ($relUrl -match '^https?://') { $relUrl } elseif ($relUrl.StartsWith('/')) { "https://anoma.ly$relUrl" } else { "https://anoma.ly/release/opencode-rune/browser-engine/$relUrl" }
+            $cefArchive = Join-Path $env:RUNNER_TEMP 'cef-x64.tar.zst'
+            & curl.exe -fsSL --retry 3 -o $cefArchive $cefUrl
+            if ($LASTEXITCODE -ne 0) { throw "Could not download live Windows x64 CEF runtime from $cefUrl." }
+            $actualSha = (Get-FileHash -Algorithm SHA256 -LiteralPath $cefArchive).Hash.ToLower()
+            if ($actualSha -ne $cefEntry.sha256.ToLower()) { throw "Downloaded windows-x64-cef sha256 $actualSha != $($cefEntry.sha256)." }
+          }
+          & "$env:SystemRoot\System32\tar.exe" -xf $cefArchive -C (Join-Path $unpacked 'x64')
+          if ($LASTEXITCODE -ne 0) { throw 'Could not unpack Windows x64 CEF runtime for sandbox verification.' }
+          .github/release/opencode-rune-verify-windows.ps1 -Folders $unpacked -Publisher $publisher
+          .github/release/opencode-rune-verify-windows.ps1 -Folders $combinedUnpacked -Publisher $publisher
+          "Windows browser engine wrappers + legacy combined ($env:ENGINE_VERSION, x64 + arm64) + x64 CEF ($env:CEF_VERSION): signed by $publisher." >> $env:GITHUB_STEP_SUMMARY
+      - name: Verify paired signed Windows x64 wrapper + CEF sandbox
+        shell: pwsh
+        run: |
+          .github/release/opencode-rune-verify-engine-windows-sandbox.ps1 -EngineDir "$env:RUNNER_TEMP/verify-engine/x64/OpenCode Browser Engine"
+          "Windows x64 paired signed wrapper + CEF: sandbox verified (CheckDllCodeSigning + Untrusted 0x0000 renderer token)." >> $env:GITHUB_STEP_SUMMARY
+
+  verify-engine-macos:
+    needs: [plan, sign-engine-macos, sign-cef-macos]
+    if: >-
+      ${{ !cancelled()
+      && needs.sign-engine-macos.result == 'success'
+      && (needs.plan.outputs.build-cef != 'true' || needs.sign-cef-macos.result == 'success') }}
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - { arch: arm64, host: blacksmith-6vcpu-macos-26 }
+          - { arch: x64, host: macos-26-intel }
+    runs-on: ${{ matrix.host }}
+    timeout-minutes: 25
+    env:
+      CEF_VERSION: ${{ needs.plan.outputs.cef-version }}
+      ENGINE_VERSION: ${{ needs.plan.outputs.engine-version }}
+      BUILD_CEF: ${{ needs.plan.outputs.build-cef }}
+    steps:
+      - *checkout-release
+      - uses: ./.github/release/download
+        with:
+          pattern: sign-engine-macos-${{ matrix.arch }}
+          digests: sign-engine-macos-${{ matrix.arch }}=${{ needs.sign-engine-macos.outputs[format('digest-{0}', matrix.arch)] }}
+      - if: needs.plan.outputs.build-cef == 'true' && matrix.arch == 'arm64'
+        uses: ./.github/release/download
+        with:
+          pattern: sign-cef-macos-arm64
+          digests: sign-cef-macos-arm64=${{ needs.sign-cef-macos.outputs.digest-arm64 }}
+          folder: cef
+      - name: Verify signed macOS ${{ matrix.arch }} wrapper, combined bundle, and APFS-cloned CEF sandbox on arm64
+        run: |
+          zip="$RUNNER_TEMP/in/sign-engine-macos-${{ matrix.arch }}/OpenCode-Browser-Engine-Wrapper-$ENGINE_VERSION-macos-${{ matrix.arch }}.zip"
+          czip="$RUNNER_TEMP/in/sign-engine-macos-${{ matrix.arch }}/OpenCode-Browser-Engine-$ENGINE_VERSION-macos-${{ matrix.arch }}.zip"
+          [ -f "$zip" ] || { echo "::error::Signed macOS wrapper artifact lacks $(basename "$zip")." >&2; exit 1; }
+          [ -f "$czip" ] || { echo "::error::Signed macOS combined artifact lacks $(basename "$czip")." >&2; exit 1; }
+          check=$(mktemp -d)
+          trap 'rm -rf "$check"' EXIT
+          expected_cpu=$([ "${{ matrix.arch }}" = arm64 ] && echo arm64 || echo x86_64)
+
+          # 1. Verify legacy combined .app (sealed with CEF inside).
+          /usr/bin/ditto -x -k "$czip" "$check/combined"
+          capp="$check/combined/OpenCode Browser Engine.app"
+          [ -x "$capp/Contents/MacOS/opencode-browser-engine" ] || { echo "::error::Missing engine executable in $capp." >&2; exit 1; }
+          [ -f "$capp/Contents/Frameworks/Chromium Embedded Framework.framework/Libraries/libcef_sandbox.dylib" ] || { echo "::error::Missing libcef_sandbox.dylib in $capp." >&2; exit 1; }
+          [ "$(lipo -archs "$capp/Contents/MacOS/opencode-browser-engine")" = "$expected_cpu" ] || { echo "::error::$capp arch mismatch." >&2; exit 1; }
+          [ "$(/usr/libexec/PlistBuddy -c 'Print :CFBundleShortVersionString' "$capp/Contents/Info.plist")" = "$ENGINE_VERSION" ] || { echo "::error::$capp version mismatch." >&2; exit 1; }
+          xcrun stapler validate "$capp"
+          spctl --assess --type execute --verbose=2 "$capp"
+          codesign --verify --deep --strict -R="anchor apple generic and certificate leaf[subject.OU] = \"$SEER_TEAM_ID\" and notarized" "$capp"
+
+          # 2. Verify lightweight wrapper .app (no CEF embedded).
+          /usr/bin/ditto -x -k "$zip" "$check/app"
+          app="$check/app/OpenCode Browser Engine.app"
+          [ -x "$app/Contents/MacOS/opencode-browser-engine" ] || { echo "::error::Missing engine executable in $app." >&2; exit 1; }
+          [ ! -e "$app/Contents/Frameworks/Chromium Embedded Framework.framework" ] || { echo "::error::Wrapper must not embed CEF framework." >&2; exit 1; }
+          actual_cpu=$(lipo -archs "$app/Contents/MacOS/opencode-browser-engine")
+          [ "$actual_cpu" = "$expected_cpu" ] || { echo "::error::$app main binary arch is '$actual_cpu', expected '$expected_cpu'." >&2; exit 1; }
+          [ "$(/usr/libexec/PlistBuddy -c 'Print :CFBundleShortVersionString' "$app/Contents/Info.plist")" = "$ENGINE_VERSION" ] || {
+            echo "::error::$app is not version $ENGINE_VERSION." >&2; exit 1;
+          }
+          xcrun stapler validate "$app"
+          spctl --assess --type execute --verbose=2 "$app"
+          codesign --verify --deep --strict -R="anchor apple generic and certificate leaf[subject.OU] = \"$SEER_TEAM_ID\" and notarized" "$app"
+          codesign -dv "$app" 2>&1 | grep -E '^(Identifier|TeamIdentifier|Authority=Developer)' >> "$GITHUB_STEP_SUMMARY"
+
+          # 3. On arm64, APFS-clone the separately-signed CEF framework into the wrapper .app and run Seatbelt V2 live probe.
+          if [ "${{ matrix.arch }}" = arm64 ]; then
+            if [ "$BUILD_CEF" = true ]; then
+              cef_zip="$RUNNER_TEMP/cef/sign-cef-macos-arm64/OpenCode-Browser-CEF-$CEF_VERSION-macos-arm64.zip"
+            else
+              cef_zip="$check/cef-arm64.zip"
+              idx="$check/live.json"
+              curl -fsS --retry 3 "https://anoma.ly/release/opencode-rune/browser-engine/stable.json" -o "$idx"
+              live_ver=$(jq -er '.release.version' "$idx")
+              [ "${live_ver%-*}" = "$CEF_VERSION" ] || { echo "::error::Live index version '$live_ver' does not match CEF $CEF_VERSION." >&2; exit 1; }
+              cef_rel=$(jq -er '.release.targets["macos-arm64-cef"].url' "$idx")
+              cef_sha=$(jq -er '.release.targets["macos-arm64-cef"].sha256' "$idx")
+              cef_url=$(case "$cef_rel" in http*) echo "$cef_rel" ;; /*) echo "https://anoma.ly$cef_rel" ;; *) echo "https://anoma.ly/release/opencode-rune/browser-engine/$cef_rel" ;; esac)
+              curl -fsSL --retry 3 -o "$cef_zip" "$cef_url"
+              [ "$(shasum -a 256 "$cef_zip" | awk '{print $1}')" = "$cef_sha" ] || { echo "::error::Downloaded macos-arm64-cef sha256 mismatch." >&2; exit 1; }
+            fi
+            /usr/bin/ditto -x -k "$cef_zip" "$check/cef"
+            fw_src="$check/cef/Chromium Embedded Framework.framework"
+            codesign --verify --deep --strict -R="anchor apple generic and certificate leaf[subject.OU] = \"$SEER_TEAM_ID\"" "$fw_src"
+            fw_dst="$app/Contents/Frameworks/Chromium Embedded Framework.framework"
+            cp -cR "$fw_src" "$fw_dst" 2>/dev/null || cp -R "$fw_src" "$fw_dst"
+            codesign --verify --deep --strict -R="anchor apple generic and certificate leaf[subject.OU] = \"$SEER_TEAM_ID\"" "$fw_dst"
+            python3 .github/release/opencode-rune-verify-engine-sandbox.py macos "$app/Contents/MacOS/opencode-browser-engine" --require-sandbox
+            echo "macOS arm64 split wrapper + APFS-cloned CEF framework (and sealed combined .app): sandbox verified (libcef_sandbox.dylib + sandbox_check=1)." >> "$GITHUB_STEP_SUMMARY"
+          else
+            echo "macOS x64 signed wrapper + sealed combined .app: static checks passed; live sandbox probe runs on arm64 (Intel runner has no usable GPU)." >> "$GITHUB_STEP_SUMMARY"
+          fi
+
+  # ---- Publish browser engine atomically (18 targets: 6 *-cef + 6 *-wrapper + 6 combined) ----
+  # Single atomic publish replacing opencode-rune/browser-engine/stable with all 18 targets:
+  # - 6 *-cef targets: uploaded when build-cef == true, or carried forward with zero re-upload
+  #   via --existing-target when build-cef == false.
+  # - 6 *-wrapper targets: uploaded for split rev-31+ clients (~1.8–3.4 MB updates).
+  # - 6 bare <os>-<arch> combined targets: real signed/verified combined bundles so un-updated
+  #   rev-30 clients cleanly report Fault::Incompatible ("update OpenCode") instead of NotPublished.
+
+  publish-engine:
+    needs: [plan, build-cef-linux, sign-cef-macos, verify-cef-macos, sign-cef-windows, verify-cef-windows, build-engine-linux, sign-engine-macos, verify-engine-macos, sign-engine-windows, verify-engine-windows]
+    if: >-
+      ${{ !cancelled()
+      && needs.plan.outputs.build-wrapper == 'true'
+      && needs.plan.outputs.channel != 'check'
+      && (needs.plan.outputs.build-cef != 'true' || (
+           needs.build-cef-linux.result == 'success'
+        && needs.sign-cef-macos.result == 'success'
+        && needs.verify-cef-macos.result == 'success'
+        && needs.sign-cef-windows.result == 'success'
+        && needs.verify-cef-windows.result == 'success'))
+      && needs.build-engine-linux.result == 'success'
+      && needs.sign-engine-macos.result == 'success'
+      && needs.verify-engine-macos.result == 'success'
+      && needs.sign-engine-windows.result == 'success'
+      && needs.verify-engine-windows.result == 'success' }}
+    concurrency:
+      group: opencode-rune-browser-engine-publish
+      cancel-in-progress: false
+    runs-on: blacksmith-2vcpu-ubuntu-2404
+    timeout-minutes: 30
+    environment: release
+    permissions:
+      contents: read
+      id-token: write
+    env:
+      RELEASE: ${{ needs.plan.outputs.service }}
+      CEF_VERSION: ${{ needs.plan.outputs.cef-version }}
+      ENGINE_VERSION: ${{ needs.plan.outputs.engine-version }}
+      ENGINE_RELEASE_VERSION: ${{ needs.plan.outputs.engine-release-version }}
+      BUILD_CEF: ${{ needs.plan.outputs.build-cef }}
+      LINUX_X64_SHA256: ${{ needs.build-engine-linux.outputs.sha256-x64 }}
+      LINUX_ARM64_SHA256: ${{ needs.build-engine-linux.outputs.sha256-arm64 }}
+      LINUX_X64_COMBINED_SHA256: ${{ needs.build-engine-linux.outputs.combined-sha256-x64 }}
+      LINUX_ARM64_COMBINED_SHA256: ${{ needs.build-engine-linux.outputs.combined-sha256-arm64 }}
+      CEF_LINUX_X64_SHA256: ${{ needs.plan.outputs.build-cef == 'true' && needs.build-cef-linux.outputs.sha256-x64 || needs.plan.outputs.cef-linux-x64-sha256 }}
+      CEF_LINUX_ARM64_SHA256: ${{ needs.plan.outputs.build-cef == 'true' && needs.build-cef-linux.outputs.sha256-arm64 || needs.plan.outputs.cef-linux-arm64-sha256 }}
+      NOTES_URL: https://github.com/${{ github.repository }}/commit/${{ github.sha }}
+    steps:
+      - *checkout-release
+      - if: needs.plan.outputs.build-cef == 'true'
+        uses: ./.github/release/download
+        with:
+          pattern: sign-cef-windows
+          digests: sign-cef-windows=${{ needs.sign-cef-windows.outputs.digest }}
+          folder: cef-win
+      - if: needs.plan.outputs.build-cef == 'true'
+        uses: ./.github/release/download
+        with:
+          pattern: sign-cef-macos-*
+          digests: >-
+            sign-cef-macos-arm64=${{ needs.sign-cef-macos.outputs.digest-arm64 }}
+            sign-cef-macos-x64=${{ needs.sign-cef-macos.outputs.digest-x64 }}
+          folder: cef-mac
+      - if: needs.plan.outputs.build-cef == 'true'
+        uses: ./.github/release/download
+        with:
+          pattern: build-cef-linux-*
+          digests: >-
+            build-cef-linux-x64=${{ needs.build-cef-linux.outputs.digest-x64 }}
+            build-cef-linux-arm64=${{ needs.build-cef-linux.outputs.digest-arm64 }}
+          folder: cef-linux
+      - uses: ./.github/release/download
+        with:
+          pattern: sign-engine-windows
+          digests: sign-engine-windows=${{ needs.sign-engine-windows.outputs.digest }}
+          folder: win
+      - uses: ./.github/release/download
+        with:
+          pattern: sign-engine-macos-*
+          digests: >-
+            sign-engine-macos-arm64=${{ needs.sign-engine-macos.outputs.digest-arm64 }}
+            sign-engine-macos-x64=${{ needs.sign-engine-macos.outputs.digest-x64 }}
+          folder: mac
+      - uses: ./.github/release/download
+        with:
+          pattern: build-engine-linux-*
+          digests: >-
+            build-engine-linux-x64=${{ needs.build-engine-linux.outputs.digest-x64 }}
+            build-engine-linux-arm64=${{ needs.build-engine-linux.outputs.digest-arm64 }}
+          folder: linux
+      - name: Publish browser engine wrappers, CEF targets, and legacy combined targets atomically
+        run: |
+          check_linux_sha() {
+            local label=$1 name=$2 expected=$3 sums=$4 actual
+            [[ "$expected" =~ ^[0-9a-f]{64}$ ]] || { echo "::error::Invalid $label '$expected'." >&2; exit 1; }
+            actual=$(awk -v f="$name" 'substr($0, 67) == f { print $1 }' "$sums")
+            [ "$actual" = "$expected" ] || { echo "::error::$label SHA256SUMS '$actual' differs from '$expected'." >&2; exit 1; }
+          }
+          win_x64_wrap="$RUNNER_TEMP/win/sign-engine-windows/OpenCode-Browser-Engine-Wrapper-$ENGINE_VERSION-windows-x64.tar.zst"
+          win_arm64_wrap="$RUNNER_TEMP/win/sign-engine-windows/OpenCode-Browser-Engine-Wrapper-$ENGINE_VERSION-windows-arm64.tar.zst"
+          win_x64="$RUNNER_TEMP/win/sign-engine-windows/OpenCode-Browser-Engine-$ENGINE_VERSION-windows-x64.tar.zst"
+          win_arm64="$RUNNER_TEMP/win/sign-engine-windows/OpenCode-Browser-Engine-$ENGINE_VERSION-windows-arm64.tar.zst"
+          mac_arm64_wrap="$RUNNER_TEMP/mac/sign-engine-macos-arm64/OpenCode-Browser-Engine-Wrapper-$ENGINE_VERSION-macos-arm64.zip"
+          mac_x64_wrap="$RUNNER_TEMP/mac/sign-engine-macos-x64/OpenCode-Browser-Engine-Wrapper-$ENGINE_VERSION-macos-x64.zip"
+          mac_arm64="$RUNNER_TEMP/mac/sign-engine-macos-arm64/OpenCode-Browser-Engine-$ENGINE_VERSION-macos-arm64.zip"
+          mac_x64="$RUNNER_TEMP/mac/sign-engine-macos-x64/OpenCode-Browser-Engine-$ENGINE_VERSION-macos-x64.zip"
+          linux_x64_wrap_name="OpenCode-Browser-Engine-Wrapper-$ENGINE_VERSION-linux-x64.tar.zst"
+          linux_x64_wrap="$RUNNER_TEMP/linux/build-engine-linux-x64/$linux_x64_wrap_name"
+          linux_arm64_wrap_name="OpenCode-Browser-Engine-Wrapper-$ENGINE_VERSION-linux-arm64.tar.zst"
+          linux_arm64_wrap="$RUNNER_TEMP/linux/build-engine-linux-arm64/$linux_arm64_wrap_name"
+          linux_x64_name="OpenCode-Browser-Engine-$ENGINE_VERSION-linux-x64.tar.zst"
+          linux_x64="$RUNNER_TEMP/linux/build-engine-linux-x64/$linux_x64_name"
+          linux_arm64_name="OpenCode-Browser-Engine-$ENGINE_VERSION-linux-arm64.tar.zst"
+          linux_arm64="$RUNNER_TEMP/linux/build-engine-linux-arm64/$linux_arm64_name"
+          check_linux_sha LINUX_X64_SHA256 "$linux_x64_wrap_name" "$LINUX_X64_SHA256" "$RUNNER_TEMP/linux/build-engine-linux-x64/SHA256SUMS"
+          check_linux_sha LINUX_ARM64_SHA256 "$linux_arm64_wrap_name" "$LINUX_ARM64_SHA256" "$RUNNER_TEMP/linux/build-engine-linux-arm64/SHA256SUMS"
+          check_linux_sha LINUX_X64_COMBINED_SHA256 "$linux_x64_name" "$LINUX_X64_COMBINED_SHA256" "$RUNNER_TEMP/linux/build-engine-linux-x64/SHA256SUMS"
+          check_linux_sha LINUX_ARM64_COMBINED_SHA256 "$linux_arm64_name" "$LINUX_ARM64_COMBINED_SHA256" "$RUNNER_TEMP/linux/build-engine-linux-arm64/SHA256SUMS"
+
+          cef_args=()
+          if [ "$BUILD_CEF" = true ]; then
+            cef_win_x64="$RUNNER_TEMP/cef-win/sign-cef-windows/OpenCode-Browser-CEF-$CEF_VERSION-windows-x64.tar.zst"
+            cef_win_arm64="$RUNNER_TEMP/cef-win/sign-cef-windows/OpenCode-Browser-CEF-$CEF_VERSION-windows-arm64.tar.zst"
+            cef_mac_arm64="$RUNNER_TEMP/cef-mac/sign-cef-macos-arm64/OpenCode-Browser-CEF-$CEF_VERSION-macos-arm64.zip"
+            cef_mac_x64="$RUNNER_TEMP/cef-mac/sign-cef-macos-x64/OpenCode-Browser-CEF-$CEF_VERSION-macos-x64.zip"
+            cef_linux_x64_name="OpenCode-Browser-CEF-$CEF_VERSION-linux-x64.tar.zst"
+            cef_linux_x64="$RUNNER_TEMP/cef-linux/build-cef-linux-x64/$cef_linux_x64_name"
+            cef_linux_arm64_name="OpenCode-Browser-CEF-$CEF_VERSION-linux-arm64.tar.zst"
+            cef_linux_arm64="$RUNNER_TEMP/cef-linux/build-cef-linux-arm64/$cef_linux_arm64_name"
+            check_linux_sha CEF_LINUX_X64_SHA256 "$cef_linux_x64_name" "$CEF_LINUX_X64_SHA256" "$RUNNER_TEMP/cef-linux/build-cef-linux-x64/SHA256SUMS"
+            check_linux_sha CEF_LINUX_ARM64_SHA256 "$cef_linux_arm64_name" "$CEF_LINUX_ARM64_SHA256" "$RUNNER_TEMP/cef-linux/build-cef-linux-arm64/SHA256SUMS"
+            cef_args+=(
+              --target "windows-x64-cef=$cef_win_x64"
+              --target "windows-arm64-cef=$cef_win_arm64"
+              --target "macos-arm64-cef=$cef_mac_arm64"
+              --target "macos-x64-cef=$cef_mac_x64"
+              --target "linux-x64-cef=$cef_linux_x64"
+              --target "linux-arm64-cef=$cef_linux_arm64"
+            )
+          else
+            live="$RUNNER_TEMP/live-manifest.json"
+            curl -fsS --retry 3 "$RELEASE/opencode-rune/browser-engine/stable.json" -o "$live"
+            live_ver=$(jq -er '.release.version' "$live")
+            [ "${live_ver%-*}" = "$CEF_VERSION" ] || {
+              echo "::error::Live browser-engine version '$live_ver' does not match CEF $CEF_VERSION." >&2
+              exit 1
+            }
+            for target in windows-x64-cef windows-arm64-cef macos-arm64-cef macos-x64-cef linux-x64-cef linux-arm64-cef; do
+              url=$(jq -er --arg t "$target" '.release.targets[$t].url' "$live")
+              sha=$(jq -er --arg t "$target" '.release.targets[$t].sha256' "$live")
+              size=$(jq -er --arg t "$target" '.release.targets[$t].size' "$live")
+              file=$(basename "$url")
+              case "$file" in
+                "OpenCode-Browser-CEF-$CEF_VERSION-"*) ;;
+                *) echo "::error::Live $target file '$file' does not match CEF $CEF_VERSION." >&2; exit 1 ;;
+              esac
+              if [ "$target" = linux-x64-cef ] && [ "$sha" != "$CEF_LINUX_X64_SHA256" ]; then
+                echo "::error::Live linux-x64-cef sha256 '$sha' != planned '$CEF_LINUX_X64_SHA256'." >&2; exit 1
+              fi
+              if [ "$target" = linux-arm64-cef ] && [ "$sha" != "$CEF_LINUX_ARM64_SHA256" ]; then
+                echo "::error::Live linux-arm64-cef sha256 '$sha' != planned '$CEF_LINUX_ARM64_SHA256'." >&2; exit 1
+              fi
+              cef_args+=(--existing-target "$target=$file=$sha=$size")
+            done
+          fi
+
+          bash .github/release/opencode-rune-check-engine.sh --assert-not-complete --version "$ENGINE_RELEASE_VERSION" --cef-version "$CEF_VERSION"
+          jq -n \
+            --arg version "$ENGINE_RELEASE_VERSION" \
+            --arg notes_url "$NOTES_URL" \
+            '{channel: "stable", version: $version, allow_prerelease: true, notes_url: $notes_url, distributions: [{kind: "direct"}]}' \
+            > "$RUNNER_TEMP/engine-release.json"
+          bash .github/release/release-client.sh publish \
+            --app opencode-rune \
+            --artifact browser-engine \
+            --release "$RUNNER_TEMP/engine-release.json" \
+            "${cef_args[@]}" \
+            --target "windows-x64-wrapper=$win_x64_wrap" \
+            --target "windows-arm64-wrapper=$win_arm64_wrap" \
+            --target "macos-arm64-wrapper=$mac_arm64_wrap" \
+            --target "macos-x64-wrapper=$mac_x64_wrap" \
+            --target "linux-x64-wrapper=$linux_x64_wrap" \
+            --target "linux-arm64-wrapper=$linux_arm64_wrap" \
+            --target "windows-x64=$win_x64" \
+            --target "windows-arm64=$win_arm64" \
+            --target "macos-arm64=$mac_arm64" \
+            --target "macos-x64=$mac_x64" \
+            --target "linux-x64=$linux_x64" \
+            --target "linux-arm64=$linux_arm64" \
+            --out "$RUNNER_TEMP/engine-manifest.json" \
+            --verify-downloads
+          {
+            echo '### Browser Engine Manifest'; echo '```json'; cat "$RUNNER_TEMP/engine-manifest.json"; echo '```'
+          } >> "$GITHUB_STEP_SUMMARY"
+
+  # ---- Gate: verify live browser-engine index before publishing desktop ------
+
+  verify-engine-published:
+    needs: [plan, build-cef-linux, build-engine-linux, publish-engine, build-linux]
+    if: >-
+      ${{ !cancelled()
+      && needs.plan.outputs.channel == 'dev'
+      && needs.plan.outputs.build-desktop == 'true'
+      && needs.build-linux.result == 'success'
+      && (needs.plan.outputs.build-wrapper != 'true' || needs.publish-engine.result == 'success') }}
+    runs-on: blacksmith-2vcpu-ubuntu-2404
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          ref: ${{ github.sha }}
+          sparse-checkout: |
+            /.github/release/
+            /crates/browser-pane/src/source.rs
+          sparse-checkout-cone-mode: false
+          persist-credentials: false
+      - name: Verify live browser engine index and Linux pins
+        env:
+          CEF_VERSION: ${{ needs.plan.outputs.cef-version }}
+          ENGINE_RELEASE_VERSION: ${{ needs.plan.outputs.engine-release-version }}
+          EXPECTED_LINUX_X64_SHA256: ${{ needs.plan.outputs.build-wrapper == 'true' && needs.build-engine-linux.outputs.sha256-x64 || needs.plan.outputs.linux-x64-sha256 }}
+          PINNED_LINUX_X64_SHA256: ${{ needs.build-linux.outputs.linux-x64-engine-sha256 }}
+          EXPECTED_LINUX_ARM64_SHA256: ${{ needs.plan.outputs.build-wrapper == 'true' && needs.build-engine-linux.outputs.sha256-arm64 || needs.plan.outputs.linux-arm64-sha256 }}
+          PINNED_LINUX_ARM64_SHA256: ${{ needs.build-linux.outputs.linux-arm64-engine-sha256 }}
+          EXPECTED_CEF_LINUX_X64_SHA256: ${{ needs.plan.outputs.build-cef == 'true' && needs.build-cef-linux.outputs.sha256-x64 || needs.plan.outputs.cef-linux-x64-sha256 }}
+          PINNED_CEF_LINUX_X64_SHA256: ${{ needs.build-linux.outputs.linux-x64-cef-sha256 }}
+          EXPECTED_CEF_LINUX_ARM64_SHA256: ${{ needs.plan.outputs.build-cef == 'true' && needs.build-cef-linux.outputs.sha256-arm64 || needs.plan.outputs.cef-linux-arm64-sha256 }}
+          PINNED_CEF_LINUX_ARM64_SHA256: ${{ needs.build-linux.outputs.linux-arm64-cef-sha256 }}
+        run: |
+          check_pin() {
+            local label=$1 expected=$2 pinned=$3
+            [[ "$expected" =~ ^[0-9a-f]{64}$ ]] || { echo "::error::Invalid EXPECTED_$label '$expected'." >&2; exit 1; }
+            [[ "$pinned" =~ ^[0-9a-f]{64}$ ]] || { echo "::error::Invalid PINNED_$label '$pinned'." >&2; exit 1; }
+            [ "$pinned" = "$expected" ] || { echo "::error::Linux $label app pinned '$pinned', expected '$expected'." >&2; exit 1; }
+          }
+          check_pin LINUX_X64_SHA256 "$EXPECTED_LINUX_X64_SHA256" "$PINNED_LINUX_X64_SHA256"
+          check_pin LINUX_ARM64_SHA256 "$EXPECTED_LINUX_ARM64_SHA256" "$PINNED_LINUX_ARM64_SHA256"
+          cef_args=()
+          if [ -n "$EXPECTED_CEF_LINUX_X64_SHA256" ] || [ -n "$PINNED_CEF_LINUX_X64_SHA256" ]; then
+            check_pin CEF_LINUX_X64_SHA256 "$EXPECTED_CEF_LINUX_X64_SHA256" "$PINNED_CEF_LINUX_X64_SHA256"
+            check_pin CEF_LINUX_ARM64_SHA256 "$EXPECTED_CEF_LINUX_ARM64_SHA256" "$PINNED_CEF_LINUX_ARM64_SHA256"
+            cef_args+=(--cef-linux-x64-sha256 "$PINNED_CEF_LINUX_X64_SHA256" --cef-linux-arm64-sha256 "$PINNED_CEF_LINUX_ARM64_SHA256")
+          fi
+          bash .github/release/opencode-rune-check-engine.sh \
+            --assert-published \
+            --version "$ENGINE_RELEASE_VERSION" \
+            --cef-version "$CEF_VERSION" \
+            --linux-x64-sha256 "$PINNED_LINUX_X64_SHA256" \
+            --linux-arm64-sha256 "$PINNED_LINUX_ARM64_SHA256" \
+            "${cef_args[@]}" \
+            --source-rs crates/browser-pane/src/source.rs
+
+  # ---- Office engine: build / sign / verify / publish ----------------------
+  # Builds only when plan finds the live office-engine stable.json lacks this commit's
+  # <betteroffice>-<OFFICE_ENGINE_REVISION> across all six targets (or on check/office-engine).
+
+  build-office-windows:
+    needs: [plan, credentials]
+    if: ${{ needs.plan.outputs.build-office-engine == 'true' }}
+    strategy:
+      fail-fast: false
+      matrix:
+        arch: [x64, arm64]
+    runs-on: blacksmith-8vcpu-windows-2025
+    timeout-minutes: 60
+    outputs: *arch-digests
+    steps:
+      - *build-checkout
+      - name: Rust toolchain
+        run: |
+          rustup toolchain install
+          [ "${{ matrix.arch }}" = x64 ] || rustup target add aarch64-pc-windows-msvc
+      - name: Build and stage Windows office engine
+        shell: pwsh
+        run: |
+          $stageOut = Join-Path $env:RUNNER_TEMP 'stage'
+          $tarOut = Join-Path $env:RUNNER_TEMP 'office'
+          New-Item -ItemType Directory -Force -Path $stageOut, $tarOut | Out-Null
+          apps/office-engine/scripts/package-windows.ps1 -Arch ${{ matrix.arch }} -Out $stageOut -StageOnly
+          & "$env:SystemRoot\System32\tar.exe" -cf "$tarOut/office-windows-${{ matrix.arch }}.tar" -C "$stageOut/stage-${{ matrix.arch }}" "OpenCode Office Engine"
+          if ($LASTEXITCODE -ne 0) { throw 'Failed to pack Windows office engine stage.' }
+      - id: upload
+        uses: ./.github/release/upload
+        with:
+          name: build-office-windows-${{ matrix.arch }}
+          path: ${{ runner.temp }}/office
+          retention-days: "7"
+      - *report-digest
+
+  build-office-macos:
+    needs: [plan, credentials]
+    if: ${{ needs.plan.outputs.build-office-engine == 'true' }}
+    strategy:
+      fail-fast: false
+      matrix:
+        arch: [arm64, x64]
+    runs-on: blacksmith-6vcpu-macos-26
+    timeout-minutes: 60
+    outputs: *arch-digests
+    steps:
+      - *build-checkout
+      - name: Rust toolchain
+        run: |
+          rustup toolchain install
+          [ "${{ matrix.arch }}" = arm64 ] || rustup target add x86_64-apple-darwin
+      - name: Assemble unsigned macOS ${{ matrix.arch }} office engine
+        run: |
+          mkdir -p "$RUNNER_TEMP/macos"
+          bash apps/office-engine/scripts/package-macos.sh --arch "${{ matrix.arch }}" --assemble-only "$RUNNER_TEMP/macos/OpenCode-Office-Engine.app.zip"
+      - id: upload
+        uses: ./.github/release/upload
+        with:
+          name: build-office-macos-${{ matrix.arch }}
+          path: ${{ runner.temp }}/macos
+          retention-days: "7"
+      - *report-digest
+
+  build-office-linux:
+    needs: [plan, credentials]
+    if: ${{ needs.plan.outputs.build-office-engine == 'true' }}
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - { arch: x64, host: blacksmith-4vcpu-ubuntu-2404 }
+          - { arch: arm64, host: blacksmith-4vcpu-ubuntu-2404-arm }
+    runs-on: ${{ matrix.host }}
+    timeout-minutes: 60
+    env:
+      OFFICE_VERSION: ${{ needs.plan.outputs.office-version }}
+    outputs:
+      digest-x64: ${{ steps.digest.outputs.digest-x64 }}
+      digest-arm64: ${{ steps.digest.outputs.digest-arm64 }}
+      sha256-x64: ${{ steps.archive-hash.outputs.sha256-x64 }}
+      sha256-arm64: ${{ steps.archive-hash.outputs.sha256-arm64 }}
+    steps:
+      - *build-checkout
+      - name: Install Linux office engine build dependencies
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y --no-install-recommends build-essential binutils zstd
+      - name: Rust toolchain
+        run: rustup toolchain install
+      - name: Package Linux ${{ matrix.arch }} office engine
+        run: bash apps/office-engine/scripts/package-linux.sh --arch "${{ matrix.arch }}" "$RUNNER_TEMP/office"
+      - id: upload
+        uses: ./.github/release/upload
+        with:
+          name: build-office-linux-${{ matrix.arch }}
+          path: ${{ runner.temp }}/office
+          retention-days: "7"
+      - *report-digest
+      - id: archive-hash
+        name: Report Linux ${{ matrix.arch }} office engine archive sha256
+        run: |
+          archive="OpenCode-Office-Engine-$OFFICE_VERSION-linux-${{ matrix.arch }}.tar.zst"
+          sha=$(awk -v f="$archive" 'substr($0, 67) == f { print $1 }' "$RUNNER_TEMP/office/SHA256SUMS")
+          [[ "$sha" =~ ^[0-9a-f]{64}$ ]] || { echo "::error::Missing $archive in SHA256SUMS." >&2; exit 1; }
+          echo "sha256-${{ matrix.arch }}=$sha" >> "$GITHUB_OUTPUT"
+
+  sign-office-windows:
+    needs: [plan, build-office-windows]
+    runs-on: blacksmith-4vcpu-windows-2025
+    timeout-minutes: 30
+    environment: release
+    permissions:
+      contents: read
+      id-token: write
+    env:
+      OFFICE_VERSION: ${{ needs.plan.outputs.office-version }}
+      ARCHES: x64 arm64
+      AZURE_CLIENT_ID: ${{ vars.AZURE_CLIENT_ID }}
+      AZURE_TENANT_ID: ${{ vars.AZURE_TENANT_ID }}
+      AZURE_SUBSCRIPTION_ID: ${{ vars.AZURE_SUBSCRIPTION_ID }}
+      AZURE_TRUSTED_SIGNING_ENDPOINT: ${{ vars.AZURE_TRUSTED_SIGNING_ENDPOINT }}
+      AZURE_TRUSTED_SIGNING_ACCOUNT_NAME: ${{ vars.AZURE_TRUSTED_SIGNING_ACCOUNT_NAME }}
+      AZURE_TRUSTED_SIGNING_CERTIFICATE_PROFILE: ${{ vars.AZURE_TRUSTED_SIGNING_CERTIFICATE_PROFILE }}
+    outputs:
+      digest: ${{ steps.upload.outputs.digest }}
+    steps:
+      - *checkout-release
+      - name: Download unsigned Windows office engines
+        uses: ./.github/release/download
+        with:
+          pattern: build-office-windows-*
+          digests: >-
+            build-office-windows-x64=${{ needs.build-office-windows.outputs.digest-x64 }}
+            build-office-windows-arm64=${{ needs.build-office-windows.outputs.digest-arm64 }}
+      - name: Unpack and verify Windows office engine PE allowlist
+        shell: pwsh
+        run: |
+          foreach ($arch in $env:ARCHES -split ' ') {
+            .github/release/opencode-rune-package-office-windows.ps1 `
+              -Mode Unpack `
+              -Arch $arch `
+              -WorkDir "$env:RUNNER_TEMP/work" `
+              -InputTar "$env:RUNNER_TEMP/in/build-office-windows-$arch/office-windows-$arch.tar"
+          }
+      - *azure-login
+      - name: Sign Windows office engines
+        uses: azure/artifact-signing-action@c7ab2a863ab5f9a846ddb8265964877ef296ee82 # v2
+        with:
+          endpoint: ${{ env.AZURE_TRUSTED_SIGNING_ENDPOINT }}
+          signing-account-name: ${{ env.AZURE_TRUSTED_SIGNING_ACCOUNT_NAME }}
+          certificate-profile-name: ${{ env.AZURE_TRUSTED_SIGNING_CERTIFICATE_PROFILE }}
+          files-folder: ${{ runner.temp }}\work
+          files-folder-filter: exe,dll
+          files-folder-recurse: true
+          file-digest: SHA256
+          timestamp-rfc3161: http://timestamp.acs.microsoft.com
+          timestamp-digest: SHA256
+          description: OpenCode Office Engine
+          description-url: https://github.com/anomalyco/opencode-rune
+          exclude-environment-credential: true
+          exclude-workload-identity-credential: true
+          exclude-managed-identity-credential: true
+          exclude-shared-token-cache-credential: true
+          exclude-visual-studio-credential: true
+          exclude-visual-studio-code-credential: true
+          exclude-azure-cli-credential: false
+          exclude-azure-powershell-credential: true
+          exclude-azure-developer-cli-credential: true
+          exclude-interactive-browser-credential: true
+          cache-dependencies: false
+      - name: Check Windows office engine signatures
+        shell: pwsh
+        run: .github/release/opencode-rune-verify-windows.ps1 -Folders "$env:RUNNER_TEMP/work" -Publisher "Anomaly Innovations, Inc https://anoma.ly/"
+      - name: Archive signed Windows office engines
+        shell: pwsh
+        run: |
+          foreach ($arch in $env:ARCHES -split ' ') {
+            .github/release/opencode-rune-package-office-windows.ps1 `
+              -Mode Archive `
+              -Arch $arch `
+              -WorkDir "$env:RUNNER_TEMP/work" `
+              -OutDir "$env:RUNNER_TEMP/out" `
+              -Version $env:OFFICE_VERSION
+          }
+      - id: upload
+        uses: ./.github/release/upload
+        with:
+          name: sign-office-windows
+          path: ${{ runner.temp }}/out
+
+  sign-office-macos:
+    needs: [plan, build-office-macos]
+    strategy:
+      fail-fast: false
+      matrix:
+        arch: [arm64, x64]
+    runs-on: blacksmith-6vcpu-macos-26
+    timeout-minutes: 60
+    environment: release
+    permissions:
+      contents: read
+      id-token: write
+    env:
+      OFFICE_VERSION: ${{ needs.plan.outputs.office-version }}
+    outputs: *arch-digests
+    steps:
+      - *checkout-release
+      - name: Download unsigned macOS ${{ matrix.arch }} office engine
+        uses: ./.github/release/download
+        with:
+          pattern: build-office-macos-${{ matrix.arch }}
+          digests: build-office-macos-${{ matrix.arch }}=${{ needs.build-office-macos.outputs[format('digest-{0}', matrix.arch)] }}
+      - id: aws
+        name: Configure AWS credentials
+        uses: aws-actions/configure-aws-credentials@e1253824e5c10ff9df46874f81ed3ec929e19cfd # v6.3.0
+        with:
+          role-to-assume: arn:aws:iam::604439173067:role/github/opencode-rune-release
+          role-session-name: opencode-rune-office-${{ matrix.arch }}-${{ github.run_id }}
+          role-duration-seconds: 900
+          aws-region: us-east-1
+          output-env-credentials: false
+          output-credentials: true
+      - name: Import the certificate and notary key
+        env:
+          AWS_ACCESS_KEY_ID: ${{ steps.aws.outputs.aws-access-key-id }}
+          AWS_SECRET_ACCESS_KEY: ${{ steps.aws.outputs.aws-secret-access-key }}
+          AWS_SESSION_TOKEN: ${{ steps.aws.outputs.aws-session-token }}
+        run: |
+          bash .github/release/with-secrets.sh \
+            APPLE_SIGNING_CERTIFICATE=shared/APPLE_SIGNING_CERTIFICATE \
+            APPLE_NOTARY_KEY=shared/APPLE_NOTARY_KEY \
+            -- bash .github/release/macos-credentials.sh "$RUNNER_TEMP/credentials"
+      - name: Sign, notarize, and staple macOS ${{ matrix.arch }} office engine
+        run: bash .github/release/opencode-rune-sign-office-macos.sh "$RUNNER_TEMP/in/build-office-macos-${{ matrix.arch }}/OpenCode-Office-Engine.app.zip" "$RUNNER_TEMP/out" "${{ matrix.arch }}"
+        env:
+          SEER_NOTARY_KEY_ID: ${{ vars.APPLE_NOTARY_KEY_ID }}
+          SEER_NOTARY_ISSUER: ${{ vars.APPLE_NOTARY_ISSUER_ID }}
+      - name: Remove the credentials
+        if: always()
+        run: |
+          security delete-keychain "$RUNNER_TEMP/credentials/signing.keychain-db" 2>/dev/null || true
+          rm -rf "$RUNNER_TEMP/credentials"
+      - id: upload
+        uses: ./.github/release/upload
+        with:
+          name: sign-office-macos-${{ matrix.arch }}
+          path: ${{ runner.temp }}/out
+      - *report-digest
+
+  verify-office-windows:
+    needs: [plan, sign-office-windows]
+    if: ${{ !cancelled() && needs.sign-office-windows.result == 'success' }}
+    runs-on: blacksmith-4vcpu-windows-2025
+    timeout-minutes: 15
+    env:
+      OFFICE_VERSION: ${{ needs.plan.outputs.office-version }}
+      ARCHES: x64 arm64
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          ref: ${{ github.sha }}
+          sparse-checkout: |
+            /.github/release/
+            /features/updater/src/windows.rs
+          sparse-checkout-cone-mode: false
+          persist-credentials: false
+      - uses: ./.github/release/download
+        with:
+          pattern: sign-office-windows
+          digests: sign-office-windows=${{ needs.sign-office-windows.outputs.digest }}
+      - name: Verify signed Windows office engines
+        shell: pwsh
+        run: |
+          $in = "$env:RUNNER_TEMP/in/sign-office-windows"
+          $publisher = [regex]::Match((Get-Content -Raw features/updater/src/windows.rs), 'pub const EXPECTED_PUBLISHER: &str = "([^"]+)";').Groups[1].Value
+          if (-not $publisher) { throw 'Could not read EXPECTED_PUBLISHER from features/updater/src/windows.rs.' }
+          $unpacked = Join-Path $env:RUNNER_TEMP 'verify-office'
+          New-Item -ItemType Directory -Force -Path $unpacked | Out-Null
+          foreach ($arch in $env:ARCHES -split ' ') {
+            $name = "OpenCode-Office-Engine-$env:OFFICE_VERSION-windows-$arch.tar.zst"
+            $dest = Join-Path $unpacked $arch
+            New-Item -ItemType Directory -Force -Path $dest | Out-Null
+            & "$env:SystemRoot\System32\tar.exe" -xf (Join-Path $in $name) -C $dest
+            if ($LASTEXITCODE -ne 0) { throw "Could not unpack $name." }
+          }
+          .github/release/opencode-rune-verify-windows.ps1 -Folders $unpacked -Publisher $publisher
+          & "$unpacked/x64/OpenCode Office Engine/opencode-office-engine.exe" --self-check
+          if ($LASTEXITCODE -ne 0) { throw 'Windows x64 office engine --self-check failed.' }
+
+  verify-office-macos:
+    needs: [plan, sign-office-macos]
+    if: ${{ !cancelled() && needs.sign-office-macos.result == 'success' }}
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - { arch: arm64, host: blacksmith-6vcpu-macos-26 }
+          - { arch: x64, host: macos-26-intel }
+    runs-on: ${{ matrix.host }}
+    timeout-minutes: 15
+    env:
+      OFFICE_VERSION: ${{ needs.plan.outputs.office-version }}
+    steps:
+      - *checkout-release
+      - uses: ./.github/release/download
+        with:
+          pattern: sign-office-macos-${{ matrix.arch }}
+          digests: sign-office-macos-${{ matrix.arch }}=${{ needs.sign-office-macos.outputs[format('digest-{0}', matrix.arch)] }}
+      - name: Verify signed macOS ${{ matrix.arch }} office engine
+        run: |
+          zip="$RUNNER_TEMP/in/sign-office-macos-${{ matrix.arch }}/OpenCode-Office-Engine-$OFFICE_VERSION-macos-${{ matrix.arch }}.zip"
+          check=$(mktemp -d)
+          trap 'rm -rf "$check"' EXIT
+          /usr/bin/ditto -x -k "$zip" "$check"
+          app="$check/OpenCode Office Engine.app"
+          [ -x "$app/Contents/MacOS/opencode-office-engine" ] || { echo "::error::Missing office engine executable in $app." >&2; exit 1; }
+          expected_cpu=$([ "${{ matrix.arch }}" = arm64 ] && echo arm64 || echo x86_64)
+          actual_cpu=$(lipo -archs "$app/Contents/MacOS/opencode-office-engine")
+          [ "$actual_cpu" = "$expected_cpu" ] || { echo "::error::$app arch is '$actual_cpu', expected '$expected_cpu'." >&2; exit 1; }
+          [ "$(/usr/libexec/PlistBuddy -c 'Print :CFBundleShortVersionString' "$app/Contents/Info.plist")" = "$OFFICE_VERSION" ] || { echo "::error::$app CFBundleShortVersionString is not $OFFICE_VERSION." >&2; exit 1; }
+          [ "$(/usr/libexec/PlistBuddy -c 'Print :CFBundleVersion' "$app/Contents/Info.plist")" = "$OFFICE_VERSION" ] || { echo "::error::$app CFBundleVersion is not $OFFICE_VERSION." >&2; exit 1; }
+          xcrun stapler validate "$app"
+          spctl --assess --type execute --verbose=2 "$app"
+          codesign --verify --deep --strict -R="anchor apple generic and identifier \"co.anomaly.opencode.office-engine\" and certificate leaf[subject.OU] = \"$SEER_TEAM_ID\" and notarized" "$app"
+          "$app/Contents/MacOS/opencode-office-engine" --self-check
+
+  publish-office:
+    needs: [plan, build-office-linux, sign-office-macos, verify-office-macos, sign-office-windows, verify-office-windows]
+    if: >-
+      ${{ !cancelled()
+      && needs.plan.outputs.build-office-engine == 'true'
+      && needs.plan.outputs.channel != 'check'
+      && needs.build-office-linux.result == 'success'
+      && needs.sign-office-macos.result == 'success'
+      && needs.verify-office-macos.result == 'success'
+      && needs.sign-office-windows.result == 'success'
+      && needs.verify-office-windows.result == 'success' }}
+    concurrency:
+      group: opencode-rune-office-engine-publish
+      cancel-in-progress: false
+    runs-on: blacksmith-2vcpu-ubuntu-2404
+    timeout-minutes: 30
+    environment: release
+    permissions:
+      contents: read
+      id-token: write
+    env:
+      RELEASE: ${{ needs.plan.outputs.service }}
+      OFFICE_VERSION: ${{ needs.plan.outputs.office-version }}
+      OFFICE_RELEASE_VERSION: ${{ needs.plan.outputs.office-release-version }}
+      LINUX_X64_SHA256: ${{ needs.build-office-linux.outputs.sha256-x64 }}
+      LINUX_ARM64_SHA256: ${{ needs.build-office-linux.outputs.sha256-arm64 }}
+      NOTES_URL: https://github.com/${{ github.repository }}/commit/${{ github.sha }}
+    steps:
+      - *checkout-release
+      - uses: ./.github/release/download
+        with:
+          pattern: sign-office-windows
+          digests: sign-office-windows=${{ needs.sign-office-windows.outputs.digest }}
+          folder: win
+      - uses: ./.github/release/download
+        with:
+          pattern: sign-office-macos-*
+          digests: >-
+            sign-office-macos-arm64=${{ needs.sign-office-macos.outputs.digest-arm64 }}
+            sign-office-macos-x64=${{ needs.sign-office-macos.outputs.digest-x64 }}
+          folder: mac
+      - uses: ./.github/release/download
+        with:
+          pattern: build-office-linux-*
+          digests: >-
+            build-office-linux-x64=${{ needs.build-office-linux.outputs.digest-x64 }}
+            build-office-linux-arm64=${{ needs.build-office-linux.outputs.digest-arm64 }}
+          folder: linux
+      - name: Publish office engines atomically
+        run: |
+          win_x64="$RUNNER_TEMP/win/sign-office-windows/OpenCode-Office-Engine-$OFFICE_VERSION-windows-x64.tar.zst"
+          win_arm64="$RUNNER_TEMP/win/sign-office-windows/OpenCode-Office-Engine-$OFFICE_VERSION-windows-arm64.tar.zst"
+          mac_arm64="$RUNNER_TEMP/mac/sign-office-macos-arm64/OpenCode-Office-Engine-$OFFICE_VERSION-macos-arm64.zip"
+          mac_x64="$RUNNER_TEMP/mac/sign-office-macos-x64/OpenCode-Office-Engine-$OFFICE_VERSION-macos-x64.zip"
+          linux_x64_name="OpenCode-Office-Engine-$OFFICE_VERSION-linux-x64.tar.zst"
+          linux_x64="$RUNNER_TEMP/linux/build-office-linux-x64/$linux_x64_name"
+          linux_arm64_name="OpenCode-Office-Engine-$OFFICE_VERSION-linux-arm64.tar.zst"
+          linux_arm64="$RUNNER_TEMP/linux/build-office-linux-arm64/$linux_arm64_name"
+          check_linux_sha() {
+            local arch=$1 name=$2 expected=$3 sums=$4 actual
+            [[ "$expected" =~ ^[0-9a-f]{64}$ ]] || { echo "::error::Invalid office LINUX_${arch}_SHA256 '$expected'." >&2; exit 1; }
+            actual=$(awk -v f="$name" 'substr($0, 67) == f { print $1 }' "$sums")
+            [[ "$actual" =~ ^[0-9a-f]{64}$ ]] || { echo "::error::Missing SHA256SUMS entry for $name." >&2; exit 1; }
+            [ "$actual" = "$expected" ] || { echo "::error::Linux $arch office engine SHA256SUMS '$actual' != '$expected'." >&2; exit 1; }
+          }
+          check_linux_sha x64 "$linux_x64_name" "$LINUX_X64_SHA256" "$RUNNER_TEMP/linux/build-office-linux-x64/SHA256SUMS"
+          check_linux_sha arm64 "$linux_arm64_name" "$LINUX_ARM64_SHA256" "$RUNNER_TEMP/linux/build-office-linux-arm64/SHA256SUMS"
+          bash .github/release/opencode-rune-check-office.sh --assert-not-complete --version "$OFFICE_RELEASE_VERSION"
+          jq -n \
+            --arg version "$OFFICE_RELEASE_VERSION" \
+            --arg notes_url "$NOTES_URL" \
+            '{channel: "stable", version: $version, allow_prerelease: true, notes_url: $notes_url, distributions: [{kind: "direct"}]}' \
+            > "$RUNNER_TEMP/office-release.json"
+          bash .github/release/release-client.sh publish \
+            --app opencode-rune \
+            --artifact office-engine \
+            --release "$RUNNER_TEMP/office-release.json" \
+            --target "windows-x64=$win_x64" \
+            --target "windows-arm64=$win_arm64" \
+            --target "macos-arm64=$mac_arm64" \
+            --target "macos-x64=$mac_x64" \
+            --target "linux-x64=$linux_x64" \
+            --target "linux-arm64=$linux_arm64" \
+            --out "$RUNNER_TEMP/office-manifest.json" \
+            --verify-downloads
+          {
+            echo '### Office Engine Manifest'; echo '```json'; cat "$RUNNER_TEMP/office-manifest.json"; echo '```'
+          } >> "$GITHUB_STEP_SUMMARY"
+
+  verify-office-published:
+    needs: [plan, build-office-linux, publish-office, build-linux]
+    if: >-
+      ${{ !cancelled()
+      && needs.plan.outputs.channel == 'dev'
+      && needs.plan.outputs.build-desktop == 'true'
+      && needs.build-linux.result == 'success'
+      && (needs.plan.outputs.build-office-engine != 'true' || needs.publish-office.result == 'success') }}
+    runs-on: blacksmith-2vcpu-ubuntu-2404
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          ref: ${{ github.sha }}
+          sparse-checkout: |
+            /.github/release/
+            /features/office/src/engine/source.rs
+          sparse-checkout-cone-mode: false
+          persist-credentials: false
+      - name: Verify live office engine index and Linux pins
+        env:
+          OFFICE_RELEASE_VERSION: ${{ needs.plan.outputs.office-release-version }}
+          EXPECTED_LINUX_X64_SHA256: ${{ needs.plan.outputs.build-office-engine == 'true' && needs.build-office-linux.outputs.sha256-x64 || needs.plan.outputs.office-linux-x64-sha256 }}
+          PINNED_LINUX_X64_SHA256: ${{ needs.build-linux.outputs.linux-x64-office-sha256 }}
+          EXPECTED_LINUX_ARM64_SHA256: ${{ needs.plan.outputs.build-office-engine == 'true' && needs.build-office-linux.outputs.sha256-arm64 || needs.plan.outputs.office-linux-arm64-sha256 }}
+          PINNED_LINUX_ARM64_SHA256: ${{ needs.build-linux.outputs.linux-arm64-office-sha256 }}
+        run: |
+          check_pin() {
+            local arch=$1 expected=$2 pinned=$3
+            [[ "$expected" =~ ^[0-9a-f]{64}$ ]] || { echo "::error::Invalid office EXPECTED_LINUX_${arch}_SHA256 '$expected'." >&2; exit 1; }
+            [[ "$pinned" =~ ^[0-9a-f]{64}$ ]] || { echo "::error::Invalid office PINNED_LINUX_${arch}_SHA256 '$pinned'." >&2; exit 1; }
+            [ "$pinned" = "$expected" ] || { echo "::error::Linux $arch app office pin '$pinned' != expected '$expected'." >&2; exit 1; }
+          }
+          check_pin x64 "$EXPECTED_LINUX_X64_SHA256" "$PINNED_LINUX_X64_SHA256"
+          check_pin arm64 "$EXPECTED_LINUX_ARM64_SHA256" "$PINNED_LINUX_ARM64_SHA256"
+          bash .github/release/opencode-rune-check-office.sh \
+            --assert-published \
+            --version "$OFFICE_RELEASE_VERSION" \
+            --linux-x64-sha256 "$PINNED_LINUX_X64_SHA256" \
+            --linux-arm64-sha256 "$PINNED_LINUX_ARM64_SHA256" \
+            --source-rs features/office/src/engine/source.rs
+
+  # ---- Binary delta patches: unprivileged job; no release environment --------
+  # Builds `update-delta` once in parallel with the app builds, then computes signed-to-signed
+  # ocpatch-v1 deltas against the last K=4 published releases for macOS and Windows in parallel
+  # per-platform jobs (attaching patches to both *-zst and legacy .zip targets via a single
+  # bidiff run + fast reheader). Starts right after each platform's signing job so delta
+  # generation overlaps with Windows packaging/verification. Runs without secrets or id-token;
+  # publish-desktop merges and verifies every patch header against the signed archives.
+
+  build-update-delta:
+    needs: [plan]
+    continue-on-error: true
+    if: >-
+      ${{ !cancelled()
+      && needs.plan.outputs.channel == 'dev'
+      && needs.plan.outputs.build-desktop == 'true'
+      && needs.plan.result == 'success' }}
+    runs-on: blacksmith-4vcpu-ubuntu-2404
+    timeout-minutes: 15
+    outputs:
+      digest: ${{ steps.upload.outputs.digest }}
+    steps:
+      - *build-checkout
+      - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
+        with:
+          key: update-delta-linux-x64-thin
+          save-if: ${{ github.ref == 'refs/heads/dev' }}
+      - name: Build update-delta CLI
+        run: |
+          cargo build --locked --profile release-thin -p update-delta --features cli
+          mkdir -p "$RUNNER_TEMP/out"
+          cp target/release-thin/update-delta "$RUNNER_TEMP/out/update-delta"
+      - id: upload
+        uses: ./.github/release/upload
+        with:
+          name: update-delta-linux-x64
+          path: ${{ runner.temp }}/out
+
+  generate-deltas-macos:
+    needs: [plan, build-update-delta, sign-macos]
+    continue-on-error: true
+    if: >-
+      ${{ !cancelled()
+      && needs.plan.outputs.channel == 'dev'
+      && needs.plan.result == 'success'
+      && needs.build-update-delta.outputs.digest != ''
+      && needs.sign-macos.result == 'success' }}
+    strategy:
+      fail-fast: false
+      matrix:
+        arch: [arm64, x64]
+    runs-on: blacksmith-8vcpu-ubuntu-2404
+    timeout-minutes: 20
+    outputs: *arch-digests
+    env:
+      RELEASE: ${{ needs.plan.outputs.service }}
+      VERSION: ${{ needs.plan.outputs.release-version }}
+      CHANNEL: ${{ needs.plan.outputs.release-channel }}
+    steps:
+      - *checkout-release
+      - uses: ./.github/release/download
+        with:
+          pattern: update-delta-linux-x64
+          digests: update-delta-linux-x64=${{ needs.build-update-delta.outputs.digest }}
+          folder: bin
+      - uses: ./.github/release/download
+        with:
+          pattern: sign-opencode-rune-macos-${{ matrix.arch }}
+          digests: sign-opencode-rune-macos-${{ matrix.arch }}=${{ needs.sign-macos.outputs[format('digest-{0}', matrix.arch)] }}
+          folder: macos
+      - name: Generate and self-verify ocpatch-v1 delta patches
+        env:
+          UPDATE_DELTA_BIN: ${{ runner.temp }}/bin/update-delta-linux-x64/update-delta
+          MACOS_DIR: ${{ runner.temp }}/macos
+          OUT_DIR: ${{ runner.temp }}/deltas
+          DELTA_TARGETS: macos-${{ matrix.arch }}
+          DELTA_ZSTD_LEVEL: "19"
+          DELTA_PARTITIONS: "1"
+          DELTA_JOBS: "4"
+          DELTA_ZSTD_THREADS: "2"
+          DELTA_RAYON_THREADS: "2"
+          DELTA_DEADLINE_SECS: "720"
+        run: |
+          chmod +x "$UPDATE_DELTA_BIN"
+          command -v zstd >/dev/null || (sudo apt-get update && sudo apt-get install -y --no-install-recommends zstd)
+          timeout --signal=TERM --kill-after=30 15m bash .github/release/opencode-rune-generate-deltas.sh
+      - id: upload
+        if: ${{ !cancelled() && success() }}
+        uses: ./.github/release/upload
+        with:
+          name: deltas-opencode-rune-macos-${{ matrix.arch }}
+          path: ${{ runner.temp }}/deltas
+      - *report-digest
+
+  generate-deltas-windows:
+    needs: [plan, build-update-delta, sign-windows]
+    continue-on-error: true
+    if: >-
+      ${{ !cancelled()
+      && needs.plan.outputs.channel == 'dev'
+      && needs.plan.result == 'success'
+      && needs.build-update-delta.outputs.digest != ''
+      && needs.sign-windows.result == 'success' }}
+    strategy:
+      fail-fast: false
+      matrix:
+        arch: [x64, arm64]
+    runs-on: blacksmith-8vcpu-ubuntu-2404
+    timeout-minutes: 20
+    outputs: *arch-digests
+    env:
+      RELEASE: ${{ needs.plan.outputs.service }}
+      VERSION: ${{ needs.plan.outputs.release-version }}
+      CHANNEL: ${{ needs.plan.outputs.release-channel }}
+    steps:
+      - *checkout-release
+      - uses: ./.github/release/download
+        with:
+          pattern: update-delta-linux-x64
+          digests: update-delta-linux-x64=${{ needs.build-update-delta.outputs.digest }}
+          folder: bin
+      - uses: ./.github/release/download
+        with:
+          pattern: sign-opencode-rune-windows-app
+          digests: sign-opencode-rune-windows-app=${{ needs.sign-windows.outputs.digest }}
+          folder: windows
+      - name: Generate and self-verify ocpatch-v1 delta patches
+        env:
+          UPDATE_DELTA_BIN: ${{ runner.temp }}/bin/update-delta-linux-x64/update-delta
+          WINDOWS_DIR: ${{ runner.temp }}/windows
+          OUT_DIR: ${{ runner.temp }}/deltas
+          DELTA_TARGETS: windows-${{ matrix.arch }}
+          DELTA_ZSTD_LEVEL: "19"
+          DELTA_PARTITIONS: "1"
+          DELTA_JOBS: "4"
+          DELTA_ZSTD_THREADS: "2"
+          DELTA_RAYON_THREADS: "2"
+          DELTA_DEADLINE_SECS: "720"
+        run: |
+          chmod +x "$UPDATE_DELTA_BIN"
+          command -v zstd >/dev/null || (sudo apt-get update && sudo apt-get install -y --no-install-recommends zstd)
+          timeout --signal=TERM --kill-after=30 15m bash .github/release/opencode-rune-generate-deltas.sh
+      - id: upload
+        if: ${{ !cancelled() && success() }}
+        uses: ./.github/release/upload
+        with:
+          name: deltas-opencode-rune-windows-${{ matrix.arch }}
+          path: ${{ runner.temp }}/deltas
+      - *report-digest
+
+  # ---- Publish desktop: release environment; OIDC only -----------------------
+  # A channel has one current release, and publishing replaces it whole (targets included), so
+  # all six builds go out in one request after the package, signing, and engine checks pass.
+
+  publish-desktop:
+    needs: [plan, build-linux, sign-macos, verify-macos, verify-windows, sign-windows-setup, verify-engine-published, verify-office-published, generate-deltas-macos, generate-deltas-windows]
+    # Explicit results: when an engine is already published, its publish job is skipped, and
+    # delta jobs are strictly non-blocking (even on timeout/cancellation) so a delta outage never
+    # blocks publishing full archives.
+    if: >-
+      ${{ !cancelled()
+      && needs.plan.outputs.channel == 'dev'
+      && needs.plan.result == 'success'
+      && needs.build-linux.result == 'success'
+      && needs.sign-macos.result == 'success'
+      && needs.verify-macos.result == 'success'
+      && needs.verify-windows.result == 'success'
+      && needs.sign-windows-setup.result == 'success'
+      && needs.verify-engine-published.result == 'success'
+      && needs.verify-office-published.result == 'success' }}
+    runs-on: blacksmith-2vcpu-ubuntu-2404
+    environment: release
+    permissions:
+      contents: read
+      id-token: write
+    env:
+      RELEASE: ${{ needs.plan.outputs.service }}
+      VERSION: ${{ needs.plan.outputs.release-version }}
+      CHANNEL: ${{ needs.plan.outputs.release-channel }}
+      NOTES_URL: ${{ needs.plan.outputs.notes-url }}
+    steps:
+      - *checkout-release
+      - uses: ./.github/release/download
+        with: &download-macos
+          pattern: sign-opencode-rune-macos-*
+          digests: >-
+            sign-opencode-rune-macos-x64=${{ needs.sign-macos.outputs.digest-x64 }}
+            sign-opencode-rune-macos-arm64=${{ needs.sign-macos.outputs.digest-arm64 }}
+          folder: macos
+      - uses: ./.github/release/download
+        with: &download-linux
+          pattern: build-opencode-rune-linux-*
+          digests: >-
+            build-opencode-rune-linux-x64=${{ needs.build-linux.outputs.digest-x64 }}
+            build-opencode-rune-linux-arm64=${{ needs.build-linux.outputs.digest-arm64 }}
+          folder: linux
+      - uses: ./.github/release/download
+        with: &download-windows
+          pattern: sign-opencode-rune-windows
+          digests: sign-opencode-rune-windows=${{ needs.sign-windows-setup.outputs.digest }}
+          folder: windows
+      - id: download-deltas-macos-arm64
+        continue-on-error: true
+        if: needs.generate-deltas-macos.outputs.digest-arm64 != ''
+        uses: ./.github/release/download
+        with:
+          pattern: deltas-opencode-rune-macos-arm64
+          digests: deltas-opencode-rune-macos-arm64=${{ needs.generate-deltas-macos.outputs.digest-arm64 }}
+          folder: deltas-macos-arm64
+      - id: download-deltas-macos-x64
+        continue-on-error: true
+        if: needs.generate-deltas-macos.outputs.digest-x64 != ''
+        uses: ./.github/release/download
+        with:
+          pattern: deltas-opencode-rune-macos-x64
+          digests: deltas-opencode-rune-macos-x64=${{ needs.generate-deltas-macos.outputs.digest-x64 }}
+          folder: deltas-macos-x64
+      - id: download-deltas-windows-x64
+        continue-on-error: true
+        if: needs.generate-deltas-windows.outputs.digest-x64 != ''
+        uses: ./.github/release/download
+        with:
+          pattern: deltas-opencode-rune-windows-x64
+          digests: deltas-opencode-rune-windows-x64=${{ needs.generate-deltas-windows.outputs.digest-x64 }}
+          folder: deltas-windows-x64
+      - id: download-deltas-windows-arm64
+        continue-on-error: true
+        if: needs.generate-deltas-windows.outputs.digest-arm64 != ''
+        uses: ./.github/release/download
+        with:
+          pattern: deltas-opencode-rune-windows-arm64
+          digests: deltas-opencode-rune-windows-arm64=${{ needs.generate-deltas-windows.outputs.digest-arm64 }}
+          folder: deltas-windows-arm64
+      - id: verify-deltas
+        name: Merge and verify delta headers against signed archives
+        continue-on-error: true
+        if: >-
+          ${{ steps.download-deltas-macos-arm64.outcome == 'success'
+          || steps.download-deltas-macos-x64.outcome == 'success'
+          || steps.download-deltas-windows-x64.outcome == 'success'
+          || steps.download-deltas-windows-arm64.outcome == 'success' }}
+        env:
+          OK_MACOS_ARM64: ${{ steps.download-deltas-macos-arm64.outcome == 'success' && '1' || '' }}
+          OK_MACOS_X64: ${{ steps.download-deltas-macos-x64.outcome == 'success' && '1' || '' }}
+          OK_WINDOWS_X64: ${{ steps.download-deltas-windows-x64.outcome == 'success' && '1' || '' }}
+          OK_WINDOWS_ARM64: ${{ steps.download-deltas-windows-arm64.outcome == 'success' && '1' || '' }}
+        run: |
+          command -v zstd >/dev/null || { echo "::error::zstd is not installed on this runner." >&2; exit 1; }
+          merge_args=()
+          [ "$OK_MACOS_ARM64" = "1" ] && merge_args+=(--merge-dir "macos-arm64=$RUNNER_TEMP/deltas-macos-arm64/deltas-opencode-rune-macos-arm64")
+          [ "$OK_MACOS_X64" = "1" ] && merge_args+=(--merge-dir "macos-x64=$RUNNER_TEMP/deltas-macos-x64/deltas-opencode-rune-macos-x64")
+          [ "$OK_WINDOWS_X64" = "1" ] && merge_args+=(--merge-dir "windows-x64=$RUNNER_TEMP/deltas-windows-x64/deltas-opencode-rune-windows-x64")
+          [ "$OK_WINDOWS_ARM64" = "1" ] && merge_args+=(--merge-dir "windows-arm64=$RUNNER_TEMP/deltas-windows-arm64/deltas-opencode-rune-windows-arm64")
+          rm -rf "$RUNNER_TEMP/deltas-merged"
+          python3 .github/release/opencode-rune-verify-deltas.py \
+            "${merge_args[@]}" \
+            --patches-manifest "$RUNNER_TEMP/deltas-merged/patches-manifest.json" \
+            --patches-dir "$RUNNER_TEMP/deltas-merged" \
+            --target "macos-x64=$RUNNER_TEMP/macos/sign-opencode-rune-macos-x64/OpenCode-Rune-$VERSION-macos-x64.zip" \
+            --target "macos-x64-zst=$RUNNER_TEMP/macos/sign-opencode-rune-macos-x64/OpenCode-Rune-$VERSION-macos-x64.tar.zst" \
+            --target "macos-arm64=$RUNNER_TEMP/macos/sign-opencode-rune-macos-arm64/OpenCode-Rune-$VERSION-macos-arm64.zip" \
+            --target "macos-arm64-zst=$RUNNER_TEMP/macos/sign-opencode-rune-macos-arm64/OpenCode-Rune-$VERSION-macos-arm64.tar.zst" \
+            --target "windows-x64=$RUNNER_TEMP/windows/sign-opencode-rune-windows/OpenCode-Rune-$VERSION-windows-x64.zip" \
+            --target "windows-x64-zst=$RUNNER_TEMP/windows/sign-opencode-rune-windows/OpenCode-Rune-$VERSION-windows-x64.tar.zst" \
+            --target "windows-arm64=$RUNNER_TEMP/windows/sign-opencode-rune-windows/OpenCode-Rune-$VERSION-windows-arm64.zip" \
+            --target "windows-arm64-zst=$RUNNER_TEMP/windows/sign-opencode-rune-windows/OpenCode-Rune-$VERSION-windows-arm64.tar.zst"
+      - name: Publish OpenCode (Rune) desktop release
+        env:
+          # Opt-in repo variable gate: flip RELEASE_PUBLISH_PATCHES=true to attach verified patches[].
+          PUBLISH_PATCHES: ${{ vars.RELEASE_PUBLISH_PATCHES == 'true' && steps.verify-deltas.outcome == 'success' && '1' || '' }}
+        run: |
+          targets=()
+          for arch in x64 arm64; do
+            mac="$RUNNER_TEMP/macos/sign-opencode-rune-macos-$arch/OpenCode-Rune-$VERSION-macos-$arch"
+            win="$RUNNER_TEMP/windows/sign-opencode-rune-windows/OpenCode-Rune-$VERSION-windows-$arch"
+            linux="$RUNNER_TEMP/linux/build-opencode-rune-linux-$arch/OpenCode-Rune-$VERSION-linux-$arch"
+            targets+=(--target "macos-$arch=$mac.zip" --target "macos-$arch-zst=$mac.tar.zst" --target "macos-$arch-dmg=$mac.dmg")
+            targets+=(--target "windows-$arch=$win.zip" --target "windows-$arch-zst=$win.tar.zst" --target "windows-$arch-setup=$win-setup.exe")
+            for ext in AppImage deb rpm; do
+              targets+=(--target "linux-$arch-${ext,,}=$linux.$ext")
+            done
+          done
+          patch_args=()
+          if [ "$PUBLISH_PATCHES" = "1" ] && [ -s "$RUNNER_TEMP/deltas-merged/patches-manifest.json" ] && [ "$(jq '[.[] | length] | add // 0' "$RUNNER_TEMP/deltas-merged/patches-manifest.json")" -gt 0 ]; then
+            patch_args=(--patches "$RUNNER_TEMP/deltas-merged/patches-manifest.json" --patches-dir "$RUNNER_TEMP/deltas-merged")
+          fi
+          jq -n \
+            --arg channel "$CHANNEL" \
+            --arg version "$VERSION" \
+            --arg notes_url "$NOTES_URL" \
+            '{channel: $channel, version: $version, notes_url: $notes_url, distributions: [{kind: "direct"}]}' \
+            > "$RUNNER_TEMP/release.json"
+          bash .github/release/release-client.sh publish \
+            --app opencode \
+            --artifact desktop-rune \
+            --release "$RUNNER_TEMP/release.json" \
+            "${targets[@]}" \
+            "${patch_args[@]}" \
+            --out "$RUNNER_TEMP/manifest.json" \
+            --verify-downloads
+          {
+            echo '### Desktop Manifest'; echo '```json'; cat "$RUNNER_TEMP/manifest.json"; echo '```'
+          } >> "$GITHUB_STEP_SUMMARY"
+
+  # ---- Tag and GitHub release: last, once the release service published ------
+  # Tags v0.0.0-dev-<n> on the released commit and mirrors the signed files to its GitHub release,
+  # marked latest, with the built-in token; a failed run leaves no tag. Tags start nothing. A check
+  # run pushes and deletes a throwaway v0.0.0-test-<run> tag to prove the token can tag.
+
+  github:
+    name: Tag and GitHub release
+    environment: release
+    needs: [plan, build-linux, publish-desktop, sign-macos, verify-macos, sign-windows-setup, verify-windows, build-cef-linux, verify-cef-macos, verify-cef-windows, build-engine-linux, verify-engine-macos, verify-engine-windows, build-office-linux, verify-office-macos, verify-office-windows]
+    if: >-
+      ${{ !cancelled() && (
+        (needs.plan.outputs.channel == 'dev' && needs.publish-desktop.result == 'success')
+        || (needs.plan.outputs.channel == 'check' && needs.verify-windows.result == 'success'
+            && needs.verify-macos.result == 'success' && needs.build-linux.result == 'success'
+            && needs.build-cef-linux.result == 'success'
+            && needs.verify-cef-macos.result == 'success'
+            && needs.verify-cef-windows.result == 'success'
+            && needs.build-engine-linux.result == 'success'
+            && needs.verify-engine-macos.result == 'success'
+            && needs.verify-engine-windows.result == 'success'
+            && needs.build-office-linux.result == 'success'
+            && needs.verify-office-macos.result == 'success'
+            && needs.verify-office-windows.result == 'success')) }}
+    runs-on: blacksmith-2vcpu-ubuntu-2404
+    timeout-minutes: 20
+    permissions:
+      contents: write
+    env:
+      SHA: ${{ github.sha }}
+      VERSION: ${{ needs.plan.outputs.release-version }}
+      TAG: ${{ needs.plan.outputs.tag }}
+      GH_TOKEN: ${{ github.token }}
+    steps:
+      # Credentials stay so the job can push the tag; it runs nothing beyond .github/release/.
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          ref: ${{ github.sha }}
+          sparse-checkout: /.github/release/
+          sparse-checkout-cone-mode: false
+      - name: Tag
+        env:
+          TAG_TEST: ${{ needs.plan.outputs.channel == 'check' && '1' || '' }}
+        run: bash .github/release/tag-release.sh
+      - if: needs.plan.outputs.channel == 'dev'
+        uses: ./.github/release/download
+        with: *download-macos
+      - if: needs.plan.outputs.channel == 'dev'
+        uses: ./.github/release/download
+        with: *download-linux
+      - if: needs.plan.outputs.channel == 'dev'
+        uses: ./.github/release/download
+        with: *download-windows
+      - name: GitHub release
+        if: needs.plan.outputs.channel == 'dev'
+        run: bash .github/release/publish-github-release.sh "$RUNNER_TEMP"/macos/sign-opencode-rune-macos-{x64,arm64} "$RUNNER_TEMP/windows/sign-opencode-rune-windows" "$RUNNER_TEMP"/linux/build-opencode-rune-linux-{x64,arm64}

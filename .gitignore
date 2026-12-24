@@ -1,68 +1,13 @@
+/target
+/captures
 .DS_Store
-node_modules
-.worktrees
-.sst
-.env
-.env.local
-.idea
-.vscode
-.codex
-*~
-playground
-tmp
-dist
-ts-dist
-.turbo
-**/.serena
-.serena/
-**/.omo
-.omo/
-/result
-refs
-Session.vim
-/opencode.json
-a.out
-target
-.scripts
-.direnv/
+__pycache__/
+*.pyc
+/apps/browser-engine/target
+/apps/office-engine/target
+/apps/office-engine/dist
+# The macOS build's library crates (apps/desktop/scripts/layers.py writes them for a build).
+/apps/desktop/layers/gen/
 
-# Local dev files
-opencode-dev
-UPCOMING_CHANGELOG.md
-logs/
-*.bun-build
-tsconfig.tsbuildinfo
-
-# Local indexing and nested checkout
-/.codegraph/
-/opencode/
-
-# Local desktop build backups and logs
-/artifacts/desktop-backup-*/
-/artifacts/desktop-build-backup-*/
-/artifacts/*.log
-
-# Local verification workspaces and generated acceptance artifacts
-/.tmp/
-/.tmp-*
-/tmp-*.mjs
-/.a3-evidence-*.json
-/artifacts/*
-!/artifacts/glm52-rise-video/
-/artifacts/glm52-rise-video/out/
-/specs/evidence/
-/specs/round3/prep-head.txt
-/specs/round3/prep-status.txt
-/specs/*performance*.json
-**/playwright-report/
-**/test-results/
-/packages/core/specs/evidence/
-/packages/sdk-next/test/.import-boundary-*/
-/packages/session-ui/$null
-
-# Accidental shell-redirection outputs (not source files)
-/child.once('close'
-/l.includes('migrate')))
-/phase.document.origin)).size!
-/{const
-/{}
+# perf/ pins strobe (bun add -d @hona/strobe); its packages are not checked in.
+perf/node_modules/

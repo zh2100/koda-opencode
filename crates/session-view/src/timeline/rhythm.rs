@@ -1,0 +1,329 @@
+//! The timeline's vertical rhythm, as Desktop's New timeline spaces rows
+//! (`timeline-next/spacing.ts`, `timeline-next.css`): by who did what. Each thing the user did
+//! (a prompt, a command) stands apart, the agent's reply reads as one stretch, and what happened
+//! to the session (a switch, a notice) sits together. The room is measured between what a reader
+//! sees (a line of text, a card's edge), never between the rows' boxes:
+//!
+//! | above, below                                                    | gap     |
+//! |-----------------------------------------------------------------|---------|
+//! | a different block, or either is the user's, or work reporting back | `L` 32 |
+//! | the agent's words beside its activity, in a block               | `M` 20  |
+//! | two of the same kind (words, or lines of activity), in a block  | `S` 16  |
+//!
+//! Dividers, compactions, Changed files, the running turn's tail and a tool's pictures keep their
+//! own room; a row under one of them stands the room it was built with below it. A finished
+//! turn's footer (`TurnFooter`) holds its own height above the `L` (32 pt) inter-turn gap
+//! (`timeline-next/spacing.ts`, `timeline-next.css:20-22`).
+//!
+//! A row holds the room over what it shows, so a row that arrives brings its own room and the
+//! settled row above it never grows after the fact; only a prompt's room is held by the row
+//! above it, as older history loads above prompts ([`space_at`]).
+
+use opencode_kit::model::{Message, Part, Transcript};
+
+use super::{RowContent, RowSpec};
+use crate::turns::{self, Block};
+
+/// The small gap: between rows of activity in a reply, or a run of session events
+/// (`--timeline-gap-s`).
+pub const S: f32 = 16.0;
+/// The medium gap: between the agent's words and its activity (`--timeline-gap-m`).
+pub const M: f32 = 20.0;
+/// The large gap: around each thing the user did, and wherever a block starts
+/// (`--timeline-gap-l`).
+pub const L: f32 = 32.0;
+/// A notice's room over it where nothing here spaces it (under a divider or a footer).
+pub const NOTICE_PT: f32 = 12.0;
+
+/// Who a row is (`TimelineBlock`); `None` spaces itself.
+#[derive(Clone, Copy, Debug, PartialEq)]
+enum Who {
+    User,
+    Agent,
+    Event,
+}
+
+/// What a row shows (`TimelineItem`): the agent's words, or a line of activity.
+#[derive(Clone, Copy, Debug, PartialEq)]
+enum Item {
+    Prose,
+    Line,
+}
+
+/// A row's place in the rhythm: who and what, how far inside its box what shows starts and
+/// ends (a 28 pt trigger's 16 pt line sits 6 in; Markdown's trimmed half-leading, prose_insets), whether it
+/// is work reporting back, which always starts a block, and the room at its foot a finished
+/// turn's tail holds (`tail::settled_tail`).
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct Edges {
+    who: Who,
+    item: Item,
+    top: f32,
+    bottom: f32,
+    reports: bool,
+    /// An `AssistantPart` activity row (`timeline-next/row.tsx:808-830`, `opencode#67434`):
+    /// blocks stand `M` (20 pt) apart except between a standalone `execute` part row and its own
+    /// immediately following script file changes, which keep `S` (16 pt).
+    assistant_part: bool,
+    /// Non-zero hash of the script ID when this row is a standalone `Calls::One` `execute` part.
+    execute_id: u64,
+    /// Non-zero hash of the script ID when this row is `Calls::Files` starting with a `Step::Change`.
+    changes_script_id: u64,
+}
+
+const fn edges(who: Who, item: Item, inset: f32) -> Edges {
+    Edges { who, item, top: inset, bottom: inset, reports: false, assistant_part: false, execute_id: 0, changes_script_id: 0 }
+}
+
+fn script_tag(id: &str) -> u64 {
+    use std::hash::{Hash, Hasher};
+    let mut h = std::hash::DefaultHasher::new();
+    id.hash(&mut h);
+    h.finish().max(1)
+}
+
+/// A 28 pt trigger around a 16 pt line.
+pub(super) const LINE_INSET: f32 = 6.0;
+/// Half-leading over and under `md` in points, as Desktop trims it (`timeline-next.css:449-452`,
+/// `text-box: trim-both text`): Inter's ascent (1984/2048 em) and descent (494/2048) rounded to
+/// device pixels, the leading floored above them and the rest below, as Blink splits it and Rune
+/// lays the line out.
+fn line_insets(md: rune::TextStyle) -> (f32, f32) {
+    let s = crate::scroller::device_scale();
+    let line = (md.line_px() * s * 64.0).round() / 64.0;
+    let text = (md.size * s * 1984.0 / 2048.0).round() + (md.size * s * 494.0 / 2048.0).round();
+    let over = ((line - text) / 2.0).floor();
+    (over / s, (line - text - over) / s)
+}
+
+/// Markdown's half-leading over and under its prose text at 14/22.4 (`line_insets(MD)`).
+/// 2 and 3.4 at 1x; 2.67 and 3.2 at 1.875x.
+pub(crate) fn prose_insets() -> (f32, f32) {
+    line_insets(crate::style::md_font(true))
+}
+
+fn atx_heading(line: &str) -> Option<rune::TextStyle> {
+    let s = line.trim_start_matches(' ');
+    if line.len() - s.len() > 3 { return None; }
+    let n = s.bytes().take_while(|&b| b == b'#').count();
+    if !(1..=6).contains(&n) { return None; }
+    let rest = &s[n..];
+    if !rest.is_empty() && !rest.starts_with([' ', '\t']) { return None; }
+    Some(crate::style::md_headings()[(n - 1).min(3)])
+}
+
+/// Top half-leading of `body`'s first line in points when it starts with text (rather than a
+/// fenced block), matching `text-box: trim-both text` (`timeline-next.css:425-428`).
+pub(crate) fn prose_top_inset(body: &str) -> f32 {
+    let first = body.trim().lines().next().unwrap_or("");
+    if first.starts_with("```") || first.starts_with("~~~") { 0.0 } else { line_insets(atx_heading(first).unwrap_or_else(|| crate::style::md_font(true))).0 }
+}
+
+/// Bottom half-leading of `body`'s last line in points when it ends in text (rather than a
+/// fenced block, table, rule, or image), matching `text-box: trim-both text` (`timeline-next.css:425-428`).
+pub(crate) fn prose_bottom_trim(body: &str) -> f32 {
+    let trimmed = body.trim();
+    let last = trimmed.lines().next_back().unwrap_or("").trim();
+    if last.is_empty()
+        || last.ends_with("```")
+        || last.ends_with("~~~")
+        || last.starts_with('|')
+        || matches!(last, "---" | "***" | "___")
+        || (last.starts_with("![") && last.ends_with(')'))
+    {
+        return 0.0;
+    }
+    // Streaming inside an unclosed fenced block: the final rendered block is a code card, not prose.
+    let mut open_fence: Option<u8> = None;
+    for line in trimmed.lines() {
+        let l = line.trim_start();
+        if let Some(mark) = open_fence {
+            if (mark == b'`' && l.starts_with("```")) || (mark == b'~' && l.starts_with("~~~")) {
+                open_fence = None;
+            }
+        } else if l.starts_with("```") {
+            open_fence = Some(b'`');
+        } else if l.starts_with("~~~") {
+            open_fence = Some(b'~');
+        }
+    }
+    if open_fence.is_some() {
+        return 0.0;
+    }
+    line_insets(atx_heading(last).unwrap_or_else(|| crate::style::md_font(true))).1
+}
+
+/// Words. Every prose row trims its own bottom half-leading via `.mb(-prose_bottom_trim(body))`
+/// (`timeline-next.css:425-428`, `text-box: trim-both text`), so `whole_rows()` rounds the
+/// trimmed height just as Blink + TanStack Virtual (`virtualizer.tsx:369`) do; the footer under
+/// it moves down by the same trim (`parts::footer_top`), which its tail's room counts.
+fn prose(body: &str) -> Edges {
+    Edges { top: prose_top_inset(body), ..edges(Who::Agent, Item::Prose, 0.0) }
+}
+
+
+
+/// Block `b`'s place in the rhythm, which its row keeps from the fold that made it
+/// (`RowContent::Turn`'s `edges`), so spacing a turn never folds it again.
+pub fn block_edges(b: &Block) -> Edges {
+    match b {
+        Block::Text { body, .. } => prose(body),
+        // Work reporting back starts a block of its own, which the reply continues.
+        Block::Events { steps, .. } => Edges {
+            reports: steps.iter().all(|s| matches!(s, turns::Step::Notice(_))),
+            assistant_part: true,
+            ..edges(Who::Agent, Item::Line, LINE_INSET)
+        },
+        // A subagent's rows, its reports too, continue the reply (`spacing.ts`'s `reportsBack`
+        // counts only events rows).
+        Block::Subagent { .. } | Block::Group { .. } | Block::Thought { .. } => Edges { assistant_part: true, ..edges(Who::Agent, Item::Line, LINE_INSET) },
+        Block::Calls { kind, steps, .. } => {
+            let top = if *kind == turns::Calls::Files && turns::file_run_head_is_card(steps) { 0.0 } else { LINE_INSET };
+            let execute_id = if *kind == turns::Calls::One {
+                steps.first().and_then(turns::Step::tool_ref).filter(|t| t.name == "execute").map_or(0, |t| script_tag(t.id))
+            } else {
+                0
+            };
+            let changes_script_id = if *kind == turns::Calls::Files {
+                match steps.first() {
+                    Some(turns::Step::Change { script, .. }) => script_tag(script),
+                    _ => 0,
+                }
+            } else {
+                0
+            };
+            Edges {
+                top,
+                assistant_part: true,
+                execute_id,
+                changes_script_id,
+                ..edges(Who::Agent, Item::Line, LINE_INSET)
+            }
+        }
+        // Its 28 pt header sits 6 in like a trigger, and its open answers end 6 over its foot
+        // (`question_row::answered`), so the rhythm measures from the words either way.
+        Block::Question { .. } => Edges { assistant_part: true, ..edges(Who::Agent, Item::Line, LINE_INSET) },
+    }
+}
+
+fn edges_of(t: &Transcript, row: &RowContent) -> Option<Edges> {
+    Some(match row {
+        RowContent::User { .. } | RowContent::Pending { .. } => edges(Who::User, Item::Line, 0.0),
+        RowContent::Notice { message, .. } => match &t.messages[*message] {
+            Message::Notice(n) if crate::turn_errors::is_divider(n) => return None,
+            Message::Notice(n) if matches!(n.kind, opencode_kit::model::NoticeKind::Finished(ref f) if f.subagent) => Edges { assistant_part: true, ..edges(Who::Agent, Item::Line, LINE_INSET) },
+            Message::Notice(n) if matches!(n.kind, opencode_kit::model::NoticeKind::Finished(_)) => Edges { reports: true, assistant_part: true, ..edges(Who::Agent, Item::Line, LINE_INSET) },
+            _ => edges(Who::Event, Item::Line, 0.0),
+        },
+        RowContent::PendingNotice(_, subagent, _) => {
+            if *subagent {
+                Edges { assistant_part: true, ..edges(Who::Agent, Item::Line, LINE_INSET) }
+            } else {
+                Edges { reports: true, assistant_part: true, ..edges(Who::Agent, Item::Line, LINE_INSET) }
+            }
+        },
+        RowContent::Error { .. } => edges(Who::Agent, Item::Line, 0.0),
+        RowContent::TurnText { message, part, .. } => match &t.messages[*message] {
+            Message::Assistant(a) => match a.parts.get(*part) {
+                Some(Part::Text { text }) => prose(text),
+                _ => prose(""),
+            },
+            _ => prose(""),
+        },
+        RowContent::Turn { edges, .. } => *edges,
+        // A group's tool-result gallery keeps its own `S` (16 pt) top gap below the group and
+        // holds 8 pt bottom padding (`images::gallery`), spacing the row after it as an activity
+        // block (`M` 20 pt to prose/activity, `L` 32 pt to the next prompt).
+        RowContent::ToolImages { .. } => Edges { top: 0.0, bottom: 8.0, assistant_part: true, ..edges(Who::Agent, Item::Line, 0.0) },
+        // The running turn's tail spaces itself; a finished turn's footer sits above the full `L` gap.
+        RowContent::TurnFooter { .. } => edges(Who::Agent, Item::Prose, 0.0),
+        _ => return None,
+    })
+}
+
+/// The gap between two rows (`spacing.ts`'s `gap` + `timeline-next/row.tsx:805-816`):
+/// blocks stand `M` apart while a script stands `S` from its own file changes.
+fn gap(above: Edges, below: Edges) -> f32 {
+    if below.reports || above.who != below.who || below.who == Who::User {
+        L
+    } else if above.item == below.item {
+        let before_own_changes = above.execute_id != 0 && above.execute_id == below.changes_script_id;
+        if above.assistant_part && !before_own_changes { M } else { S }
+    } else {
+        M
+    }
+}
+
+/// Sets the room between each row in `out` and the row above it (see the table above), which
+/// the row holds over what it shows, or the row above under it over a prompt (`RowSpec::under`).
+pub(super) fn space(t: &Transcript, out: &mut [RowSpec]) {
+    space_at(t, out, 0..out.len());
+}
+
+/// [`space`] for rows `at` alone, from the row above them: where two spans of a projection meet
+/// (`projection`).
+///
+/// Each row holds the room over what it shows, so a row arriving under a settled one brings its
+/// own: the reply's first words under a prompt, a call under the words before it, never moving
+/// the row above. A prompt (and its pictures) is the exception: the row above holds the room
+/// over it (`timeline-next/spacing.ts` `timelineGaps`, official `packages/app/AGENTS.md` "Rows
+/// that load above the reader", opencode#66014). Older history loads above prompts only, since
+/// a span starts at one (`span::boundary`), and a prompt that took its room on top would grow
+/// there when the turn before it arrived and move what is on screen. The room is whole points,
+/// as rows stack (`virtualizer.tsx:362`), so a row is as tall as before with it.
+pub(super) fn space_at(t: &Transcript, out: &mut [RowSpec], at: std::ops::Range<usize>) {
+    let mut above: Option<(usize, Option<Edges>)> = out[..at.start.min(out.len())].iter().enumerate().next_back().map(|(i, r)| (i, edges_of(t, &r.content)));
+    let end = at.end.min(out.len());
+    for i in at.start.min(end)..end {
+        let here = edges_of(t, &out[i].content);
+        let Some((up, prev)) = above.replace((i, here)) else { continue };
+        if let (Some(prev), Some(h)) = (prev, here) {
+            let room = (gap(prev, h) - prev.bottom - h.top).max(0.0);
+            match &mut out[i].content {
+                // Consecutive prompts hold together as a run (`TurnGap`), which spaces them.
+                RowContent::User { top, .. } | RowContent::Pending { top, .. } => if prev.who != Who::User && room > 0.0 { *top = room },
+                RowContent::Notice { pt, .. } | RowContent::PendingNotice(_, _, pt) => *pt = room,
+                RowContent::Error { pt, .. } | RowContent::TurnText { pt, .. } | RowContent::Turn { pt, .. } => *pt = room,
+                _ => {}
+            }
+        }
+        // A prompt's room, the one rhythm set or the one it was built with under a row rhythm
+        // doesn't know, goes to the row above. Never into the running turn's tail: it holds
+        // Working's lane, and a steer landing under it must not change its height. The lane
+        // already stands taller than `L`, so a prompt under it adds only what `L` lacks
+        // (none): its tail seals into a footer `L` over it, and the prompt stays nearly
+        // where it stood rather than jumping up by its own room as well.
+        let prompt = matches!(out[i].content, RowContent::User { .. } | RowContent::Pending { .. } | RowContent::UserImages { .. });
+        let after_active_tail = matches!(out[up].content, RowContent::TurnTail { .. });
+        match top_of(&mut out[i].content) {
+            // Keep TurnTail's own height untouched when a Pending steer lands under it, while
+            // giving the steer full `L` (32 pt) clearance below the status text (matching `Used N
+            // tools` -> steer so replacing Thinking with a tool row causes 0 pt vertical shift).
+            Some(room) if prompt && after_active_tail => *room = (L - crate::working::LANE_TEXT_BOTTOM).max(0.0).round(),
+            Some(room) if prompt => out[up].under = std::mem::take(room).round(),
+            Some(room) => *room = room.round(),
+            None => {}
+        }
+    }
+}
+
+/// The room a row takes over what it shows. Dividers, a tool's pictures and the turn's tail keep
+/// their own.
+pub(super) fn top_of(row: &mut RowContent) -> Option<&mut f32> {
+    match row {
+        RowContent::User { top, .. } | RowContent::Pending { top, .. } => Some(top),
+        RowContent::Notice { pt, .. } | RowContent::PendingNotice(_, _, pt) => Some(pt),
+        RowContent::Error { pt, .. } | RowContent::TurnText { pt, .. } | RowContent::Turn { pt, .. } => Some(pt),
+        RowContent::UserImages { pt, .. } | RowContent::TurnDiff { pt, .. } => Some(pt),
+        _ => None,
+    }
+}
+
+/// Extra top room inside the active `TurnTail` lane so `Working` / `Thinking` / `Waiting`
+/// follows the same vertical rhythm as every other assistant activity row (`L` 32 pt below a
+/// user prompt, `M` 20 pt below prose or activity) instead of crowding at `LANE_TEXT_TOP` (11 pt).
+pub(super) fn tail_extra_iter<'a>(t: &Transcript, rows_rev: impl IntoIterator<Item = &'a RowSpec>) -> f32 {
+    let Some(prev) = rows_rev.into_iter().find_map(|r| edges_of(t, &r.content)) else { return 0.0 };
+    let tail = Edges { assistant_part: true, ..edges(Who::Agent, Item::Line, crate::working::LANE_TEXT_TOP) };
+    (gap(prev, tail) - prev.bottom - tail.top).max(0.0).round()
+}

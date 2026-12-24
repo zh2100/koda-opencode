@@ -1,0 +1,164 @@
+//! Where updates come from and what this build is: the release feed, its channel, the target
+//! this build installs, and the overrides a local test uses.
+//!
+//! | Variable | Builds | What it does |
+//! | --- | --- | --- |
+//! | `KODA_UPDATE_FEED` | debug | The feed's base URL. `OPENCODE_RUNE_UPDATE_FEED` remains the legacy alias. |
+//! | `OPENCODE_RUNE_RELEASE_URL` | debug (macOS, Linux) | Legacy alias for `OPENCODE_RUNE_UPDATE_FEED`; ignored in release builds. |
+//! | `KODA_UPDATE_INITIAL_DELAY_MS` | all | How long after launch the first check waits (10 s). |
+//! | `KODA_AUTO_INSTALL_ON_READY` | all (macOS) | `1`: install as soon as an update is ready. |
+//! | `KODA_ALLOW_HARNESS_UPDATES` | all | `1`: opt in to running the updater in an isolated harness window. |
+//! | `KODA_SKIP_GATEKEEPER` | debug (macOS) | `1`: skip signing checks for a loopback test feed. |
+
+use std::time::Duration;
+
+#[cfg_attr(not(any(target_os = "macos", target_os = "linux", windows)), allow(unused_imports))]
+pub use super::protocol::DEFAULT_SERVICE_URL;
+
+/// The feed Windows builds read: the release workflow publishes each signed build's install
+/// folder there as target `windows-x64-zst` / `windows-arm64-zst` (plus legacy `.zip` targets
+/// `windows-x64` / `windows-arm64`). Only a build that the release's publisher signed reads it
+/// (`windows::EXPECTED_PUBLISHER`); a debug build reaches a local feed through
+/// `OPENCODE_RUNE_UPDATE_FEED` instead.
+#[cfg_attr(not(windows), allow(dead_code))]
+pub const WINDOWS_SERVICE_URL: &str = DEFAULT_SERVICE_URL;
+
+/// The first check waits this long after launch, so it never competes with the first frames.
+pub const INITIAL_DELAY: Duration = Duration::from_secs(10);
+/// Then every ten minutes (Desktop's `machine.ts`, `Effect.sleep("10 minutes")`).
+pub const INTERVAL: Duration = Duration::from_secs(600);
+
+/// The release target this build installs.
+#[cfg_attr(not(any(target_os = "macos", target_os = "linux", windows)), allow(dead_code))]
+pub fn target_name() -> &'static str {
+    if cfg!(all(target_os = "macos", target_arch = "aarch64")) {
+        super::protocol::TARGET_MACOS_ARM64
+    } else if cfg!(target_os = "macos") {
+        "macos-x64"
+    } else if cfg!(all(windows, target_arch = "aarch64")) {
+        "windows-arm64"
+    } else if cfg!(windows) {
+        "windows-x64"
+    } else if cfg!(target_arch = "aarch64") {
+        "linux-arm64"
+    } else {
+        "linux-x64"
+    }
+}
+
+/// Preferred in-app update target keys in priority order: `.tar.zst` first on macOS and
+/// Windows, falling back to the legacy `.zip` target when a manifest does not publish a `-zst`
+/// entry. Linux uses format-specific external targets via `Engine::check_target`.
+pub fn preferred_targets() -> &'static [&'static str] {
+    if cfg!(all(target_os = "macos", target_arch = "aarch64")) {
+        &["macos-arm64-zst", super::protocol::TARGET_MACOS_ARM64]
+    } else if cfg!(target_os = "macos") {
+        &["macos-x64-zst", "macos-x64"]
+    } else if cfg!(all(windows, target_arch = "aarch64")) {
+        &["windows-arm64-zst", "windows-arm64"]
+    } else if cfg!(windows) {
+        &["windows-x64-zst", "windows-x64"]
+    } else if cfg!(target_arch = "aarch64") {
+        &["linux-arm64"]
+    } else {
+        &["linux-x64"]
+    }
+}
+
+/// The one channel this app ships on: `https://anoma.ly/release/opencode/desktop-rune/dev.json`.
+/// There is no stable channel, so no build switches channels by itself.
+pub const CHANNEL: &str = "stable";
+
+/// The feed channel every build follows.
+pub fn feed_channel() -> String {
+    CHANNEL.to_owned()
+}
+
+pub fn initial_delay() -> Duration {
+    env_compat("KODA_UPDATE_INITIAL_DELAY_MS", "OPENCODE_RUNE_UPDATE_INITIAL_DELAY_MS")
+        .and_then(|v| v.parse::<u64>().ok())
+        .map_or(INITIAL_DELAY, Duration::from_millis)
+}
+
+/// The local test feed (`OPENCODE_RUNE_UPDATE_FEED`), honoured only by debug builds.
+#[cfg_attr(not(windows), allow(dead_code))]
+pub fn debug_feed() -> Option<String> {
+    if cfg!(debug_assertions) { env_compat("KODA_UPDATE_FEED", "OPENCODE_RUNE_UPDATE_FEED") } else { None }
+}
+
+/// The local test feed (`OPENCODE_RUNE_UPDATE_FEED` or legacy `OPENCODE_RUNE_RELEASE_URL`),
+/// honoured only by debug builds. Release builds always use [`DEFAULT_SERVICE_URL`].
+#[cfg_attr(not(any(target_os = "macos", target_os = "linux")), allow(dead_code))]
+pub fn debug_release_url() -> Option<String> {
+    if cfg!(debug_assertions) {
+        env_compat("KODA_UPDATE_FEED", "OPENCODE_RUNE_UPDATE_FEED").or_else(|| env_compat("KODA_RELEASE_URL", "OPENCODE_RUNE_RELEASE_URL"))
+    } else {
+        None
+    }
+}
+
+/// Skips macOS signing-team and Gatekeeper checks for an unsigned loopback test build; debug only.
+#[cfg_attr(not(target_os = "macos"), allow(dead_code))]
+pub fn debug_skip_gatekeeper() -> bool {
+    cfg!(debug_assertions) && env_compat("KODA_SKIP_GATEKEEPER", "OPENCODE_RUNE_SKIP_GATEKEEPER").as_deref() == Some("1")
+}
+
+/// Whether an isolated scratch-root / harness window explicitly opted in to running the updater.
+pub fn harness_opt_in() -> bool {
+    let update_feed = env_compat("KODA_UPDATE_FEED", "OPENCODE_RUNE_UPDATE_FEED");
+    let release_url = env_compat("KODA_RELEASE_URL", "OPENCODE_RUNE_RELEASE_URL");
+    let allow = env_compat("KODA_ALLOW_HARNESS_UPDATES", "OPENCODE_RUNE_ALLOW_HARNESS_UPDATES");
+    super::policy::opt_in_active(
+        cfg!(debug_assertions),
+        cfg!(any(target_os = "macos", target_os = "linux")),
+        update_feed.as_deref(),
+        release_url.as_deref(),
+        allow.as_deref(),
+    )
+}
+
+/// A variable's trimmed value, when set and not empty.
+#[allow(clippy::disallowed_methods)]
+pub fn env(name: &str) -> Option<String> {
+    std::env::var(name).ok().map(|v| v.trim().to_owned()).filter(|v| !v.is_empty())
+}
+
+/// Reads a Koda-prefixed setting first and accepts its OpenCode Rune alias for older launchers.
+pub fn env_compat(canonical: &str, legacy: &str) -> Option<String> {
+    env(canonical).or_else(|| env(legacy))
+}
+
+/// True for an `http://` URL whose authority targets loopback (`127.0.0.1`, `localhost`, `[::1]`)
+/// with no userinfo.
+pub fn loopback(url: &str) -> bool {
+    let Some(rest) = url.strip_prefix("http://") else {
+        return false;
+    };
+    let authority = rest.split(['/', '?', '#']).next().unwrap_or_default();
+    if authority.contains('@') {
+        return false;
+    }
+    let host = if let Some(after) = authority.strip_prefix('[') {
+        let Some((h, tail)) = after.split_once(']') else {
+            return false;
+        };
+        if !tail.is_empty() && !tail.starts_with(':') {
+            return false;
+        }
+        h
+    } else {
+        authority.split(':').next().unwrap_or_default()
+    };
+    matches!(host, "127.0.0.1" | "localhost" | "::1")
+}
+
+/// True when `url` is permitted for update manifest or payload fetches: `https://` everywhere,
+/// plus loopback `http://` in debug builds only. Non-loopback `http://` is always refused.
+pub fn allowed_update_url(url: &str) -> bool {
+    url.starts_with("https://") || (cfg!(debug_assertions) && loopback(url))
+}
+
+/// Whether the HTTP transport must enforce HTTPS-only (including across redirects).
+pub fn requires_https(url: &str) -> bool {
+    !(cfg!(debug_assertions) && loopback(url))
+}

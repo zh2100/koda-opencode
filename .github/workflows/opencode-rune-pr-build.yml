@@ -1,0 +1,231 @@
+name: OpenCode (Rune) PR Build
+
+# Builds every open PR touching apps/desktop (or its path crates) as a side-by-side
+# macOS app ("OpenCode (Rune) · <branch>.app", anomaly.opencode-rune.pr.<N>, badged icon)
+# (ad-hoc signed: PR code never reaches the release environment), unsigned Windows setups
+# (x64, arm64) under the same name and id, and unsigned Linux x64 packages
+# (opencode-rune-linux-build.yml, as release.yml builds them), kept as workflow artifacts for
+# 7 days. Nothing is published as a GitHub release.
+
+on:
+  pull_request:
+    types: [opened, synchronize, reopened]
+    branches: [dev]
+    paths:
+      - "apps/desktop/**"
+      - "apps/installer/**"
+      - "apps/office-engine/**"
+      - "crates/**"
+      - "features/**"
+      - "scripts/**"
+      - "plugins/**"
+      - "Cargo.toml"
+      - "Cargo.lock"
+      - "rust-toolchain.toml"
+      - ".cargo/**"
+      - ".github/workflows/opencode-rune-pr-build.yml"
+      - ".github/workflows/opencode-rune-linux-build.yml"
+      - ".github/release/**"
+
+permissions:
+  contents: read
+
+concurrency:
+  group: opencode-rune-pr-build-${{ github.event.pull_request.number }}
+  cancel-in-progress: true
+
+defaults:
+  run:
+    shell: bash
+
+env:
+  SEER_TEAM_ID: 5NZ4Q7NXJ4
+
+jobs:
+  guardrails:
+    if: github.event.pull_request.head.repo.full_name == github.repository
+    runs-on: blacksmith-2vcpu-ubuntu-2404
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          ref: ${{ github.event.pull_request.head.sha }}
+          persist-credentials: false
+      - name: Rust toolchain
+        run: rustup toolchain install
+      - name: Run cheap guardrails
+        run: bash scripts/guardrails.sh
+
+  check-office-engine:
+    if: github.event.pull_request.head.repo.full_name == github.repository
+    runs-on: blacksmith-4vcpu-ubuntu-2404
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          ref: ${{ github.event.pull_request.head.sha }}
+          persist-credentials: false
+      - name: Rust toolchain
+        run: rustup toolchain install
+      - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
+        with:
+          workspaces: apps/office-engine
+          key: office-engine-check-linux
+          save-if: true
+      - name: Check standalone office-engine sidecar
+        run: cargo check --locked --manifest-path apps/office-engine/Cargo.toml
+
+  plan:
+    if: github.event.pull_request.head.repo.full_name == github.repository
+    runs-on: blacksmith-2vcpu-ubuntu-2404
+    outputs:
+      pr-number: ${{ steps.plan.outputs.pr-number }}
+      head-sha: ${{ steps.plan.outputs.head-sha }}
+      app-name: ${{ steps.plan.outputs.app-name }}
+      bundle-id: ${{ steps.plan.outputs.bundle-id }}
+      url-scheme: ${{ steps.plan.outputs.url-scheme }}
+      version: ${{ steps.plan.outputs.version }}
+      channel: ${{ steps.plan.outputs.channel }}
+      file-stem: ${{ steps.plan.outputs.file-stem }}
+    steps:
+      # The plan script from the base branch: its outputs come only from the event, never PR files.
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          ref: ${{ github.event.pull_request.base.sha }}
+          sparse-checkout: /.github/release/
+          sparse-checkout-cone-mode: false
+          persist-credentials: false
+      - id: plan
+        run: bash .github/release/opencode-rune-pr-plan.sh
+        env:
+          PR_NUMBER: ${{ github.event.pull_request.number }}
+          HEAD_REF: ${{ github.event.pull_request.head.ref }}
+          HEAD_SHA: ${{ github.event.pull_request.head.sha }}
+          BASE_SHA: ${{ github.event.pull_request.base.sha }}
+
+  # ---- Build: PR code; zero environment, secrets, or write tokens -------------
+
+  build-macos:
+    needs: plan
+    runs-on: blacksmith-6vcpu-macos-26
+    timeout-minutes: 120
+    env:
+      PR_NUMBER: ${{ needs.plan.outputs.pr-number }}
+      OPENCODE_RUNE_VERSION: ${{ needs.plan.outputs.version }}
+      OPENCODE_RUNE_BUILD_CHANNEL: ${{ needs.plan.outputs.channel }}
+      OPENCODE_RUNE_APP_NAME: ${{ needs.plan.outputs.app-name }}
+      OPENCODE_RUNE_WINDOW_TITLE: ${{ needs.plan.outputs.app-name }}
+      OPENCODE_RUNE_BUNDLE_ID: ${{ needs.plan.outputs.bundle-id }}
+      OPENCODE_RUNE_URL_SCHEME: ${{ needs.plan.outputs.url-scheme }}
+      FILE_STEM: ${{ needs.plan.outputs.file-stem }}
+    outputs:
+      digest: ${{ steps.upload.outputs.digest }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          ref: ${{ needs.plan.outputs.head-sha }}
+          persist-credentials: false
+      # rust-toolchain.toml picks the toolchain.
+      - name: Rust toolchain
+        run: rustup toolchain install
+      - id: zig
+        name: Zig version
+        run: |
+          version=$(sed -n 's/^pub const ZIG_VERSION: &str = "\(.*\)";$/\1/p' crates/terminal/build_support.rs)
+          [[ "$version" =~ ^[0-9]+\.[0-9]+\.[0-9]+$ ]] || { echo "::error::Could not read ZIG_VERSION from crates/terminal/build_support.rs." >&2; exit 1; }
+          echo "version=$version" >> "$GITHUB_OUTPUT"
+      # The Zig toolchain from dev's cache, keyed on its version alone (it outlives ghostty-vt's key).
+      - uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: ~/.cache/seer/ghostty-vt/zig-*-${{ steps.zig.outputs.version }}
+          key: zig-${{ runner.os }}-${{ runner.arch }}-${{ steps.zig.outputs.version }}
+      - name: Build side-by-side badged PR app
+        run: |
+          apps/desktop/scripts/set-crate-version.sh "$PWD" "$OPENCODE_RUNE_VERSION"
+          mkdir -p "$RUNNER_TEMP/app" "$RUNNER_TEMP/macos" "$RUNNER_TEMP/dmg-stage"
+          swift apps/desktop/scripts/badge-icon.swift "#$PR_NUMBER" "$RUNNER_TEMP/pr-icon.icns"
+          OPENCODE_RUNE_ICON="$RUNNER_TEMP/pr-icon.icns" apps/desktop/scripts/build-app.sh "$RUNNER_TEMP/app"
+          OPENCODE_RUNE_SMOKE_HEADLESS=1 apps/desktop/scripts/smoke-app.sh "$RUNNER_TEMP/app/$OPENCODE_RUNE_APP_NAME.app"
+          /usr/bin/ditto -c -k --sequesterRsrc --keepParent \
+            "$RUNNER_TEMP/app/$OPENCODE_RUNE_APP_NAME.app" \
+            "$RUNNER_TEMP/macos/OpenCode-Rune-PR.app.zip"
+          /usr/bin/ditto "$RUNNER_TEMP/app/$OPENCODE_RUNE_APP_NAME.app" "$RUNNER_TEMP/dmg-stage/$OPENCODE_RUNE_APP_NAME.app"
+          ln -s /Applications "$RUNNER_TEMP/dmg-stage/Applications"
+          hdiutil create -quiet -fs APFS -format ULFO -volname "$OPENCODE_RUNE_APP_NAME" \
+            -srcfolder "$RUNNER_TEMP/dmg-stage" \
+            "$RUNNER_TEMP/macos/$FILE_STEM-unsigned-macos-arm64.dmg"
+      - id: upload
+        uses: ./.github/release/upload
+        with:
+          name: build-opencode-rune-pr-macos-arm64
+          path: ${{ runner.temp }}/macos
+          retention-days: "7"
+
+  build-windows:
+    needs: plan
+    strategy:
+      fail-fast: false
+      matrix:
+        arch: [x64, arm64]
+    runs-on: blacksmith-16vcpu-windows-2025
+    timeout-minutes: 120
+    env:
+      OPENCODE_RUNE_VERSION: ${{ needs.plan.outputs.version }}
+      OPENCODE_RUNE_BUILD_CHANNEL: ${{ needs.plan.outputs.channel }}
+      OPENCODE_RUNE_WINDOW_TITLE: ${{ needs.plan.outputs.app-name }}
+      OPENCODE_RUNE_BUNDLE_ID: ${{ needs.plan.outputs.bundle-id }}
+      OPENCODE_RUNE_URL_SCHEME: ${{ needs.plan.outputs.url-scheme }}
+    # One output per arch: a matrix job's outputs are shared by its legs.
+    outputs:
+      digest-x64: ${{ steps.digest.outputs.digest-x64 }}
+      digest-arm64: ${{ steps.digest.outputs.digest-arm64 }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          ref: ${{ needs.plan.outputs.head-sha }}
+          persist-credentials: false
+      # rust-toolchain.toml picks the toolchain; arm64 cross-builds on the x64 runner.
+      - name: Rust toolchain
+        run: |
+          rustup toolchain install
+          [ "${{ matrix.arch }}" = x64 ] || rustup target add aarch64-pc-windows-msvc
+      # Reads dev's cache (release.yml saves it); PRs don't save their own.
+      - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
+        with:
+          key: windows-${{ matrix.arch }}
+          save-if: false
+      # The terminal's libghostty-vt, and the Zig that builds it, from dev's cache.
+      - uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: ~/AppData/Local/seer/ghostty-vt
+          key: ghostty-vt-windows-${{ matrix.arch }}-${{ hashFiles('crates/terminal/build.rs', 'crates/terminal/build_support.rs') }}
+      - id: zig
+        name: Zig version
+        run: |
+          version=$(sed -n 's/^pub const ZIG_VERSION: &str = "\(.*\)";$/\1/p' crates/terminal/build_support.rs)
+          [[ "$version" =~ ^[0-9]+\.[0-9]+\.[0-9]+$ ]] || { echo "::error::Could not read ZIG_VERSION from crates/terminal/build_support.rs." >&2; exit 1; }
+          echo "version=$version" >> "$GITHUB_OUTPUT"
+      - uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: ~/AppData/Local/seer/ghostty-vt/zig-*-${{ steps.zig.outputs.version }}
+          key: zig-${{ runner.os }}-${{ runner.arch }}-${{ steps.zig.outputs.version }}
+      - name: Build side-by-side PR setup
+        shell: pwsh
+        run: apps/installer/scripts/package.ps1 -Out "$env:RUNNER_TEMP/windows" -Arch ${{ matrix.arch }}
+      - id: upload
+        uses: ./.github/release/upload
+        with:
+          name: build-opencode-rune-pr-windows-${{ matrix.arch }}
+          path: ${{ runner.temp }}/windows
+          retention-days: "7"
+      - id: digest
+        run: echo "digest-${{ matrix.arch }}=${{ steps.upload.outputs.digest }}" >> "$GITHUB_OUTPUT"
+
+  build-linux:
+    needs: plan
+    uses: ./.github/workflows/opencode-rune-linux-build.yml
+    with:
+      ref: ${{ needs.plan.outputs.head-sha }}
+      version: ${{ needs.plan.outputs.version }}
+      channel: ${{ needs.plan.outputs.channel }}
+      artifact: build-opencode-rune-pr-linux

@@ -1,0 +1,217 @@
+//! Right-clicking in the timeline: one menu at the pointer, made of what's under it. Selected
+//! text in the message comes first (Copy, Quote), then an image's items (Copy Image, Save Image
+//! As…, Open in Preview), then the message's own, the same items its chevron opens
+//! (`rewind::message_items`).
+
+use rune::{PointerPress, PopupAnchor, Tx};
+use rune_theme_opencode::icons as ic;
+use session_view::images::menu::{self as image_menu, MenuAt};
+
+use crate::App;
+use crate::popup::{Item, Menu};
+
+use std::hash::{Hash, Hasher};
+
+const COPY_SELECTION: &str = "selection-copy";
+const QUOTE_SELECTION: &str = "selection-quote";
+const PLUGIN_MSG_PREFIX: &str = "plugin-msg:";
+
+/// Snapshotted message metadata captured when a message menu opens, avoiding per-frame
+/// transcript scans and full-body formatting in `PopupHost::menu_footer`.
+#[derive(Clone, Debug, Default)]
+pub(crate) struct MessageMenuSnapshot {
+    pub session: String,
+    pub message: String,
+    pub role: &'static str,
+    pub text: String,
+    pub text_hash: u64,
+}
+
+pub(crate) static MESSAGE_MENU_SNAPSHOT: opencode_kernel::Slot<Option<MessageMenuSnapshot>> = opencode_kernel::Slot::new();
+
+/// Captures `(role, text, text_hash)` for `(session, message_id)` when its menu opens.
+pub(crate) fn snapshot_message_menu(s: &mut App, session: &str, message_id: &str) {
+    let snap = message_role_and_text(s, session, message_id).map(|(role, text)| {
+        let mut h = std::hash::DefaultHasher::new();
+        text.hash(&mut h);
+        MessageMenuSnapshot {
+            session: session.to_owned(),
+            message: message_id.to_owned(),
+            role,
+            text,
+            text_hash: h.finish(),
+        }
+    });
+    *s.kernel.slots.get_mut(&MESSAGE_MENU_SNAPSHOT) = snap;
+}
+
+/// Clears any snapshotted message menu payload once the popup closes.
+pub(crate) fn clear_message_menu_snapshot(s: &mut App) {
+    if s.kernel.slots.untracked(&MESSAGE_MENU_SNAPSHOT).is_some() {
+        *s.kernel.slots.get_mut(&MESSAGE_MENU_SNAPSHOT) = None;
+    }
+}
+
+/// Resolves `(role, text)` for message `message_id` in `session` (transcript or pending inbox).
+pub(crate) fn message_role_and_text(s: &App, session: &str, message_id: &str) -> Option<(&'static str, String)> {
+    if let Some(t) = s.transcripts.get(session) {
+        for msg in &t.messages {
+            match msg {
+                opencode_kit::model::Message::User { id, text } if id == message_id => {
+                    return Some(("user", text.clone()));
+                }
+                opencode_kit::model::Message::Assistant(a) if a.id == message_id => {
+                    let body: Vec<&str> = a
+                        .parts
+                        .iter()
+                        .filter_map(|p| match p {
+                            opencode_kit::model::Part::Text { text } => Some(text.trim()),
+                            _ => None,
+                        })
+                        .filter(|t| !t.is_empty())
+                        .collect();
+                    return Some(("assistant", body.join("\n\n")));
+                }
+                _ => {}
+            }
+        }
+    }
+    if let Some(item) = s.inboxes.get(session).and_then(|i| i.items.iter().find(|i| i.id == message_id)) {
+        return Some(("user", item.text.clone()));
+    }
+    None
+}
+
+/// Appends `session.message` plugin menu items and tags `menu` for `session.message.menu` slots.
+pub(crate) fn append_plugin_message_items(s: &App, session: &str, message_id: &str, mut menu: Menu) -> Menu {
+    menu = menu.tag(format!("session.message\0{session}\0{message_id}"));
+    let Some((role, text)) = message_role_and_text(s, session, message_id) else {
+        return menu;
+    };
+    let items = crate::plugin_host::commands::message_menu_items(s, session, message_id, role, &text);
+    if items.is_empty() {
+        return menu;
+    }
+    if !menu.is_empty() {
+        menu = menu.separator();
+    }
+    for item in items {
+        let mut entry = Item::new(format!("{PLUGIN_MSG_PREFIX}{}", item.key), item.title).enabled(item.enabled);
+        if let Some(icon) = item.icon {
+            entry = entry.icon(icon);
+        }
+        menu = menu.item(entry);
+    }
+    menu
+}
+
+/// Runs a picked `session.message` plugin menu item; returns `true` if `id` belonged to one.
+pub(crate) fn run_plugin_message_item(s: &mut App, session: &str, message_id: &str, id: &str, tx: &mut Tx) -> bool {
+    let Some(key) = id.strip_prefix(PLUGIN_MSG_PREFIX) else {
+        return false;
+    };
+    let (role, text) = message_role_and_text(s, session, message_id).unwrap_or(("assistant", String::new()));
+    crate::plugin_host::commands::run_message_menu_item(s, key, session, message_id, role, &text, tx)
+}
+
+/// The menu for a right-click on `at`, `None` when nothing there has items.
+pub fn menu(s: &App, at: &MenuAt) -> Option<Menu> {
+    let mut menu = Menu::new(opencode_i18n::t!("ui.message.moreActions")).min_width(160.0);
+    let mut any = false;
+    if let Some(selected) = at.message.as_deref().and_then(|m| crate::quote::selected_in(s, m)) {
+        menu = menu
+            .item(Item::new(COPY_SELECTION, opencode_i18n::t!("ui.message.copy")).icon(&ic::OUTLINE_COPY))
+            .item(Item::new(QUOTE_SELECTION, opencode_i18n::t!("rune.message.quote")).icon(&crate::quote::OUTLINE_QUOTE).enabled(crate::quote::can_quote(s, &selected)));
+        any = true;
+    }
+    if at.image.is_some() {
+        if any {
+            menu = menu.separator();
+        }
+        menu = menu.items(image_menu::items().into_iter().map(|(id, title)| Item::new(id, title).icon(image_icon(id))));
+        any = true;
+    }
+    if let (Some(session), Some(message)) = (at.session.as_deref(), at.message.as_deref()) {
+        if let Some(sent) = s.unsent.durable(message) {
+            use crate::send_failed::State;
+            return Some(menu.item(Item::new("outbox-retry","Retry now").enabled(sent.state() != State::Sending))
+                .item(Item::new("outbox-edit","Edit in composer"))
+                .item(Item::new("outbox-delete","Delete")));
+        }
+        let rest = if any { menu.clone().separator() } else { menu.clone() };
+        if let Some(full) = crate::rewind::message_items(s, session, message, rest) {
+            return Some(append_plugin_message_items(s, session, message, full));
+        }
+        let with_plugins = append_plugin_message_items(s, session, message, menu);
+        let has_slot = crate::plugin_host::has_slot(s, opencode_plugin_spec::SlotName::SessionMessageMenu);
+        return (any || !with_plugins.is_empty() || has_slot).then_some(with_plugins);
+    }
+    any.then_some(menu)
+}
+
+fn image_icon(id: &str) -> &'static rune::Icon {
+    match id {
+        image_menu::COPY => &ic::OUTLINE_COPY,
+        image_menu::SAVE => &ic::DOWNLOAD,
+        _ => &ic::SQUARE_ARROW_TOP_RIGHT,
+    }
+}
+
+/// Opens [`menu`] at the pointer and runs what's picked.
+pub fn open(s: &mut App, at: MenuAt, press: PointerPress, tx: &mut Tx) {
+    show(s, at, press.into(), false, tx);
+}
+
+/// [`open`] at `anchor`, drawn on every platform when `drawn` (the storybook's still).
+pub fn show(s: &mut App, at: MenuAt, anchor: PopupAnchor, drawn: bool, tx: &mut Tx) {
+    let Some(menu) = menu(s, &at) else { return };
+    let selected = at.message.as_deref().and_then(|m| crate::quote::selected_in(s, m));
+    let tagged = menu.tag_str().is_some_and(|t| t.starts_with("session.message\0"));
+    let use_drawn = drawn || (tagged && crate::plugin_host::has_slot(s, opencode_plugin_spec::SlotName::SessionMessageMenu));
+    if use_drawn && tagged && let (Some(sid), Some(mid)) = (at.session.as_deref(), at.message.as_deref()) {
+        snapshot_message_menu(s, sid, mid);
+    }
+    tx.instant();
+    let pick: Pick = Box::new(move |s: &mut App, picked: Option<&str>, tx: &mut Tx| {
+        clear_message_menu_snapshot(s);
+        let Some(id) = picked else { return };
+        match id {
+            COPY_SELECTION => {
+                if let Some(text) = &selected {
+                    tx.copy(text.clone());
+                }
+            }
+            QUOTE_SELECTION => {
+                if let Some(text) = &selected {
+                    crate::quote::quote_selected(s, text, tx);
+                }
+            }
+            _ => {
+                if let Some(d) = &at.image
+                    && image_menu::run(s, d, id, tx)
+                {
+                    return;
+                }
+                if let (Some(sid), Some(mid)) = (&at.session, &at.message) {
+                    if id.starts_with("outbox-") {
+                        s.outbox_action(mid,id);
+                        if id=="outbox-retry" { crate::launch::network_available(s,tx); }
+                        return;
+                    }
+                    if run_plugin_message_item(s, sid, mid, id, tx) {
+                        return;
+                    }
+                    crate::rewind::run_message_item(s, sid, mid, id, tx);
+                }
+            }
+        }
+    });
+    if use_drawn {
+        crate::popup::open_drawn(s, menu, anchor, tx, pick);
+    } else {
+        crate::popup::open(s, menu, anchor, tx, pick);
+    }
+}
+
+type Pick = Box<dyn FnOnce(&mut App, Option<&str>, &mut Tx)>;
+

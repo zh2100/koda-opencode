@@ -1,0 +1,26 @@
+[package]
+name = "opencode-desktop-library"
+version = "2.0.1"
+description = "Koda as a library for the packaged Windows executable"
+edition.workspace = true
+license.workspace = true
+
+[lib]
+name = "opencode_desktop_app"
+path = "src/lib.rs"
+crate-type = ["cdylib"]
+test = false
+doctest = false
+
+# Windows alone packages the app this way; elsewhere the library is empty and links nothing.
+[target.'cfg(target_os = "windows")'.dependencies]
+mimalloc = { version = "0.1", default-features = false }
+opencode-desktop = { path = "../desktop" }
+procwatch.workspace = true
+
+[build-dependencies]
+# The library's version information on Windows.
+win-install = { path = "../../crates/win-install", features = ["resources"] }
+
+[lints]
+workspace = true

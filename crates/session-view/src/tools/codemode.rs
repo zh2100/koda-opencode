@@ -1,0 +1,547 @@
+//! Code Mode flattened timeline rows (`packages/session-ui/src/timeline-next/tools/codemode-tools.tsx`
+//! and `packages/session-ui/src/timeline-next/tools/script.tsx`, `opencode#67341`):
+//! - `repeat_badge`: compact mono `×N` count badge for collapsed Code Mode loop calls
+//! - `namespace_chip`: inline mono chip for raw MCP/arbitrary namespaces (`figma`, `agent-canvas`)
+//! - `script_tool`: unflattened `Script` row (0-call pure-JS, streaming, or >10 fan-out loops)
+//! - `mcp_tool`: arbitrary/MCP namespaced tool row with zero-click inline args + expandable params card
+//! - `codemode_search_tool`: `Loaded <ns> tools` / `Searched tools <query>` row
+//! - `codemode_llm_tool`: `Model <label>` row
+//! - `repeated_read_tool`: repeated `Read <file> offset=… limit=… ×N` row
+
+
+
+use opencode_kit::model::ToolStatus;
+use rune::{El, TextStyle, Tx, col, el, row, text};
+use serde_json::Value;
+
+use super::lists::{loaded_item, read_args};
+use super::plain::one_line;
+use super::{Call, Ctx, Display, Press, Trigger, body, disclosure, field, file_name, path, still, trigger};
+use crate::TimelineHost;
+use crate::focus::FocusExt;
+use crate::palette::Pal;
+use crate::style::{HOVER_FADE, INSTANT, TOOL_CODE, UI, arrow, readable};
+use crate::turns::codemode::{
+    CODEMODE_LLM_TOOL, CODEMODE_SEARCH_TOOL, normalized_tool_name, repeat_count_of, script_runtime_error, split_tool_namespace,
+};
+
+const CHIP_FONT: TextStyle = TextStyle::new(12.0, 440.0).mono().lh(16.0);
+const BADGE_FONT: TextStyle = TextStyle::new(11.0, 530.0).mono().lh(11.0).tracking(0.05).features("\"tnum\"");
+const PILL_FONT: TextStyle = TextStyle::new(11.0, 440.0).mono().lh(16.0);
+
+/// Compact `×N` count badge for consecutive identical calls collapsed from a Code Mode loop
+/// (`RepeatBadge`, `codemode-tools.tsx:12-22`).
+pub fn repeat_badge(p: &Pal, count: Option<u64>) -> Option<El> {
+    let n = count.filter(|&n| n > 1)?;
+    let label = opencode_i18n::t!("ui.timeline.codemode.repeatCount", count = n.to_string());
+    Some(
+        row()
+            .key("codemode-repeat-badge")
+            .role("status")
+            .label(label.clone())
+            .h(16.0)
+            .px(4.0)
+            .center()
+            .radius(2.0)
+            .fill(p.layer2)
+            .border(0.5, p.border)
+            .child(text(label).font(BADGE_FONT).color(p.muted).a11y_hidden()),
+    )
+}
+
+/// Inline monospace chip showing a raw MCP/arbitrary tool namespace (`NamespaceChip`,
+/// `codemode-tools.tsx:25-27`, `timeline-next.css:713-727`).
+pub fn namespace_chip(p: &Pal, name: &str) -> El {
+    row()
+        .key(format!("ns-{name}"))
+        .px(5.0)
+        .h(18.0)
+        .center_y()
+        .radius(5.0)
+        .fill(p.layer2)
+        // Multiply existing border alpha by 0.7 (`color-mix(in srgb, border-base 70%, transparent)`),
+        // and lay out the 1 pt border outside the 5 pt horizontal padding (`timeline-next.css:713-726`).
+        .border(1.0, p.border.alpha(p.border.a * 0.7))
+        .border_layout()
+        .child(text(name.to_owned()).font(CHIP_FONT).color(p.text))
+}
+
+/// Unflattened `Script` row (`ScriptTool`, `timeline-next/tools/script.tsx`), used for 0-call
+/// pure-JS scripts, streaming scripts, or >10 fan-out loops. Shows title + concise summary +
+/// optional Failed badge + `</>` view-code button; never renders an inline Output row.
+pub fn script_tool<S: TimelineHost>(s: &S, p: &Pal, cx: Ctx, c: &Call) -> El {
+    let d = Display::of(s, cx, c, false);
+    let summary = script_summary(c.metadata, c.status);
+    let failed = script_runtime_error(c.status, c.metadata).is_some();
+    let tag = failed.then(|| (opencode_i18n::t!("ui.toolErrorCard.failed").to_owned(), true));
+    let code = field(c.input, "code").map(str::trim_end).filter(|x| !x.is_empty());
+    let view_code = code
+        .filter(|_| *c.status != ToolStatus::Pending)
+        .map(|_| super::execute::view_code_button::<S>(p, cx.session, c.id).ml(4.0));
+    let t = Trigger {
+        title: opencode_i18n::t!("ui.timeline.script.title").into(),
+        compact: true,
+        subtitle: summary,
+        tag,
+        ..Default::default()
+    };
+    still(trigger(s, p, cx, c, d, t, Press::None, view_code))
+}
+
+fn script_summary(metadata: &Value, status: &ToolStatus) -> Option<String> {
+    if metadata.get("jobID").is_some_and(|v| !v.is_null())
+        || (*status == ToolStatus::Completed && metadata["background"].as_bool() == Some(true))
+    {
+        return Some(opencode_i18n::t!("ui.timeline.script.backgrounded").to_owned());
+    }
+    let raw = metadata["toolCalls"].as_array()?;
+    let total = raw.len();
+    if total == 0 {
+        return None;
+    }
+    let (mut valid, mut reads, mut searches, mut commands, mut model_calls, mut subagents, mut edits) =
+        (0usize, 0usize, 0usize, 0usize, 0usize, 0usize, 0usize);
+    let mut namespaces: Vec<String> = Vec::new();
+    for item in raw {
+        let Some((tool, _)) = normalized_tool_name(item) else {
+            continue;
+        };
+        valid += 1;
+        match tool.as_ref() {
+            "read" => reads += 1,
+            "glob" | "grep" | "list" | CODEMODE_SEARCH_TOOL => searches += 1,
+            "shell" => commands += 1,
+            CODEMODE_LLM_TOOL => model_calls += 1,
+            "subagent" => subagents += 1,
+            "edit" | "write" | "patch" => edits += 1,
+            other => {
+                if let Some((ns, _)) = split_tool_namespace(other)
+                    && !namespaces.iter().any(|seen| seen == ns)
+                {
+                    namespaces.push(ns.to_owned());
+                }
+            }
+        }
+    }
+    if valid == 0 {
+        return Some(opencode_i18n::plural!("ui.tool.execute.calls", total));
+    }
+    let mut parts: Vec<String> = Vec::new();
+    if reads > 0 {
+        parts.push(opencode_i18n::plural!("ui.timeline.activity.reads", reads));
+    }
+    if searches > 0 {
+        parts.push(opencode_i18n::plural!("ui.timeline.activity.searches", searches));
+    }
+    if commands > 0 {
+        parts.push(opencode_i18n::plural!("ui.timeline.activity.commands", commands));
+    }
+    if model_calls > 0 {
+        parts.push(opencode_i18n::plural!("ui.timeline.activity.modelCalls", model_calls));
+    }
+    if subagents > 0 {
+        parts.push(opencode_i18n::plural!("ui.timeline.activity.subagents", subagents));
+    }
+    if edits > 0 {
+        parts.push(opencode_i18n::plural!("ui.timeline.activity.editedFiles", edits));
+    }
+    for ns in namespaces {
+        parts.push(ns);
+    }
+    if parts.is_empty() {
+        Some(opencode_i18n::plural!("ui.tool.execute.calls", total))
+    } else {
+        Some(parts.join(", "))
+    }
+}
+
+/// Whether `mcp_tool` has args that warrant an expandable parameter card (`codemode-tools.tsx:130-143`):
+/// true when args exceed 3 entries, contain multiline/long/nested values, OR when the inline
+/// preview overflows `available_w` horizontally.
+pub fn mcp_expandable_in(input: &Value, tool_name: &str, repeat: Option<u64>, available_w: f32) -> bool {
+    let Some(obj) = input.as_object() else { return false };
+    if obj.is_empty() {
+        return false;
+    }
+    if obj.len() > 3 || obj.values().any(|v| inline_value_preview(v).1) {
+        return true;
+    }
+    let called_w = rune::text::measure(opencode_i18n::t!("ui.timeline.codemode.called"), &[], UI, None).0;
+    let chip_w = if split_tool_namespace(tool_name).is_some() {
+        rune::text::measure(tool_name, &[], CHIP_FONT, None).0 + 12.0 + 6.0
+    } else {
+        0.0
+    };
+    let badge_w = repeat.filter(|&n| n > 1).map_or(0.0, |n| {
+        let lbl = opencode_i18n::t!("ui.timeline.codemode.repeatCount", count = n.to_string());
+        rune::text::measure(&lbl, &[], BADGE_FONT, None).0 + 10.0 + 6.0
+    });
+    let mut inline = String::from("(");
+    for (idx, (k, v)) in obj.iter().take(3).enumerate() {
+        if idx > 0 {
+            inline.push_str(", ");
+        }
+        inline.push_str(k);
+        inline.push_str(": ");
+        inline.push_str(&inline_value_preview(v).0);
+    }
+    inline.push(')');
+    let args_w = rune::text::measure(&inline, &[], CHIP_FONT, None).0;
+    // Account for 6 pt gaps, group rail indent (14 pt), and 16 pt chevron + 6 pt gap room.
+    called_w + chip_w + 6.0 + args_w + badge_w + 42.0 > available_w
+}
+
+fn is_short_primitive(v: &Value) -> bool {
+    match v {
+        Value::Null | Value::Bool(_) | Value::Number(_) => true,
+        Value::String(s) => !s.contains('\n') && s.chars().count() <= 32,
+        _ => false,
+    }
+}
+
+fn inline_value_preview(value: &Value) -> (String, bool) {
+    match value {
+        Value::Null => ("null".into(), false),
+        Value::Bool(b) => (b.to_string(), false),
+        Value::Number(n) => (n.to_string(), false),
+        Value::String(s) => {
+            let multiline = s.contains('\n');
+            let single = one_line(s);
+            let len = single.chars().count();
+            let clipped = if len > 32 {
+                let p: String = single.chars().take(31).collect();
+                format!("{p}\u{2026}")
+            } else {
+                single
+            };
+            (serde_json::to_string(&clipped).unwrap_or(clipped), multiline || len > 32)
+        }
+        Value::Array(items) => {
+            if items.is_empty() {
+                return ("[]".into(), false);
+            }
+            if items.len() <= 3 && items.iter().all(is_short_primitive) {
+                let joined: Vec<String> = items
+                    .iter()
+                    .map(|v| match v {
+                        Value::String(s) => serde_json::to_string(s).unwrap_or_else(|_| s.clone()),
+                        other => other.to_string(),
+                    })
+                    .collect();
+                let s = joined.join(", ");
+                if s.len() <= 30 {
+                    return (format!("[{s}]"), false);
+                }
+            }
+            (format!("[\u{2026}{}]", items.len()), true)
+        }
+        Value::Object(map) => {
+            if map.is_empty() {
+                ("{}".into(), false)
+            } else {
+                ("{\u{2026}}".into(), true)
+            }
+        }
+    }
+}
+
+fn is_primitive_array(v: &Value) -> Option<&[Value]> {
+    let arr = v.as_array()?;
+    if arr.is_empty() || arr.len() > 8 {
+        return None;
+    }
+    arr.iter().all(|x| matches!(x, Value::String(_) | Value::Number(_) | Value::Bool(_))).then_some(arr.as_slice())
+}
+
+/// Arbitrary / MCP namespaced tool call (`McpTool`, `codemode-tools.tsx:114-224`):
+/// `Called <namespace.method> (k: v, …) [×N]`, expanding into a structured parameter card only
+/// when args overflow or contain nested values.
+pub fn mcp_tool<S: TimelineHost>(s: &S, p: &Pal, cx: Ctx, c: &Call) -> El {
+    let entries: Vec<(&String, &Value)> = c.input.as_object().map(|m| m.iter().collect()).unwrap_or_default();
+    let repeat = repeat_count_of(c.metadata);
+    let expandable = mcp_expandable_in(c.input, c.name, repeat, super::lists::column(cx.session));
+    let d = Display::of(s, cx, c, expandable);
+    let id = format!("tool-{}", c.id);
+    let called = opencode_i18n::t!("ui.timeline.codemode.called");
+    let title = if d.busy() {
+        crate::working::shimmer(s, p, called, UI).key("title")
+    } else {
+        text(called).key("title").font(UI).color(p.muted)
+    };
+    let mut words = row().key("words").gap(6.0).center_y().shrink().min_w(0.0).child(title);
+    if split_tool_namespace(c.name).is_some() {
+        words = words.child(crate::style::align_baseline(namespace_chip(p, c.name), UI, CHIP_FONT));
+    }
+    if !entries.is_empty() && !(expandable && d.open()) {
+        // Build the entire `(k1: v1, k2: v2, ...)` preview as one styled text run so earlier
+        // arguments stay intact and truncation/fade occurs only once at the far right edge
+        // (`codemode-tools.tsx:161-177`, `timeline-next.css:760-769`).
+        let mut buf = String::from("(");
+        let mut spans: Vec<rune::Span> = vec![rune::Span::new(0, 1).color(p.faint)];
+        for (idx, (k, v)) in entries.iter().take(3).enumerate() {
+            if idx > 0 {
+                let at = buf.len();
+                buf.push_str(", ");
+                spans.push(rune::Span::new(at, buf.len()).color(p.faint));
+            }
+            let key_at = buf.len();
+            buf.push_str(k);
+            spans.push(rune::Span::new(key_at, buf.len()).color(p.muted));
+            let colon_at = buf.len();
+            buf.push_str(": ");
+            spans.push(rune::Span::new(colon_at, buf.len()).color(p.faint));
+            let (preview, _) = inline_value_preview(v);
+            buf.push_str(&preview);
+        }
+        if entries.len() > 3 {
+            let at = buf.len();
+            buf.push_str(", \u{2026}");
+            spans.push(rune::Span::new(at, buf.len()).color(p.faint));
+        }
+        let close_at = buf.len();
+        buf.push(')');
+        spans.push(rune::Span::new(close_at, buf.len()).color(p.faint));
+        words = words.child(crate::style::align_baseline(
+            readable(
+                p,
+                text(buf)
+                    .key("codemode-inline-args")
+                    .dir(rune::Direction::Ltr)
+                    .font(CHIP_FONT)
+                    .color(p.text)
+                    .spans(spans)
+                    .truncate_fade(),
+            )
+            .shrink()
+            .min_w(0.0),
+            UI,
+            CHIP_FONT,
+        ));
+    }
+    if let Some(badge) = repeat_badge(p, repeat) {
+        words = words.child(badge);
+    }
+    let mut button = row().key(id.clone()).h(28.0).gap(6.0).center_y().shrink().min_w(0.0).child(words);
+    if expandable {
+        let k = super::key(c.id);
+        let a = el().key("arrow").w(16.0).h(24.0).center().child(arrow(p, d.open()));
+        button = button
+            .child(if d.open() || crate::style::hover_none() { a } else { a.group_opacity(0.0, 1.0) })
+            .role("button")
+            .label(format!("{called} {}", c.name))
+            .expanded(d.open())
+            .radius(4.0)
+            .focus_default(p)
+            .hover_group_focus()
+            .hover_motion(HOVER_FADE, HOVER_FADE)
+            .on_press_tx(crate::disclosure::set::<S>(k, super::default_open(s, c), id));
+    }
+    let actions: Vec<El> = super::source_execute_code_action(s, p, cx.session, c)
+        .into_iter()
+        .chain(s.tool_row_action(p, cx.session, c))
+        .collect();
+    let line = if actions.is_empty() {
+        row().key("line").w_full().h(28.0).gap(2.0).center_y().animate_layout().child(button.grow(1.0))
+    } else {
+        row().key("line").w_full().h(28.0).gap(2.0).center_y().animate_layout().child(button).child(row().key("actions").gap(2.0).center_y().children(actions))
+    };
+    if !expandable {
+        return still(line);
+    }
+    disclosure(s, line, d, || {
+        let raw_json = serde_json::to_string_pretty(c.input).unwrap_or_else(|_| "{}".into());
+        let copy_id = format!("codemode-params-{}", c.id);
+        let done = crate::copied::is_copied(s, &copy_id);
+        let copy_label = if done { opencode_i18n::t!("ui.message.copied") } else { opencode_i18n::t!("ui.message.copy") };
+        let copy_btn = row()
+            .key("copy-btn")
+            .role("button")
+            .label(copy_label)
+            .help(copy_label)
+            .help_above()
+            .help_open(done)
+            .size(24.0, 24.0)
+            .center()
+            .radius(6.0)
+            .focus_default(p)
+            .hover(p.hover)
+            .press(p.pressed)
+            .hover_motion(INSTANT, INSTANT)
+            .on_press_tx({
+                let copy_id = copy_id.clone();
+                move |s: &mut S, tx: &mut Tx| {
+                    tx.copy(raw_json.clone());
+                    crate::copied::mark_copied(s, copy_id.clone(), tx);
+                }
+            })
+            .child(crate::copied::glyph_of(s, &copy_id, 14.0, p.text, &rune_theme_opencode::icons::COPY));
+        // Match `grid-template-columns: auto minmax(0, 1fr); gap: 5px 14px;` (`timeline-next.css:811-815`)
+        // by sizing every key cell to the widest measured key in this card.
+        let key_w = entries
+            .iter()
+            .map(|(k, _)| rune::text::measure(k, &[], CHIP_FONT, None).0)
+            .fold(0.0f32, f32::max)
+            .ceil();
+        let mut grid = col().key("codemode-params-grid").w_full().gap(5.0);
+        for (k, v) in &entries {
+            let val_el = if let Some(items) = is_primitive_array(v) {
+                let mut pills = row().key("pills").flex_wrap().gap(4.0).grow(1.0).shrink().min_w(0.0);
+                for item in items {
+                    let s = match item {
+                        Value::String(s) => s.clone(),
+                        other => other.to_string(),
+                    };
+                    pills = pills.child(
+                        row()
+                            .px(5.0)
+                            .h(18.0)
+                            .center_y()
+                            .radius(4.0)
+                            .fill(p.bg_base)
+                            .border(0.5, p.border)
+                            .child(text(s).font(PILL_FONT).color(p.text)),
+                    );
+                }
+                pills
+            } else if v.is_array() || v.is_object() {
+                let pretty = serde_json::to_string_pretty(v).unwrap_or_default();
+                let vp = col().w_full().max_h(180.0);
+                let inner = col().w_full().px(8.0).py(6.0).child(readable(p, text(pretty).font(PILL_FONT).color(p.text).wrap()));
+                col()
+                    .grow(1.0)
+                    .shrink()
+                    .min_w(0.0)
+                    .mt(2.0)
+                    .radius(4.0)
+                    .fill(p.bg_base)
+                    .border(0.5, p.border)
+                    .clip_rounded(4.0)
+                    .child(crate::scroller::scroller(format!("json-{k}")).hidden(vp, inner))
+            } else {
+                let (s, ink) = match v {
+                    Value::Null => ("null".into(), p.muted),
+                    Value::Bool(b) => (b.to_string(), p.muted),
+                    Value::Number(n) => (n.to_string(), p.muted),
+                    Value::String(s) => (s.clone(), p.text),
+                    other => (other.to_string(), p.text),
+                };
+                readable(p, text(s).font(TOOL_CODE.lh(16.0)).color(ink).wrap_anywhere()).grow(1.0).shrink().min_w(0.0)
+            };
+            grid = grid.child(
+                row()
+                    .w_full()
+                    .gap(14.0)
+                    .items_start()
+                    .child(text((*k).clone()).w(key_w).font(CHIP_FONT).color(p.muted))
+                    .child(val_el),
+            );
+        }
+        let card = col()
+            .key("codemode-params-card")
+            .dir(rune::Direction::Ltr)
+            .w_full()
+            .px(12.0)
+            .py(8.0)
+            .radius(6.0)
+            .fill(p.layer1)
+            .border(crate::scroller::border_width(0.5), p.border)
+            .border_layout()
+            .hover_group()
+            .hover_motion(INSTANT, INSTANT)
+            .child(grid)
+            .child(el().key("copy").pin(None, Some(4.0), Some(4.0), None).child(copy_btn.group_opacity(0.0, 1.0)));
+        // Open nested content starts the small gap below the trigger's 16 pt line (16 - 6 = 10 pt,
+        // `timeline-next.css:479-484`, matching `tools/console.rs:62`).
+        body(card, false, crate::timeline::rhythm::S - 6.0)
+    })
+}
+
+/// Code Mode `search()` catalog discovery row (`CodeModeSearchTool`, `codemode-tools.tsx:230-285`):
+/// `Loaded <namespace> tools` when filtering by namespace, or `Searched tools <query>`.
+pub fn codemode_search_tool<S: TimelineHost>(s: &S, p: &Pal, cx: Ctx, c: &Call) -> El {
+    let d = Display::of(s, cx, c, false);
+    let repeat = repeat_badge(p, repeat_count_of(c.metadata));
+    let code_act = super::source_execute_code_action(s, p, cx.session, c);
+    if let Some(ns) = field(c.input, "namespace").map(str::trim).filter(|s| !s.is_empty()) {
+        let marker = "__OPENCODE_LOADED_TOOLS__";
+        let template = opencode_i18n::t!("ui.timeline.codemode.loadedTools", name = marker);
+        let (before, after) = template.split_once(marker).unwrap_or(("Loaded", "tools"));
+        let item = loaded_item(s, p, before.trim(), &[(ns.to_owned(), d.busy())], Some(after.trim()).filter(|a| !a.is_empty()));
+        let row_el = if repeat.is_some() || code_act.is_some() {
+            let mut r = row().key(format!("tool-{}", c.id)).w_full().min_h(28.0).gap(6.0).center_y().child(item.shrink().min_w(0.0));
+            if let Some(b) = repeat {
+                r = r.child(b);
+            }
+            if let Some(act) = code_act {
+                r = r.child(row().key("actions").gap(2.0).center_y().child(act));
+            }
+            r
+        } else {
+            item.key(format!("tool-{}", c.id))
+        };
+        return still(row_el);
+    }
+    let query = field(c.input, "query").map(str::trim).filter(|s| !s.is_empty()).map(str::to_owned);
+    let label = opencode_i18n::t!("ui.timeline.codemode.searchedTools");
+    let title = if d.busy() {
+        crate::working::shimmer(s, p, label, UI).key("title")
+    } else {
+        text(label).key("title").font(UI).color(p.muted)
+    };
+    let mut r = row().key(format!("tool-{}", c.id)).w_full().min_h(28.0).gap(6.0).center_y().child(title);
+    if let Some(q) = query {
+        r = r.child(readable(p, text(q).key("value").font(UI).color(p.text).truncate_fade()).shrink().min_w(0.0));
+    }
+    if let Some(b) = repeat {
+        r = r.child(b);
+    }
+    if let Some(act) = code_act {
+        r = r.child(row().key("actions").gap(2.0).center_y().child(act));
+    }
+    still(r)
+}
+
+/// Code Mode `llm()` row (`CodeModeLlmTool`, `codemode-tools.tsx:288-323`): `Model <subtitle> [×N]`.
+pub fn codemode_llm_tool<S: TimelineHost>(s: &S, p: &Pal, cx: Ctx, c: &Call) -> El {
+    let d = Display::of(s, cx, c, false);
+    let subtitle = field(c.input, "label")
+        .map(str::trim)
+        .filter(|s| !s.is_empty())
+        .map(str::to_owned)
+        .or_else(|| field(c.input, "model").map(str::trim).filter(|s| !s.is_empty()).map(str::to_owned))
+        .or_else(|| {
+            field(c.input, "prompt").and_then(|pr| {
+                let line = pr.trim().lines().next().unwrap_or("").trim();
+                if line.is_empty() {
+                    return None;
+                }
+                if line.chars().count() > 100 {
+                    let prefix: String = line.chars().take(99).collect();
+                    Some(format!("{prefix}\u{2026}"))
+                } else {
+                    Some(line.to_owned())
+                }
+            })
+        });
+    let t = Trigger {
+        title: opencode_i18n::t!("ui.timeline.codemode.modelCall").into(),
+        compact: true,
+        subtitle,
+        ..Default::default()
+    };
+    still(trigger(s, p, cx, c, d, t, Press::None, None))
+}
+
+/// Repeated `read` call collapsed from a Code Mode loop (`RepeatedReadTool`,
+/// `codemode-tools.tsx:326-358`): `Read app.ts offset=1 limit=2 ×60`.
+pub fn repeated_read_tool<S: TimelineHost>(s: &S, p: &Pal, cx: Ctx, c: &Call) -> El {
+    let d = Display::of(s, cx, c, false);
+    let t = Trigger {
+        title: opencode_i18n::t!("ui.tool.read").into(),
+        compact: true,
+        subtitle: path(c.input).map(|x| file_name(x).to_owned()),
+        args: read_args(c.input),
+        ..Default::default()
+    };
+    still(trigger(s, p, cx, c, d, t, Press::None, None))
+}

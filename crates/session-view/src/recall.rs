@@ -1,0 +1,214 @@
+//! Where each session's timeline was being read, so switching back lands on it again, as
+//! Desktop keeps a session's detached timeline alive (`session/timeline/cache.ts`).
+//!
+//! The timeline writes where it last drew its viewport and each row, and which rows showed, at
+//! no cost to a scroll (`El::drawn_rect_into`, `El::on_visible_rows`). The place is the first
+//! row showing under the viewport's top and how far above that top it starts, so what lands
+//! below it while you're away doesn't move what you were reading.
+use std::cell::{Cell, RefCell};
+use std::collections::HashMap;
+use std::rc::Rc;
+
+use rune::{El, Live};
+
+/// Each session's last drawn timeline.
+#[derive(Default)]
+pub struct Recall {
+    marks: RefCell<HashMap<String, Rc<Marks>>>,
+}
+
+/// How many row handles a timeline keeps once it grows past [`ROWS_MAX`]: the newest it drew.
+const ROWS_KEPT: usize = 256;
+/// The row handles a timeline holds before it lets the oldest go.
+const ROWS_MAX: usize = 2 * ROWS_KEPT;
+
+/// Each row's drawn rect, and when it was last built or shown (`touched`).
+type RowMarks = HashMap<String, RowMark>;
+
+struct RowMark {
+    // Never replaced or zeroed: reading anchors always see the last presented rect.
+    drawn: Live<[f32; 4]>,
+    target: Live<[f32; 4]>,
+    touched: u64,
+    shape: Option<u64>,
+}
+
+/// One timeline's last drawn frame.
+pub struct Marks {
+    view: Live<[f32; 4]>,
+    stack: Live<[f32; 4]>,
+    header_h: Cell<f32>,
+    at_top: Cell<bool>,
+    /// Each row's drawn rect, and when it was last built or shown (`touched`), so the rows a
+    /// virtual list still mounts above and below the viewport keep theirs.
+    rows: RefCell<RowMarks>,
+    touched: Cell<u64>,
+    visible: RefCell<Vec<String>>,
+}
+
+impl Recall {
+    pub fn marks(&self, session: &str) -> Rc<Marks> {
+        self.marks.borrow_mut().entry(session.to_owned()).or_insert_with(|| Rc::new(Marks {
+            view: Live::new([0.0; 4]),
+            stack: Live::new([0.0; 4]),
+            header_h: Cell::new(0.0),
+            at_top: Cell::new(false),
+            rows: RefCell::default(),
+            touched: Cell::new(0),
+            visible: RefCell::default(),
+        })).clone()
+    }
+
+    /// Row `key` and where its top stood below the viewport's top (negative when above it):
+    /// the first row showing on `session`'s last drawn frame.
+    pub fn place(&self, session: &str) -> Option<(String, f32)> {
+        self.drawn_place(session).map(|(key, row_y, view_y)| (key, row_y - view_y))
+    }
+
+    /// The same reading place in window coordinates. When the viewport itself moves, a new
+    /// viewport can put the row back at that y, not merely the same distance below its new top.
+    pub fn screen_place(&self, session: &str) -> Option<(String, f32)> {
+        self.drawn_place(session).map(|(key, row_y, _)| (key, row_y))
+    }
+
+    fn drawn_place(&self, session: &str) -> Option<(String, f32, f32)> {
+        let marks = self.marks.borrow().get(session)?.clone();
+        let [_, top, _, h] = marks.view.get();
+        if h <= 0.0 { return None; }
+        let rows = marks.rows.borrow();
+        marks.visible.borrow().iter().find_map(|key| {
+            let [_, y, _, h] = rows.get(key)?.drawn.get();
+            (h > 0.0 && y + h > top + 0.5).then(|| (key.clone(), y, top))
+        })
+    }
+
+    pub fn forget(&self, session: &str) {
+        self.marks.borrow_mut().remove(session);
+    }
+
+    /// The sessions with a drawn timeline.
+    pub fn sessions(&self) -> Vec<String> {
+        self.marks.borrow().keys().cloned().collect()
+    }
+
+    pub fn retain(&self, keep: &dyn Fn(&str) -> bool) {
+        self.marks.borrow_mut().retain(|id, _| keep(id));
+    }
+}
+
+impl Marks {
+    pub fn view(&self, el: El) -> El {
+        el.drawn_rect_into(&self.view)
+    }
+
+    /// Records the timeline growth stack's presented rect on each drawn frame.
+    pub fn stack(&self, el: El) -> El {
+        el.drawn_rect_into(&self.stack)
+    }
+
+    /// Records the sticky session header height (`HEADER_H` or `0.0` in narrow mode) above `stack`.
+    pub fn set_header(&self, h: f32) {
+        self.header_h.set(h);
+    }
+
+    /// Records whether row 0 is in the visible range (guaranteeing virtualized `before == 0`).
+    pub fn set_at_top(&self, at_top: bool) {
+        self.at_top.set(at_top);
+    }
+
+    /// How far the timeline's first row is scrolled above the viewport's content top when row 0 is
+    /// visible (so virtualized `before` is zero). Assumes no `"above"` spacer is mounted
+    /// (`!more_above`); returns `None` once row 0 scrolls out of view or before the first draw.
+    pub fn scrolled_above(&self) -> Option<f32> {
+        if !self.at_top.get() {
+            return None;
+        }
+        let [_, vy, _, vh] = self.view.get();
+        let [_, sy, _, sh] = self.stack.get();
+        if vh <= 0.0 || sh <= 0.0 {
+            return None;
+        }
+        Some((vy + self.header_h.get() - sy).max(0.0))
+    }
+
+    /// The height row `key` drew last frame, once it has drawn: live in an event handler,
+    /// where a build's layout is out of reach.
+    pub fn height(&self, key: &str) -> Option<f32> {
+        let rows = self.rows.borrow();
+        let [_, _, _, h] = rows.get(key)?.drawn.get();
+        (h > 0.0).then_some(h)
+    }
+
+    pub fn row(&self, key: &str, el: El) -> El {
+        self.row_shaped(key, el, None)
+    }
+
+    /// Only resting geometry seeds a remounted list. Layout is the target; paint can
+    /// still be halfway through a growth/fold spring even after streaming ends.
+    pub fn height_for(&self, key: &str, shape: impl FnOnce() -> Option<u64>) -> Option<f32> {
+        let rows = self.rows.borrow();
+        let mark = rows.get(key)?;
+        let stamp = mark.shape?;
+        let [_, _, w, h] = mark.drawn.get();
+        let [_, _, tw, th] = mark.target.get();
+        if h <= 0.0 || (h - th).abs() >= 0.001 || (w - tw).abs() >= 0.001 { return None; }
+        // A long transcript asks about every row. Fingerprint only the bounded set
+        // that actually has a resting measurement, never all its unseen prose.
+        (stamp == shape()?).then_some(h)
+    }
+
+    /// Last-drawn geometry and reusable layout measurements have different lifetimes.
+    /// Rotating a shape invalidates only the seed, never the reading anchor.
+    pub fn row_shaped(&self, key: &str, el: El, shape: Option<u64>) -> El {
+        let at = self.touch();
+        let mut rows = self.rows.borrow_mut();
+        if !rows.contains_key(key) {
+            rows.insert(key.to_owned(), RowMark {
+                drawn: Live::new([0.0; 4]), target: Live::new([0.0; 4]), touched: at, shape: None,
+            });
+        }
+        let mark = rows.get_mut(key).unwrap();
+        mark.touched = at;
+        if mark.shape != shape { mark.target.set([0.0; 4]); }
+        mark.shape = shape;
+        let el = el.drawn_rect_into(&mark.drawn);
+        if shape.is_none() { return el; }
+        let target = mark.target.clone();
+        el.on_layout_any(move |rect, tx| { target.set(rect); tx.live_only(); })
+    }
+
+    fn touch(&self) -> u64 {
+        let at = self.touched.get() + 1;
+        self.touched.set(at);
+        at
+    }
+
+    /// The keys of the rows the last drawn frame showed.
+    pub fn visible(&self) -> Vec<String> {
+        self.visible.borrow().clone()
+    }
+
+    /// The rows the frame shows, `keys`, in order. The same rows as last time copy nothing.
+    pub fn shown<'a>(&self, keys: impl Iterator<Item = &'a str> + Clone) {
+        let mut visible = self.visible.borrow_mut();
+        if visible.iter().map(String::as_str).eq(keys.clone()) {
+            return;
+        }
+        visible.clear();
+        visible.extend(keys.map(str::to_owned));
+        let at = self.touch();
+        let mut rows = self.rows.borrow_mut();
+        for key in visible.iter() {
+            if let Some(mark) = rows.get_mut(key) { mark.touched = at; }
+        }
+        // A long session lets go of the rows it drew longest ago, never one showing or one
+        // mounted since: the newest `ROWS_KEPT` stay, so scrolling into overscan still reads them.
+        if rows.len() > ROWS_MAX {
+            let mut whens: Vec<u64> = rows.values().map(|mark| mark.touched).collect();
+            let cut = whens.len() - ROWS_KEPT;
+            let (_, oldest_kept, _) = whens.select_nth_unstable(cut);
+            let oldest_kept = *oldest_kept;
+            rows.retain(|_, mark| mark.touched >= oldest_kept);
+        }
+    }
+}
