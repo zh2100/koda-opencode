@@ -39,7 +39,9 @@ pub enum LiveActivity {
     WaitingScript,
     /// The run waits on its foreground subagents: the step's last calls, or those still
     /// running once the session's own run is over. A `background: true` launch never counts.
-    WaitingSubagents { count: usize },
+    WaitingSubagents {
+        count: usize,
+    },
     /// The run waits on the user (a permission or a question).
     WaitingUser(Waiting),
     /// The server will try the failed step again (`open_retry`).
@@ -54,12 +56,23 @@ impl LiveActivity {
         match self {
             LiveActivity::Preparing(words) => words,
             LiveActivity::Thinking => opencode_i18n::t!("ui.sessionTurn.status.thinking"),
-            LiveActivity::WaitingUser(Waiting::Approval) => opencode_i18n::t!("session.timeline.status.waitingApproval"),
-            LiveActivity::WaitingUser(Waiting::Answer) => opencode_i18n::t!("session.timeline.status.waitingAnswer"),
+            LiveActivity::WaitingUser(Waiting::Approval) => {
+                opencode_i18n::t!("session.timeline.status.waitingApproval")
+            }
+            LiveActivity::WaitingUser(Waiting::Answer) => {
+                opencode_i18n::t!("session.timeline.status.waitingAnswer")
+            }
             LiveActivity::WaitingShell => opencode_i18n::t!("session.timeline.status.waitingShell"),
-            LiveActivity::WaitingSubagents { count: 1 } => opencode_i18n::t!("rune.session.status.waitingSubagent"),
-            LiveActivity::WaitingSubagents { count: 2.. } => opencode_i18n::t!("rune.session.status.waitingSubagents"),
-            LiveActivity::Working | LiveActivity::WaitingScript | LiveActivity::WaitingSubagents { count: 0 } | LiveActivity::Retrying => {
+            LiveActivity::WaitingSubagents { count: 1 } => {
+                opencode_i18n::t!("rune.session.status.waitingSubagent")
+            }
+            LiveActivity::WaitingSubagents { count: 2.. } => {
+                opencode_i18n::t!("rune.session.status.waitingSubagents")
+            }
+            LiveActivity::Working
+            | LiveActivity::WaitingScript
+            | LiveActivity::WaitingSubagents { count: 0 }
+            | LiveActivity::Retrying => {
                 opencode_i18n::t!("session.timeline.status.working")
             }
         }
@@ -78,7 +91,10 @@ impl SessionRunState {
     }
     /// The user stopped the run, confirmed or not.
     pub fn stopped(self) -> bool {
-        matches!(self, SessionRunState::Stopping | SessionRunState::Interrupted)
+        matches!(
+            self,
+            SessionRunState::Stopping | SessionRunState::Interrupted
+        )
     }
 }
 
@@ -97,7 +113,11 @@ impl TurnTailState {
         if busy {
             return TurnTailState::Live(run.activity().unwrap_or(LiveActivity::Working));
         }
-        if aborted(message) || run.stopped() { TurnTailState::Interrupted } else { TurnTailState::Completed }
+        if aborted(message) || run.stopped() {
+            TurnTailState::Interrupted
+        } else {
+            TurnTailState::Completed
+        }
     }
     /// The status line's activity while it shows: `None` while a live thought row stands in for
     /// it (`LiveActivity::Thinking` is only produced when thinking isn't hidden).
@@ -118,10 +138,15 @@ pub fn aborted(message: &Message) -> bool {
 /// open, and waiting to try again.
 pub fn open_retry<'a>(t: &'a Transcript, revert: Option<&str>) -> Option<&'a Retry> {
     let visible = &t.messages[..t.visible_len(revert)];
-    visible.iter().rev().find_map(|m| match m {
-        Message::Assistant(a) => Some(a),
-        _ => None,
-    }).filter(|a| a.completed.is_none()).and_then(|a| a.retry.as_ref())
+    visible
+        .iter()
+        .rev()
+        .find_map(|m| match m {
+            Message::Assistant(a) => Some(a),
+            _ => None,
+        })
+        .filter(|a| a.completed.is_none())
+        .and_then(|a| a.retry.as_ref())
 }
 
 /// [`TimelineHost::run_state`] from what any host knows: whether the session is live and
@@ -132,15 +157,25 @@ pub fn derive<S: TimelineHost>(s: &S, session: &str) -> SessionRunState {
     if s.is_session_stopped(session) {
         return SessionRunState::Interrupted;
     }
-    if s.is_session_live(session) || s.with_transcript(session, |t| s.timeline_busy(t)) == Some(true) {
+    if s.is_session_live(session)
+        || s.with_transcript(session, |t| s.timeline_busy(t)) == Some(true)
+    {
         return SessionRunState::Running(activity(s, session));
     }
     let revert = s.session_revert(session);
     let stopped = s.with_transcript(session, |t| {
         let visible = &t.messages[..t.visible_len(revert)];
-        visible.iter().rev().find(|m| !matches!(m, Message::Notice(_))).is_some_and(aborted)
+        visible
+            .iter()
+            .rev()
+            .find(|m| !matches!(m, Message::Notice(_)))
+            .is_some_and(aborted)
     });
-    if stopped == Some(true) { SessionRunState::Interrupted } else { SessionRunState::Idle }
+    if stopped == Some(true) {
+        SessionRunState::Interrupted
+    } else {
+        SessionRunState::Idle
+    }
 }
 
 /// What a live session's turn is doing.
@@ -163,18 +198,30 @@ fn activity<S: TimelineHost>(s: &S, session: &str) -> LiveActivity {
     // The call the turn's last step ends on while it runs, and how many foreground subagents
     // run there: a foreground subagent holds its turn as a shell command does. A subagent
     // launched with `background: true` returns at once and never holds it.
-    let step = s.with_transcript(session, |t| {
-        let visible = &t.messages[..t.visible_len(revert)];
-        let Some(Message::Assistant(a)) = visible.iter().rev().find(|m| matches!(m, Message::Assistant(_))) else { return None };
-        // Match `timelineStatus` (`packages/session-ui/src/timeline-next/status.ts:31-38`, `opencode#67350`):
-        // report `WaitingShell` if any active tool part is a shell or a running `execute` with an active inner shell.
-        if a.parts.iter().any(is_waiting_shell) {
-            return Some((Call::Shell, 0));
-        }
-        let last = a.parts.last().and_then(running)?;
-        let subagents = a.parts.iter().filter(|p| matches!(running(p), Some(Call::Subagent))).count();
-        Some((last, subagents))
-    }).flatten();
+    let step = s
+        .with_transcript(session, |t| {
+            let visible = &t.messages[..t.visible_len(revert)];
+            let Some(Message::Assistant(a)) = visible
+                .iter()
+                .rev()
+                .find(|m| matches!(m, Message::Assistant(_)))
+            else {
+                return None;
+            };
+            // Match `timelineStatus` (`packages/session-ui/src/timeline-next/status.ts:31-38`, `opencode#67350`):
+            // report `WaitingShell` if any active tool part is a shell or a running `execute` with an active inner shell.
+            if a.parts.iter().any(is_waiting_shell) {
+                return Some((Call::Shell, 0));
+            }
+            let last = a.parts.last().and_then(running)?;
+            let subagents = a
+                .parts
+                .iter()
+                .filter(|p| matches!(running(p), Some(Call::Subagent)))
+                .count();
+            Some((last, subagents))
+        })
+        .flatten();
     match step {
         Some((Call::Shell, _)) => return LiveActivity::WaitingShell,
         Some((Call::Script, _)) => return LiveActivity::WaitingScript,
@@ -197,7 +244,15 @@ enum Call {
 
 /// Matches `isWaitingShell` (`packages/session-ui/src/timeline-next/status.ts:10-16`, `opencode#67350`).
 fn is_waiting_shell(p: &Part) -> bool {
-    let Part::Tool { name, status, metadata, .. } = p else { return false };
+    let Part::Tool {
+        name,
+        status,
+        metadata,
+        ..
+    } = p
+    else {
+        return false;
+    };
     if !matches!(status, ToolStatus::Running | ToolStatus::Pending) {
         return false;
     }
@@ -206,18 +261,25 @@ fn is_waiting_shell(p: &Part) -> bool {
     }
     name == "execute"
         && *status == ToolStatus::Running
-        && metadata["toolCalls"]
-            .as_array()
-            .is_some_and(|calls| {
-                calls.iter().any(|item| {
-                    crate::turns::codemode::normalized_tool_name(item)
-                        .is_some_and(|(tool, st)| tool == "shell" && st == ToolStatus::Running)
-                })
+        && metadata["toolCalls"].as_array().is_some_and(|calls| {
+            calls.iter().any(|item| {
+                crate::turns::codemode::normalized_tool_name(item)
+                    .is_some_and(|(tool, st)| tool == "shell" && st == ToolStatus::Running)
             })
+        })
 }
 
 fn running(p: &Part) -> Option<Call> {
-    let Part::Tool { name, status: ToolStatus::Running | ToolStatus::Pending, input, metadata, .. } = p else { return None };
+    let Part::Tool {
+        name,
+        status: ToolStatus::Running | ToolStatus::Pending,
+        input,
+        metadata,
+        ..
+    } = p
+    else {
+        return None;
+    };
     Some(match crate::activity::rules::current_name(name) {
         "shell" => Call::Shell,
         "subagent" if input["background"].as_bool() == Some(true) => return None,

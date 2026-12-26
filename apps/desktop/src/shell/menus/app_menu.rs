@@ -1,23 +1,11 @@
-//! Desktop's app menu off macOS (`windows-menu.tsx`): ≡ at the titlebar row's start opens
-//! "OpenCode" and its File, Edit, View, Go, Window and Help submenus (`desktop-menu.ts`, the
-//! entries Windows shows), drawn in the window in menu-v2's standard look. An item shows its
-//! command's keys or the menu's own accelerator, and runs what Desktop's does.
+//! Shared actions for Desktop's native menu entries. The titlebar's former drawn app menu was
+//! replaced by the Koda brand mark; the action types remain here for the native menu bar.
 
-use crate::popup::MenuButton as _;
-use opencode_ui::focus::FocusExt;
-use rune::{El, Key, KeyEvent, Mods, Tx, icon};
+use std::sync::OnceLock;
 
-use rune_theme_opencode::icons as ic;
+use rune::{Key, KeyEvent, Mods, SurfaceFit, Tx};
 
 use crate::App;
-use crate::keymap::Bind;
-use crate::palette::Pal;
-use crate::popup::{self, Item, Menu};
-
-/// The button's key, which the menu opens under.
-const KEY: &str = "app-menu";
-/// The menu's width (`.desktop-app-menu`).
-const W: f32 = 160.0;
 
 /// What an item does.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -60,269 +48,25 @@ pub(crate) enum EditKey {
     SelectAll,
 }
 
-/// An item's keys: its command's, as the keymap binds it here, or the menu's accelerator.
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-enum Keys {
-    None,
-    Command(Bind),
-    /// A built-in plugin's command.
-    Plugin(crate::keymap::PluginBind),
-    Fixed(&'static str),
-}
+static BRAND_PIXELS: OnceLock<rune::Pixels> = OnceLock::new();
 
-/// One item, or a separator (`None`).
-type Row = Option<(opencode_i18n::Key, Act, Keys)>;
-
-const fn it(title: opencode_i18n::Key, act: Act, keys: Keys) -> Row {
-    Some((title, act, keys))
-}
-
-/// `DESKTOP_MENU`, as Windows shows it: the app menu is macOS's alone. A submenu's English
-/// name is what plugins' menubar items name it by.
-const MENUS: [(&str, opencode_i18n::Key, &[Row]); 6] = [
-    ("File", opencode_i18n::key!("desktop.menu.file"), &[
-        it(opencode_i18n::key!("desktop.menu.newSession"), Act::NewSession, Keys::Command(Bind::TabNew)),
-        it(opencode_i18n::key!("desktop.menu.settings"), Act::Settings, Keys::Command(Bind::Settings)),
-        it(opencode_i18n::key!("desktop.menu.newWindow"), Act::NewWindow, Keys::Fixed("Ctrl+Shift+N")),
-        None,
-        it(opencode_i18n::key!("desktop.menu.closeWindow"), Act::CloseWindow, Keys::Fixed("Ctrl+Shift+W")),
-    ]),
-    ("Edit", opencode_i18n::key!("desktop.menu.edit"), &[
-        it(opencode_i18n::key!("desktop.menu.undo"), Act::Edit(EditKey::Undo), Keys::Fixed("Ctrl+Z")),
-        it(opencode_i18n::key!("desktop.menu.redo"), Act::Edit(EditKey::Redo), Keys::Fixed("Ctrl+Y")),
-        None,
-        it(opencode_i18n::key!("desktop.menu.cut"), Act::Edit(EditKey::Cut), Keys::Fixed("Ctrl+X")),
-        it(opencode_i18n::key!("desktop.menu.copy"), Act::Edit(EditKey::Copy), Keys::Fixed("Ctrl+C")),
-        it(opencode_i18n::key!("desktop.menu.paste"), Act::Edit(EditKey::Paste), Keys::Fixed("Ctrl+V")),
-        it(opencode_i18n::key!("desktop.menu.delete"), Act::Edit(EditKey::Delete), Keys::None),
-        it(opencode_i18n::key!("desktop.menu.selectAll"), Act::Edit(EditKey::SelectAll), Keys::Fixed("Ctrl+A")),
-    ]),
-    ("View", opencode_i18n::key!("desktop.menu.view"), &[
-        it(opencode_i18n::key!("desktop.menu.toggleSidebar"), Act::ToggleSidebar, Keys::Command(Bind::Sidebar)),
-        it(opencode_i18n::key!("desktop.menu.toggleTerminal"), Act::ToggleTerminal, Keys::Plugin(crate::keymap::TERMINAL_TOGGLE)),
-        None,
-        it(opencode_i18n::key!("desktop.menu.reload"), Act::Reload, Keys::None),
-        it(opencode_i18n::key!("desktop.menu.toggleDeveloperTools"), Act::DevTools, Keys::None),
-        None,
-        it(opencode_i18n::key!("desktop.menu.actualSize"), Act::ActualSize, Keys::Fixed("Ctrl+0")),
-        it(opencode_i18n::key!("desktop.menu.zoomIn"), Act::ZoomIn, Keys::Fixed("Ctrl++")),
-        it(opencode_i18n::key!("desktop.menu.zoomOut"), Act::ZoomOut, Keys::Fixed("Ctrl+-")),
-        None,
-        it(opencode_i18n::key!("desktop.menu.toggleFullScreen"), Act::FullScreen, Keys::None),
-    ]),
-    ("Go", opencode_i18n::key!("desktop.menu.go"), &[
-        it(opencode_i18n::key!("desktop.menu.back"), Act::Back, Keys::Command(Bind::GoBack)),
-        it(opencode_i18n::key!("desktop.menu.forward"), Act::Forward, Keys::Command(Bind::GoForward)),
-        None,
-        it(opencode_i18n::key!("desktop.menu.previousSession"), Act::PreviousSession, Keys::Command(Bind::SessionPrev)),
-        it(opencode_i18n::key!("desktop.menu.nextSession"), Act::NextSession, Keys::Command(Bind::SessionNext)),
-    ]),
-    ("Window", opencode_i18n::key!("desktop.menu.window"), &[
-        it(opencode_i18n::key!("desktop.menu.minimize"), Act::Minimize, Keys::None),
-        it(opencode_i18n::key!("desktop.menu.maximize"), Act::Maximize, Keys::None),
-        None,
-        it(opencode_i18n::key!("desktop.menu.closeWindow"), Act::CloseWindow, Keys::None),
-    ]),
-    ("Help", opencode_i18n::key!("desktop.menu.help"), &[
-        it(opencode_i18n::key!("desktop.menu.documentation"), Act::Open("https://opencode.ai/docs"), Keys::None),
-        it(opencode_i18n::key!("desktop.menu.supportForum"), Act::Open("https://discord.com/invite/opencode"), Keys::None),
-        it(opencode_i18n::key!("desktop.menu.exportLogs"), Act::ExportLogs, Keys::None),
-        None,
-        it(opencode_i18n::key!("desktop.menu.shareFeedback"), Act::Open("https://github.com/anomalyco/opencode/issues/new?template=feature_request.yml"), Keys::None),
-        it(opencode_i18n::key!("desktop.menu.reportBug"), Act::Open("https://github.com/anomalyco/opencode/issues/new?template=bug_report.yml"), Keys::None),
-    ]),
-];
-
-/// The button at the titlebar row's start (`IconButton` ghost-muted, large) in its 36pt slot
-/// (`h-7 w-9 px-1`): lit as pressed while its menu is open.
-pub fn button(s: &App, p: &Pal) -> El {
-    rune::row().key("app-menu-slot").size(36.0, 28.0).center().child(glyph_button(s, p))
-}
-
-fn glyph_button(s: &App, p: &Pal) -> El {
-    let open = s.popup.open_at(KEY);
-    rune::el()
-        .key(KEY)
-        .role("button")
-        .label_static("Koda menu")
-        .expanded(open)
-        .size(28.0, 28.0)
-        .radius(6.0)
-        .focus_inset(p)
+/// The Koda brand mark in the former app-menu slot. It is deliberately inert so this area no
+/// longer opens a drawn menu or consumes menu interaction.
+pub fn brand() -> rune::El {
+    rune::row()
+        .key("app-brand-slot")
+        .size(36.0, 28.0)
         .center()
-        .fill(if open { p.pressed } else { rune::Color::TRANSPARENT })
-        .hover(if open { rune::Color::TRANSPARENT } else { p.hover })
-        .press(p.pressed)
-        .hover_motion(crate::view::INSTANT, crate::view::INSTANT)
-        // Desktop remembers the focused field and puts it back for the Edit items.
-        .keeps_text_selection()
-        .menu_button(KEY, |s: &mut App, tx: &mut Tx| {
-            tx.instant();
-            open_menu(s, tx);
-        })
-        .child(icon(&ic::MENU, 16.0).color(if open { p.icon } else { p.icon_muted }))
+        .child(rune::el().key("app-brand").size(24.0, 24.0).pixels_fit(brand_pixels(), SurfaceFit::Fit))
 }
 
-/// Opens the menu under its button.
-fn open_menu(s: &mut App, tx: &mut Tx) {
-    popup::open_drawn(s, menu(s), KEY, tx, |s: &mut App, picked, tx| {
-        if let Some(key) = picked.and_then(|p| p.strip_prefix(PLUGIN)) {
-            crate::plugin_host::run_menubar(s, key, tx);
-            return;
-        }
-        if let Some(act) = picked.and_then(find) {
-            run(s, act, tx);
-        }
-    });
-}
-
-/// The prefix of a plugin's item id (`MenubarItem`): `app-menu-plugin-<plugin>.<id>`.
-const PLUGIN: &str = "app-menu-plugin-";
-
-/// The menu as it stands: a command's item is disabled while the command can't run. Plugins'
-/// items honor optional `after` placement hints or follow each submenu's own after a separator.
-fn menu(s: &App) -> Menu {
-    let plugin_items = crate::plugin_host::menubar_items_in(Some(s));
-    let menus = MENUS.iter().enumerate().map(|(m, (name, title, rows))| {
-        let title = opencode_i18n::I18N.text(*title);
-        let theirs: Vec<_> = plugin_items.iter().filter(|e| e.menu.eq_ignore_ascii_case(name)).collect();
-        let mut placed = vec![false; theirs.len()];
-        let make_plugin_item = |e: &crate::plugin_host::contrib::MenubarEntry| {
-            let mut item = Item::new(format!("{PLUGIN}{}", e.key), e.title.clone()).enabled(e.enabled);
-            if let Some(bind) = e.bind.as_deref()
-                && let Ok(kb) = bind.parse::<rune::Keybind>()
-                && let Some(chord) = kb.chords().first().copied()
-            {
-                item = item.keycaps(crate::keymap::caps(chord)).shortcut(crate::keymap::label(chord));
-            }
-            item
-        };
-        let place_after_plugin = |sub: &mut Menu, target_key: &str, placed: &mut [bool]| {
-            let mut queue = vec![target_key.to_owned()];
-            while let Some(cur) = queue.pop() {
-                for (idx, entry) in theirs.iter().enumerate() {
-                    if !placed[idx]
-                        && let Some(after) = entry.after.as_deref()
-                        && (after.eq_ignore_ascii_case(&cur)
-                            || cur.rsplit_once('.').is_some_and(|(_, short)| after.eq_ignore_ascii_case(short)))
-                    {
-                        placed[idx] = true;
-                        *sub = std::mem::replace(sub, Menu::new("")).item(make_plugin_item(entry));
-                        queue.push(entry.key.to_owned());
-                    }
-                }
-            }
-        };
-        let mut sub = Menu::new(title);
-        for (r, row) in rows.iter().enumerate() {
-            match row {
-                None => sub = sub.separator(),
-                Some((row_title, act, keys)) => {
-                    sub = sub.item(Item::new(id(m, r), opencode_i18n::I18N.text(*row_title)).keycaps(caps(*keys)).shortcut(label(*keys)).enabled(enabled(s, *act)));
-                    let slug = act_slug(*act);
-                    for (idx, entry) in theirs.iter().enumerate() {
-                        if !placed[idx]
-                            && let Some(after) = entry.after.as_deref()
-                            && after.eq_ignore_ascii_case(slug)
-                        {
-                            placed[idx] = true;
-                            sub = sub.item(make_plugin_item(entry));
-                            place_after_plugin(&mut sub, entry.key, &mut placed);
-                        }
-                    }
-                }
-            }
-        }
-        let mut trailing_started = false;
-        for (idx, entry) in theirs.iter().enumerate() {
-            if !placed[idx] {
-                if !trailing_started {
-                    sub = sub.separator();
-                    trailing_started = true;
-                }
-                placed[idx] = true;
-                sub = sub.item(make_plugin_item(entry));
-                place_after_plugin(&mut sub, entry.key, &mut placed);
-            }
-        }
-        (m, title, sub)
-    });
-    menus.fold(Menu::new("Koda").standard(W).remembers_focus().group("Koda"), |menu, (m, title, sub)| {
-        menu.submenu(format!("app-menu-{m}"), title, sub)
+fn brand_pixels() -> &'static rune::Pixels {
+    BRAND_PIXELS.get_or_init(|| {
+        let image = image::load_from_memory(include_bytes!("../../../assets/icon/koda-brand-icon.png"))
+            .expect("embedded Koda brand icon must decode")
+            .to_rgba8();
+        rune::Pixels::from_rgba(image.width(), image.height(), image.into_raw())
     })
-}
-
-fn act_slug(act: Act) -> &'static str {
-    match act {
-        Act::NewSession => "new-session",
-        Act::Settings => "settings",
-        Act::NewWindow => "new-window",
-        Act::CloseTab => "close-tab",
-        Act::CloseWindow => "close-window",
-        Act::CloseAll => "close-all",
-        Act::Edit(EditKey::Undo) => "undo",
-        Act::Edit(EditKey::Redo) => "redo",
-        Act::Edit(EditKey::Cut) => "cut",
-        Act::Edit(EditKey::Copy) => "copy",
-        Act::Edit(EditKey::Paste) => "paste",
-        Act::Edit(EditKey::Delete) => "delete",
-        Act::Edit(EditKey::SelectAll) => "select-all",
-        Act::ToggleSidebar => "toggle-sidebar",
-        Act::ToggleTerminal => "toggle-terminal",
-        Act::Reload => "reload",
-        Act::DevTools => "toggle-developer-tools",
-        Act::ActualSize => "actual-size",
-        Act::ZoomIn => "zoom-in",
-        Act::ZoomOut => "zoom-out",
-        Act::FullScreen => "toggle-full-screen",
-        Act::Back => "back",
-        Act::Forward => "forward",
-        Act::PreviousSession => "previous-session",
-        Act::NextSession => "next-session",
-        Act::Minimize => "minimize",
-        Act::Maximize => "maximize",
-        Act::ExportLogs => "export-logs",
-        Act::Open(_) => "open",
-    }
-}
-
-fn id(m: usize, r: usize) -> String {
-    format!("app-menu-{m}-{r}")
-}
-
-/// The item an id names.
-fn find(id: &str) -> Option<Act> {
-    let mut parts = id.strip_prefix("app-menu-")?.split('-').map(str::parse::<usize>);
-    let (m, r) = (parts.next()?.ok()?, parts.next()?.ok()?);
-    MENUS.get(m)?.2.get(r)?.map(|(_, act, _)| act)
-}
-
-fn label(keys: Keys) -> String {
-    match keys {
-        Keys::None => String::new(),
-        Keys::Command(bind) => bind.label(),
-        Keys::Plugin(bind) => bind.label(),
-        Keys::Fixed(keys) => keys.to_owned(),
-    }
-}
-
-fn caps(keys: Keys) -> Vec<String> {
-    match keys {
-        Keys::None => Vec::new(),
-        Keys::Command(bind) => bind.keycaps(),
-        Keys::Plugin(bind) => bind.keycaps(),
-        Keys::Fixed(keys) => opencode_ui::keycap::split_label(keys),
-    }
-}
-
-/// Toggle Terminal needs a session, as Desktop's `terminal.toggle` command does, and Toggle
-/// Sidebar a sidebar, which top tabs don't have.
-fn enabled(s: &App, act: Act) -> bool {
-    match act {
-        Act::ToggleTerminal => s.active_session_id().is_some(),
-        Act::ToggleSidebar => s.shows_sidebar(),
-        _ => true,
-    }
 }
 
 pub(crate) fn run(s: &mut App, act: Act, tx: &mut Tx) {

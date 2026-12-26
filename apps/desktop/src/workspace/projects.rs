@@ -413,6 +413,10 @@ impl App {
         used_projects(self)
     }
 
+    pub fn organized_projects(&self) -> Vec<&Project> {
+        organized_projects(self)
+    }
+
     pub fn last_used_project(&self) -> Option<&Project> {
         last_used_project(self)
     }
@@ -424,7 +428,20 @@ impl App {
     pub fn hide_project(&mut self, id: &str, tx: &mut Tx) {
         let removed_dir = self.project(id).map(|p| p.directory.clone());
         let server = crate::plugin_host::services::session::server_id(crate::servers::runtime::active(self));
+        let active_server = crate::servers::runtime::active(self).clone();
         hide_project(self, id, tx);
+        if let Some(dir) = removed_dir.as_deref() {
+            let directory = opencode_servers::home::same_directory_key(dir);
+            let removed_ids: Vec<String> = self
+                .projects
+                .iter()
+                .filter(|p| opencode_servers::home::same_directory_key(&p.directory) == directory)
+                .map(|p| p.id.clone())
+                .collect();
+            if let Some(order) = self.project_state.organize_order.get_mut(active_server.as_str()) {
+                order.retain(|candidate| !removed_ids.iter().any(|removed| removed == candidate));
+            }
+        }
         if let Some(dir) = removed_dir {
             crate::plugin_host::workspace_removed(&server, &dir);
         }
@@ -432,6 +449,31 @@ impl App {
 
     pub fn toggle_home_project(&mut self, id: &str, tx: &mut Tx) {
         toggle_home_project(self, id, tx);
+    }
+
+    pub fn select_project(&mut self, id: &str, directory: &str, tx: &mut Tx) {
+        let server = crate::servers::runtime::active(self).clone();
+        crate::projects::home::show(self, &server, Some(directory));
+        self.project_state.home_menu_open = false;
+        self.touch_project(id);
+        tx.instant();
+    }
+
+    pub fn project_is_pinned(&self, id: &str) -> bool {
+        let server = crate::servers::runtime::active(self);
+        self.project_state.organize_order.get(server.as_str()).is_some_and(|ids| ids.iter().any(|p| p == id))
+    }
+
+    pub fn toggle_project_pin(&mut self, id: &str, tx: &mut Tx) {
+        let server = crate::servers::runtime::active(self).clone();
+        let order = self.project_state.organize_order.entry(server.as_str().to_owned()).or_default();
+        if order.iter().any(|p| p == id) {
+            order.retain(|p| p != id);
+        } else {
+            order.retain(|p| p != id);
+            order.insert(0, id.to_owned());
+        }
+        tx.instant();
     }
 
     pub fn clear_home_project(&mut self, tx: &mut Tx) {

@@ -30,7 +30,10 @@ fn commit_pages_on_demand() {
 
 /// Collects the calling thread's mimalloc heap and purges freed arena slices back to the OS.
 /// Long-lived worker threads call this before parking so cross-thread frees don't stay pinned.
-#[cfg(not(target_arch = "wasm32"))]
+#[cfg(all(not(target_arch = "wasm32"), test))]
+pub(crate) fn collect_thread_heap() {}
+
+#[cfg(all(not(target_arch = "wasm32"), not(test)))]
 #[allow(unsafe_code)]
 pub(crate) fn collect_thread_heap() {
     unsafe extern "C" {

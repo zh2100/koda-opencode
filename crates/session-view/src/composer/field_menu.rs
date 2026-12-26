@@ -24,16 +24,26 @@ fn with_shortcut(item: PopupItem, keys: Option<Shortcut>) -> PopupItem {
 }
 
 fn redo_shortcut() -> Option<Shortcut> {
-    shortcut(if cfg!(target_os = "windows") { "ctrl+y" } else { "mod+shift+z" })
+    shortcut(if cfg!(target_os = "windows") {
+        "ctrl+y"
+    } else {
+        "mod+shift+z"
+    })
 }
 
 fn paste_plain_shortcut() -> Option<Shortcut> {
-    opencode_ui::keymap::Bind::PastePlain.shortcut().or_else(|| shortcut("mod+shift+v"))
+    opencode_ui::keymap::Bind::PastePlain
+        .shortcut()
+        .or_else(|| shortcut("mod+shift+v"))
 }
 
 /// Customizes Rune's built-in field menu for the session composer while preserving spelling
 /// suggestions, Rune's Cut/Copy/Paste selection-aware enablement, and Spellcheck entries.
-pub(super) fn build<S: ComposerHost>(s: &mut S, _ctx: &FieldMenuContext, base: PopupMenu) -> PopupMenu {
+pub(super) fn build<S: ComposerHost>(
+    s: &mut S,
+    _ctx: &FieldMenuContext,
+    base: PopupMenu,
+) -> PopupMenu {
     let edit = s.composer_edit();
     let (undo_len, redo_len) = edit.history_len();
     let can_undo = undo_len > 0 || edit.preedit().is_some();
@@ -48,8 +58,14 @@ pub(super) fn build<S: ComposerHost>(s: &mut S, _ctx: &FieldMenuContext, base: P
             PopupEntry::Item(item) if item.id() == "cut" => {
                 if !inserted_undo_redo {
                     out = out
-                        .item(with_shortcut(PopupItem::new(UNDO_ID, t!("desktop.menu.undo")).enabled(can_undo), shortcut("mod+z")))
-                        .item(with_shortcut(PopupItem::new(REDO_ID, t!("desktop.menu.redo")).enabled(can_redo), redo_shortcut()))
+                        .item(with_shortcut(
+                            PopupItem::new(UNDO_ID, t!("desktop.menu.undo")).enabled(can_undo),
+                            shortcut("mod+z"),
+                        ))
+                        .item(with_shortcut(
+                            PopupItem::new(REDO_ID, t!("desktop.menu.redo")).enabled(can_redo),
+                            redo_shortcut(),
+                        ))
                         .separator();
                     inserted_undo_redo = true;
                 }
@@ -63,18 +79,23 @@ pub(super) fn build<S: ComposerHost>(s: &mut S, _ctx: &FieldMenuContext, base: P
                 out = out
                     .item(with_shortcut(item.clone(), shortcut("mod+v")))
                     .item(with_shortcut(
-                        PopupItem::new(PASTE_PLAIN_ID, t!("rune.command.edit.pastePlain")).enabled(can_paste),
+                        PopupItem::new(PASTE_PLAIN_ID, t!("rune.command.edit.pastePlain"))
+                            .enabled(can_paste),
                         paste_plain_shortcut(),
                     ));
                 if !has_select_all {
                     out = out.item(with_shortcut(
-                        PopupItem::new("select-all", t!("desktop.menu.selectAll")).enabled(has_text),
+                        PopupItem::new("select-all", t!("desktop.menu.selectAll"))
+                            .enabled(has_text),
                         shortcut("mod+a"),
                     ));
                 }
             }
             PopupEntry::Item(item) if item.id() == "select-all" => {
-                out = out.item(with_shortcut(item.clone().enabled(has_text), shortcut("mod+a")));
+                out = out.item(with_shortcut(
+                    item.clone().enabled(has_text),
+                    shortcut("mod+a"),
+                ));
             }
             PopupEntry::Item(item) => {
                 out = out.item(item.clone());
@@ -82,7 +103,11 @@ pub(super) fn build<S: ComposerHost>(s: &mut S, _ctx: &FieldMenuContext, base: P
             PopupEntry::Separator => {
                 out = out.separator();
             }
-            PopupEntry::Submenu { title, menu, enabled } => {
+            PopupEntry::Submenu {
+                title,
+                menu,
+                enabled,
+            } => {
                 out = out.submenu_enabled(title.clone(), menu.clone(), *enabled);
             }
             _ => {}

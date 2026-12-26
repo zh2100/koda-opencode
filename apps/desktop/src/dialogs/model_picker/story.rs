@@ -39,7 +39,14 @@ fn favorite_key(s: &mut App) {
 
 fn open(s: &mut App, _: &mut Play<App>) {
     s.finish_stream();
-    let efforts = serde_json::json!([{"id": "low"}, {"id": "medium"}, {"id": "high"}, {"id": "xhigh"}]);
+    let efforts = serde_json::json!([
+        {"id": "low"},
+        {"id": "medium"},
+        {"id": "high"},
+        {"id": "xhigh"},
+        {"id": "max"},
+        {"id": "ultra"}
+    ]);
     let model = |id: &str, provider: &str, name: &str| serde_json::json!({"id": id, "providerID": provider, "name": name, "variants": efforts, "cost": [{"input": 3.0}]});
     let free = |id: &str, provider: &str, name: &str| serde_json::json!({"id": id, "providerID": provider, "name": name, "variants": efforts, "cost": [{"input": 0.0}]});
     let variant = *s.fixture_run.variant;
@@ -49,7 +56,7 @@ fn open(s: &mut App, _: &mut Play<App>) {
         model("claude-sonnet-5-5", "opencode", "Claude Sonnet 5.5"),
         model("gpt-6.1-terra", "github-copilot", "GPT-6.1 Terra"),
         model("gpt-6.1-terra", "openai", "GPT-6.1 Terra"),
-        model("gpt-6-astra", "openai", "GPT-6 Astra"),
+        model("gpt-6.3-astra", "openai", "GPT-6.3 Astra"),
         model("gpt-6.1-terra", "console-openai-test", "GPT-6.1 Terra"),
         model("kimi-k3.1-pro", "console-moonshot-ai", "Kimi K3.1 Pro"),
         model("gemini-4-carbon", "console-google", "Gemini 4 Carbon"),
@@ -80,9 +87,9 @@ fn open(s: &mut App, _: &mut Play<App>) {
     s.open_picker(Kind::Model);
     s.composer_ext.pickers.stage_effort(CURRENT, "xhigh");
     s.choose_picker(CURRENT);
-    s.composer_ext.pickers.prefs.recent = ["console-openai-test:gpt-6.1-terra", "openai:gpt-6-astra", "xai:grok-5"].map(str::to_owned).to_vec();
+    s.composer_ext.pickers.prefs.recent = ["console-openai-test:gpt-6.1-terra", "openai:gpt-6.3-astra", "xai:grok-5"].map(str::to_owned).to_vec();
     if s.fixture_run.variant == 2 {
-        s.composer_ext.pickers.prefs.favorites = vec!["openai:gpt-6-astra".to_owned()];
+        s.composer_ext.pickers.prefs.favorites = vec!["openai:gpt-6.3-astra".to_owned()];
     }
     if starred {
         s.composer_ext.pickers.prefs.favorites = vec![STARRED.to_owned()];

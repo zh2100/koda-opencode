@@ -259,6 +259,9 @@ impl session_view::TimelineHost for App {
     fn context_menu(&mut self, at: session_view::images::menu::MenuAt, press: rune::PointerPress, tx: &mut Tx) {
         popup::context::open(self, at, press, tx);
     }
+    fn edit_image(&mut self, session: &str, message: Option<&str>, image: &session_view::images::Dragged, tx: &mut rune::Tx) -> bool {
+        crate::workspace::lifecycle::image_editor::open(self, session.to_owned(), message.map(str::to_owned), image, tx)
+    }
     fn code_links(&self, body: &str, live: bool) -> Option<std::rc::Rc<std::collections::HashSet<String>>> {
         self.reply_code_links(body, live)
     }

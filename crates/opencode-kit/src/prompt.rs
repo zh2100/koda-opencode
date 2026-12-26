@@ -147,6 +147,15 @@ impl Prompt {
 
     fn body_with(&self, inline: &dyn Fn(usize, &Inline) -> String) -> Value {
         let mut body = self.input(inline);
+        // Keep a small, text-readable attachment manifest in the model context. The binary is
+        // already carried in `files`, so this only records the stable name, MIME and media ref.
+        // Context compaction can discard the inline data while retaining this line. The desktop
+        // parser uses `displayText` below to hide the manifest from the user's message bubble.
+        if let Some(manifest) = attachment_manifest(&self.files)
+            && let Some(text) = body["text"].as_str()
+        {
+            body["text"] = format!("{text}{manifest}").into();
+        }
         if let Some(id) = &self.id {
             body["id"] = id.clone().into();
         }
@@ -160,6 +169,10 @@ impl Prompt {
             metadata.insert("displayText".into(), display.unwrap_or(&self.text).clone().into());
             metadata.insert("comments".into(), comments.into());
             metadata.insert("attachments".into(), attachments.into());
+        }
+        let attachment_entries = attachment_manifest_entries(&self.files);
+        if !attachment_entries.is_empty() {
+            metadata.insert("kodaAttachmentManifest".into(), attachment_entries.into());
         }
         // The choice the prompt was sent with, as Desktop records it: a queued prompt runs with
         // the session's choice when it's delivered, so only here does it say what was meant.
@@ -248,6 +261,43 @@ impl Prompt {
         }
         body
     }
+}
+
+/// A compact attachment index that survives server-side context compaction without embedding
+/// another copy of the file. Inline files are resolved by exact filename in the current session,
+/// while `media:` references remain directly usable by MCP tools.
+fn attachment_manifest(files: &[FileInput]) -> Option<String> {
+    let entries = attachment_manifest_entries(files);
+    if entries.is_empty() {
+        return None;
+    }
+    let lines = entries
+        .iter()
+        .map(Value::to_string)
+        .map(|line| format!("- {line}"))
+        .collect::<Vec<_>>()
+        .join("\n");
+    Some(format!("\n\n[Koda attachment manifest]\n{lines}"))
+}
+
+fn attachment_manifest_entries(files: &[FileInput]) -> Vec<Value> {
+    files
+        .iter()
+        .take(32)
+        .filter(|file| !file.name.trim().is_empty())
+        .map(|file| {
+            let reference = if file.uri.starts_with("media:") {
+                file.uri.clone()
+            } else {
+                format!("current-session:{}", file.name)
+            };
+            serde_json::json!({
+                "name": file.name,
+                "mime": file.mime.as_deref().unwrap_or("application/octet-stream"),
+                "reference": reference,
+            })
+        })
+        .collect()
 }
 
 /// Appends `Attached file:` lines for path-referenced attachments.

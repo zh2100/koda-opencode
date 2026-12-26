@@ -42,8 +42,18 @@ fn text(v: &Value) -> Option<String> {
 /// What a subagent or background shell call says happened (`toolEvent`). A call still being
 /// written has nothing to count yet. `title`, the call's own title, stands in for a subagent's
 /// task where its input names none.
-pub fn tool_event(name: &str, title: &str, status: &ToolStatus, input: &Value, metadata: &Value) -> Option<Event> {
-    let kind = if super::rules::current_name(name) == "shell" { Kind::Shell } else { Kind::Subagent };
+pub fn tool_event(
+    name: &str,
+    title: &str,
+    status: &ToolStatus,
+    input: &Value,
+    metadata: &Value,
+) -> Option<Event> {
+    let kind = if super::rules::current_name(name) == "shell" {
+        Kind::Shell
+    } else {
+        Kind::Subagent
+    };
     if *status == ToolStatus::Pending {
         return None;
     }
@@ -53,16 +63,44 @@ pub fn tool_event(name: &str, title: &str, status: &ToolStatus, input: &Value, m
         verb,
         kind,
         failed,
-        title: text(if subagent { &input["description"] } else { &input["command"] }).or_else(|| (subagent && !title.is_empty()).then(|| title.to_owned())),
-        agent: if subagent { text(&input["agent"]).or_else(|| text(&input["subagent_type"])) } else { None },
-        session: if subagent { opencode_kit::model::subagent_session(input, metadata).map(str::to_owned) } else { None },
-        shell: if subagent { None } else { text(&metadata["shellID"]) },
+        title: text(if subagent {
+            &input["description"]
+        } else {
+            &input["command"]
+        })
+        .or_else(|| (subagent && !title.is_empty()).then(|| title.to_owned())),
+        agent: if subagent {
+            text(&input["agent"]).or_else(|| text(&input["subagent_type"]))
+        } else {
+            None
+        },
+        session: if subagent {
+            opencode_kit::model::subagent_session(input, metadata).map(str::to_owned)
+        } else {
+            None
+        },
+        shell: if subagent {
+            None
+        } else {
+            text(&metadata["shellID"])
+        },
         count: crate::turns::codemode::repeat_count_of(metadata),
     };
     if *status == ToolStatus::Running {
-        return Some(item(if follow_up { Verb::Updated } else { Verb::Started }, false));
+        return Some(item(
+            if follow_up {
+                Verb::Updated
+            } else {
+                Verb::Started
+            },
+            false,
+        ));
     }
-    let background = if subagent { metadata["status"] != "completed" } else { metadata["status"] == "running" || input["background"] == true };
+    let background = if subagent {
+        metadata["status"] != "completed"
+    } else {
+        metadata["status"] == "running" || input["background"] == true
+    };
     let verb = if background { Verb::Started } else { Verb::Ran };
     if *status == ToolStatus::Error {
         if super::rules::stopped(status, metadata) {
@@ -78,7 +116,9 @@ pub fn tool_event(name: &str, title: &str, status: &ToolStatus, input: &Value, m
 
 /// The outcome a background subagent or shell reports when it finishes (`noticeEvent`).
 pub fn notice_event(n: &Notice) -> Option<Event> {
-    let NoticeKind::Finished(f) = &n.kind else { return None };
+    let NoticeKind::Finished(f) = &n.kind else {
+        return None;
+    };
     let (verb, failed) = match f.outcome {
         Outcome::Cancelled => (Verb::Stopped, false),
         Outcome::Error => (Verb::Finished, true),
@@ -86,7 +126,11 @@ pub fn notice_event(n: &Notice) -> Option<Event> {
     };
     Some(Event {
         verb,
-        kind: if f.subagent { Kind::Subagent } else { Kind::Shell },
+        kind: if f.subagent {
+            Kind::Subagent
+        } else {
+            Kind::Shell
+        },
         failed,
         title: f.data.clone().filter(|t| !t.is_empty()),
         agent: f.agent.clone(),
@@ -119,7 +163,10 @@ pub fn summarize_shells(events: &[Event]) -> (Vec<Bucket>, usize) {
     for e in shells().filter(|e| e.verb != Verb::Updated) {
         match out.iter_mut().find(|b| b.verb == e.verb) {
             Some(b) => b.count += 1,
-            None => out.push(Bucket { verb: e.verb, count: 1 }),
+            None => out.push(Bucket {
+                verb: e.verb,
+                count: 1,
+            }),
         }
     }
     (out, shells().filter(|e| e.failed).count())
@@ -153,7 +200,10 @@ pub fn subagent_status(e: &Event) -> &'static str {
 /// "General Agent" (`ui.timeline.subagent.name`, `timeline-next/event-row.tsx`); Kit's call
 /// is the bare name, and only for specialised agents.
 pub fn agent_name(agent: Option<&str>) -> Option<String> {
-    agent.map(str::trim).filter(|a| !a.is_empty() && !a.eq_ignore_ascii_case("general")).map(opencode_kit::model::capitalize)
+    agent
+        .map(str::trim)
+        .filter(|a| !a.is_empty() && !a.eq_ignore_ascii_case("general"))
+        .map(opencode_kit::model::capitalize)
 }
 
 /// How a group's label counts background shells beside its other calls: "started 1 shell"

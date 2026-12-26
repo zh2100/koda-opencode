@@ -1,6 +1,6 @@
 //! Shared OpenCode session composer (`p254`): OpenCode (Rune)'s auto-growing editor (`180pt` cap
 //! with internal edge-faded scroll), attachment chips & image paste, prompt history (`history`),
-//! `+` attach button, and instant Send / Stop button with `stop_glyph_swap()`.
+//! and instant Send / Stop button with `stop_glyph_swap()`.
 
 pub mod attachments;
 mod field_menu;
@@ -138,26 +138,6 @@ pub fn slash(p: &Pal, gap: f32) -> El {
 }
 
 const SLASH: TextStyle = TextStyle::new(13.0, 440.0).lh(16.0).tracking(-0.04);
-
-/// Default `+` attach button at the start of the toolbar (`⌘U`). The pickers start 4 after it
-/// (`ms-1`), the toolbar's 2 pt gap and its own 2.
-pub fn attach_button<S: ComposerHost>(p: &Pal) -> El {
-    el()
-        .key("add")
-        .role("button")
-        .label_static(opencode_i18n::t!("ui.promptInput.add"))
-        .help(opencode_i18n::t!("ui.promptInput.add"))
-        .help_keys(crate::keymap::Bind::Attach.keycaps())
-        .size(28.0, 28.0)
-        .mr(2.0)
-        .radius(6.0)
-        .center()
-        .hover(p.hover)
-        .press(p.pressed)
-        .focus_inset(p)
-        .on_press_tx(S::composer_pick_attachment)
-        .child(icon(&ic::PLUS, 16.0).color(p.icon_muted))
-}
 
 /// Per-window composer state (`ViewState::composer`) for hosts that manage multiple sessions by ID.
 #[derive(Clone, Debug, Default)]
@@ -326,11 +306,8 @@ pub trait ComposerHost: TimelineHost {
     fn composer_face_bare(&self) -> bool {
         false
     }
-    fn composer_toolbar_items(&self, p: &Pal, _scope: &str, _queues: bool) -> Vec<El> {
-        vec![
-            attach_button::<Self>(p),
-            spacer().key("room").h(28.0).min_w(0.0),
-        ]
+    fn composer_toolbar_items(&self, _p: &Pal, _scope: &str, _queues: bool) -> Vec<El> {
+        vec![spacer().key("room").h(28.0).min_w(0.0)]
     }
     fn composer_below_toolbar(&self, _p: &Pal) -> Option<El> {
         None

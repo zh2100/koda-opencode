@@ -19,7 +19,13 @@ const OUT: Spring = Spring::new(0.18, 0.0);
 pub(super) fn bar(s: &App, p: &Pal) -> El {
     let n = sec::state(s).selection.len();
     let keys = crate::keymap::Bind::FindNext.keycaps();
-    let hint = opencode_ui::keycap::chord(p, &keys, opencode_ui::keycap::Size::Sm, opencode_ui::keycap::Tone::Quiet).key("keys");
+    let hint = opencode_ui::keycap::chord(
+        p,
+        &keys,
+        opencode_ui::keycap::Size::Sm,
+        opencode_ui::keycap::Tone::Quiet,
+    )
+    .key("keys");
     let group = row()
         .key("sections-group")
         .role("button")
@@ -69,13 +75,30 @@ pub(super) fn bar(s: &App, p: &Pal) -> El {
         .center_y()
         .radius(9.0)
         .fill(if p.dark { p.layer1 } else { p.bg_base })
-        .child(text(t!("rune.sections.selected", count = n)).key("count").font(COUNT).color(p.muted).grow(1.0).shrink().min_w(0.0).truncate())
+        .child(
+            text(t!("rune.sections.selected", count = n))
+                .key("count")
+                .font(COUNT)
+                .color(p.muted)
+                .grow(1.0)
+                .shrink()
+                .min_w(0.0)
+                .truncate(),
+        )
         .child(group)
         .child(clear)
-        .transition(rune::Transition::offset(0.0, RISE).combined(rune::Transition::opacity()).springs(rune::SpringPair::new(IN, OUT)))
+        .transition(
+            rune::Transition::offset(0.0, RISE)
+                .combined(rune::Transition::opacity())
+                .springs(rune::SpringPair::new(IN, OUT)),
+        )
         .raise();
     // Lit from above in dark, where a shadow alone is lost on the sidebar; a plain hairline in light.
-    b = if p.dark { b.border_gradient(0.5, Color::WHITE.alpha(0.16), Color::WHITE.alpha(0.06)) } else { b.box_shadow(Pal::ring_in(p.border)) };
+    b = if p.dark {
+        b.border_gradient(0.5, Color::WHITE.alpha(0.16), Color::WHITE.alpha(0.06))
+    } else {
+        b.box_shadow(Pal::ring_in(p.border))
+    };
     for shadow in p.floating {
         b = b.box_shadow(shadow);
     }

@@ -22,14 +22,26 @@ pub enum Returning {
     #[default]
     Idle,
     /// Session `session`'s row `row`, `at` below the viewport's top.
-    Due { session: String, row: String, at: f32 },
-    Waiting { session: String, row: String, at: f32, since: f64 },
+    Due {
+        session: String,
+        row: String,
+        at: f32,
+    },
+    Waiting {
+        session: String,
+        row: String,
+        at: f32,
+        since: f64,
+    },
 }
 
 #[derive(Clone, Copy, Debug)]
 pub enum Event<'a> {
     /// Session `session` opens again, read up from its end at `place` (`None`: at its end).
-    Reopen { session: &'a str, place: Option<(&'a str, f32)> },
+    Reopen {
+        session: &'a str,
+        place: Option<(&'a str, f32)>,
+    },
     /// Session `session`'s transcript has the place's row.
     Here { session: &'a str },
     /// A poll at `now` found session `session`'s row missing.
@@ -53,7 +65,9 @@ impl Returning {
     pub fn due(&self) -> Option<(&str, &str)> {
         match self {
             Returning::Idle => None,
-            Returning::Due { session, row, .. } | Returning::Waiting { session, row, .. } => Some((session, row)),
+            Returning::Due { session, row, .. } | Returning::Waiting { session, row, .. } => {
+                Some((session, row))
+            }
         }
     }
 }
@@ -64,18 +78,29 @@ pub fn step(state: &mut Returning, event: Event) -> Option<Effect> {
     match event {
         Event::Reopen { session, place } => {
             *state = match place {
-                Some((row, at)) => Returning::Due { session: session.to_owned(), row: row.to_owned(), at },
+                Some((row, at)) => Returning::Due {
+                    session: session.to_owned(),
+                    row: row.to_owned(),
+                    at,
+                },
                 None => Returning::Idle,
             };
             None
         }
         Event::Here { session } if ours(session) => match std::mem::take(state) {
-            Returning::Due { row, at, .. } | Returning::Waiting { row, at, .. } => Some(Effect::Land { row, at }),
+            Returning::Due { row, at, .. } | Returning::Waiting { row, at, .. } => {
+                Some(Effect::Land { row, at })
+            }
             Returning::Idle => None,
         },
         Event::Missing { session, now } if ours(session) => match std::mem::take(state) {
             Returning::Due { session, row, at } => {
-                *state = Returning::Waiting { session, row, at, since: now };
+                *state = Returning::Waiting {
+                    session,
+                    row,
+                    at,
+                    since: now,
+                };
                 Some(Effect::ReadOn)
             }
             Returning::Waiting { since, .. } if now - since >= WAIT => Some(Effect::GiveUp),
@@ -85,8 +110,15 @@ pub fn step(state: &mut Returning, event: Event) -> Option<Effect> {
             }
         },
         Event::Page { session } if ours(session) => {
-            if let Returning::Waiting { session, row, at, .. } = state {
-                *state = Returning::Due { session: std::mem::take(session), row: std::mem::take(row), at: *at };
+            if let Returning::Waiting {
+                session, row, at, ..
+            } = state
+            {
+                *state = Returning::Due {
+                    session: std::mem::take(session),
+                    row: std::mem::take(row),
+                    at: *at,
+                };
             }
             None
         }

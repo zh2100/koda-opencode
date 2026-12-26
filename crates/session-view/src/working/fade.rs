@@ -121,7 +121,10 @@ pub struct Fade {
 
 impl Default for Fade {
     fn default() -> Self {
-        Self { opacity: Live::new(0.0), state: RefCell::default() }
+        Self {
+            opacity: Live::new(0.0),
+            state: RefCell::default(),
+        }
     }
 }
 
@@ -138,7 +141,9 @@ enum Phase {
     Out,
     In,
     /// Fading out until `until` on the app clock: it still draws.
-    Leaving { until: f64 },
+    Leaving {
+        until: f64,
+    },
 }
 
 impl Phase {
@@ -148,8 +153,16 @@ impl Phase {
 }
 
 enum Event<'a> {
-    Seen { key: &'a str, on: bool, now: f64, reduced: bool, fade_fresh_in: bool },
-    Tick { now: f64 },
+    Seen {
+        key: &'a str,
+        on: bool,
+        now: f64,
+        reduced: bool,
+        fade_fresh_in: bool,
+    },
+    Tick {
+        now: f64,
+    },
 }
 
 #[derive(Default)]
@@ -166,14 +179,28 @@ fn same_session(a: &str, b: &str) -> bool {
 
 fn step(state: &mut State, event: Event) -> Effects {
     match event {
-        Event::Seen { key, on, now, reduced, fade_fresh_in } => {
+        Event::Seen {
+            key,
+            on,
+            now,
+            reduced,
+            fade_fresh_in,
+        } => {
             let fresh = state.key != key;
-            let live_transfer = fresh && on && state.phase == Phase::In && same_session(&state.key, key);
-            let smooth_fresh = fresh && !live_transfer && fade_fresh_in && on && !reduced && same_session(&state.key, key);
+            let live_transfer =
+                fresh && on && state.phase == Phase::In && same_session(&state.key, key);
+            let smooth_fresh = fresh
+                && !live_transfer
+                && fade_fresh_in
+                && on
+                && !reduced
+                && same_session(&state.key, key);
             let next = match (state.phase, on) {
                 (_, true) => Phase::In,
                 _ if fresh || reduced => Phase::Out,
-                (Phase::In, false) => Phase::Leaving { until: now + f64::from(FADE_OUT) },
+                (Phase::In, false) => Phase::Leaving {
+                    until: now + f64::from(FADE_OUT),
+                },
                 (Phase::Leaving { until }, false) if now < until => Phase::Leaving { until },
                 _ => Phase::Out,
             };
@@ -194,7 +221,10 @@ fn step(state: &mut State, event: Event) -> Effects {
         Event::Tick { now } => match state.phase {
             Phase::Leaving { until } if now >= until => {
                 state.phase = Phase::Out;
-                Effects { publish: None, changed: true }
+                Effects {
+                    publish: None,
+                    changed: true,
+                }
             }
             _ => Effects::default(),
         },
@@ -212,12 +242,25 @@ impl Fade {
 
     fn show_with(&self, key: &str, on: bool, now: f64, reduced: bool, fade_fresh_in: bool) -> bool {
         let mut state = self.state.borrow_mut();
-        let fx = step(&mut state, Event::Seen { key, on, now, reduced, fade_fresh_in });
+        let fx = step(
+            &mut state,
+            Event::Seen {
+                key,
+                on,
+                now,
+                reduced,
+                fade_fresh_in,
+            },
+        );
         if let Some((from, to, snap)) = fx.publish {
             if let Some(start) = from {
                 let _ = self.opacity.snap(start);
             }
-            let _ = if snap { self.opacity.snap(to) } else { self.opacity.set(to) };
+            let _ = if snap {
+                self.opacity.snap(to)
+            } else {
+                self.opacity.set(to)
+            };
         }
         state.phase != Phase::Out
     }
@@ -227,10 +270,10 @@ impl Fade {
         s.key == key && s.phase != Phase::Out
     }
 
-
-
     pub fn binding(&self) -> rune::live::Binding<f32> {
-        self.opacity.smooth_with(Curve::tween(FADE_IN, Easing::EASE_OUT)).rest_with(Curve::tween(FADE_OUT, Easing::EXIT))
+        self.opacity
+            .smooth_with(Curve::tween(FADE_IN, Easing::EASE_OUT))
+            .rest_with(Curve::tween(FADE_OUT, Easing::EXIT))
     }
 
     pub fn binding_after_fade(&self) -> rune::live::Binding<f32> {
@@ -245,7 +288,9 @@ impl Fade {
         } else {
             Anim::from(Curve::tween(FADE_IN, Easing::EASE_OUT))
         };
-        self.opacity.smooth_with(enter).rest_with(Curve::tween(FADE_OUT, Easing::EXIT))
+        self.opacity
+            .smooth_with(enter)
+            .rest_with(Curve::tween(FADE_OUT, Easing::EXIT))
     }
 
     fn leaving_until(&self) -> Option<f64> {

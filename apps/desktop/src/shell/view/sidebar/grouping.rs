@@ -76,12 +76,24 @@ pub fn view(rows: &[Row], state: &ViewState) -> Vec<Group> {
         }
     }
     for list in children.values_mut() {
-        list.sort_by(|&a, &b| rows[b].updated.cmp(&rows[a].updated).then_with(|| rows[a].key.cmp(&rows[b].key)));
+        list.sort_by(|&a, &b| {
+            rows[b]
+                .updated
+                .cmp(&rows[a].updated)
+                .then_with(|| rows[a].key.cmp(&rows[b].key))
+        });
     }
-    let mut top: Vec<usize> = kept.iter().copied().filter(|&i| rows[i].parent.as_deref().is_none_or(|p| !keys.contains(p))).collect();
+    let mut top: Vec<usize> = kept
+        .iter()
+        .copied()
+        .filter(|&i| rows[i].parent.as_deref().is_none_or(|p| !keys.contains(p)))
+        .collect();
     top.sort_by(|&a, &b| {
         let (a, b) = (&rows[a], &rows[b]);
-        b.open.cmp(&a.open).then_with(|| compare(state.ordering, a, b)).then_with(|| a.key.cmp(&b.key))
+        b.open
+            .cmp(&a.open)
+            .then_with(|| compare(state.ordering, a, b))
+            .then_with(|| a.key.cmp(&b.key))
     });
     let with_children = |i: usize| {
         let mut out = vec![];
@@ -98,7 +110,9 @@ pub fn view(rows: &[Row], state: &ViewState) -> Vec<Group> {
 }
 
 fn kept_rows(rows: &[Row], state: &ViewState) -> Vec<usize> {
-    let visible: Vec<usize> = (0..rows.len()).filter(|&i| rows[i].active || is_visible(&rows[i], state)).collect();
+    let visible: Vec<usize> = (0..rows.len())
+        .filter(|&i| rows[i].active || is_visible(&rows[i], state))
+        .collect();
     let by_key: HashMap<&str, usize> = visible.iter().map(|&i| (rows[i].key.as_str(), i)).collect();
     let attached = |mut i: usize| {
         let mut seen = 0;
@@ -133,7 +147,10 @@ fn is_visible(row: &Row, state: &ViewState) -> bool {
     if !f.server.is_empty() && !f.server.contains(&row.server) {
         return false;
     }
-    f.project.is_empty() || f.project.iter().any(|p| *p == row.project.as_deref().unwrap_or("none"))
+    f.project.is_empty()
+        || f.project
+            .iter()
+            .any(|p| *p == row.project.as_deref().unwrap_or("none"))
 }
 
 fn compare(ordering: Ordering, a: &Row, b: &Row) -> std::cmp::Ordering {
@@ -141,7 +158,11 @@ fn compare(ordering: Ordering, a: &Row, b: &Row) -> std::cmp::Ordering {
         Ordering::Manual if a.open && b.open => a.order.cmp(&b.order),
         Ordering::Manual | Ordering::Updated => b.updated.cmp(&a.updated),
         Ordering::Created => b.created.cmp(&a.created),
-        Ordering::Attention => a.status.attention().cmp(&b.status.attention()).then_with(|| b.updated.cmp(&a.updated)),
+        Ordering::Attention => a
+            .status
+            .attention()
+            .cmp(&b.status.attention())
+            .then_with(|| b.updated.cmp(&a.updated)),
     }
 }
 
@@ -153,17 +174,46 @@ struct Bucket {
     rows: Vec<usize>,
 }
 
-fn build(rows: &[Row], top: &[usize], with_children: &dyn Fn(usize) -> Vec<usize>, state: &ViewState) -> Vec<Group> {
+fn build(
+    rows: &[Row],
+    top: &[usize],
+    with_children: &dyn Fn(usize) -> Vec<usize>,
+    state: &ViewState,
+) -> Vec<Group> {
     let leaf = |b: Bucket| leaf(rows, b, with_children, state.collapsed);
     match state.grouping {
-        Grouping::None => vec![leaf(Bucket { key: "all".into(), kind: Kind::All, id: "all".into(), server: None, rows: top.to_vec() })],
-        Grouping::Project => project_buckets(rows, top, "", None).into_iter().map(leaf).collect(),
-        Grouping::Server => by_server(rows, top).into_iter().map(|(server, list)| leaf(Bucket { key: format!("server:{server}"), kind: Kind::Server, id: server.clone(), server: Some(server), rows: list })).collect(),
+        Grouping::None => vec![leaf(Bucket {
+            key: "all".into(),
+            kind: Kind::All,
+            id: "all".into(),
+            server: None,
+            rows: top.to_vec(),
+        })],
+        Grouping::Project => project_buckets(rows, top, "", None)
+            .into_iter()
+            .map(leaf)
+            .collect(),
+        Grouping::Server => by_server(rows, top)
+            .into_iter()
+            .map(|(server, list)| {
+                leaf(Bucket {
+                    key: format!("server:{server}"),
+                    kind: Kind::Server,
+                    id: server.clone(),
+                    server: Some(server),
+                    rows: list,
+                })
+            })
+            .collect(),
         Grouping::ServerProject => by_server(rows, top)
             .into_iter()
             .map(|(server, list)| {
                 let key = format!("server:{server}");
-                let nested: Vec<Group> = project_buckets(rows, &list, &format!("{key}/"), Some(&server)).into_iter().map(leaf).collect();
+                let nested: Vec<Group> =
+                    project_buckets(rows, &list, &format!("{key}/"), Some(&server))
+                        .into_iter()
+                        .map(leaf)
+                        .collect();
                 Group {
                     collapsed: state.collapsed.get(&key).copied().unwrap_or(false),
                     open: nested.iter().map(|g| g.open).sum(),
@@ -205,14 +255,41 @@ fn project_buckets(rows: &[Row], top: &[usize], prefix: &str, server: Option<&st
     out.into_iter()
         .map(|(project, list)| {
             let id = project.unwrap_or_else(|| "other".into());
-            Bucket { key: format!("{prefix}project:{id}"), kind: Kind::Project, id, server: server.map(str::to_owned), rows: list }
+            Bucket {
+                key: format!("{prefix}project:{id}"),
+                kind: Kind::Project,
+                id,
+                server: server.map(str::to_owned),
+                rows: list,
+            }
         })
         .collect()
 }
 
-fn leaf(rows: &[Row], b: Bucket, with_children: &dyn Fn(usize) -> Vec<usize>, collapsed: &BTreeMap<String, bool>) -> Group {
+fn leaf(
+    rows: &[Row],
+    b: Bucket,
+    with_children: &dyn Fn(usize) -> Vec<usize>,
+    collapsed: &BTreeMap<String, bool>,
+) -> Group {
     let open = b.rows.iter().filter(|&&i| rows[i].open).count();
     let list: Vec<usize> = b.rows.iter().flat_map(|&i| with_children(i)).collect();
-    let spans_servers = b.kind == Kind::Project && list.iter().map(|&i| rows[i].server.as_str()).collect::<HashSet<_>>().len() > 1;
-    Group { collapsed: collapsed.get(&b.key).copied().unwrap_or(false), open, rows: list, spans_servers, children: None, key: b.key, kind: b.kind, id: b.id, server: b.server }
+    let spans_servers = b.kind == Kind::Project
+        && list
+            .iter()
+            .map(|&i| rows[i].server.as_str())
+            .collect::<HashSet<_>>()
+            .len()
+            > 1;
+    Group {
+        collapsed: collapsed.get(&b.key).copied().unwrap_or(false),
+        open,
+        rows: list,
+        spans_servers,
+        children: None,
+        key: b.key,
+        kind: b.kind,
+        id: b.id,
+        server: b.server,
+    }
 }

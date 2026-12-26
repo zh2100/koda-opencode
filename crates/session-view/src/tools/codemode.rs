@@ -8,25 +8,30 @@
 //! - `codemode_llm_tool`: `Model <label>` row
 //! - `repeated_read_tool`: repeated `Read <file> offset=… limit=… ×N` row
 
-
-
 use opencode_kit::model::ToolStatus;
 use rune::{El, TextStyle, Tx, col, el, row, text};
 use serde_json::Value;
 
 use super::lists::{loaded_item, read_args};
 use super::plain::one_line;
-use super::{Call, Ctx, Display, Press, Trigger, body, disclosure, field, file_name, path, still, trigger};
+use super::{
+    Call, Ctx, Display, Press, Trigger, body, disclosure, field, file_name, path, still, trigger,
+};
 use crate::TimelineHost;
 use crate::focus::FocusExt;
 use crate::palette::Pal;
 use crate::style::{HOVER_FADE, INSTANT, TOOL_CODE, UI, arrow, readable};
 use crate::turns::codemode::{
-    CODEMODE_LLM_TOOL, CODEMODE_SEARCH_TOOL, normalized_tool_name, repeat_count_of, script_runtime_error, split_tool_namespace,
+    CODEMODE_LLM_TOOL, CODEMODE_SEARCH_TOOL, normalized_tool_name, repeat_count_of,
+    script_runtime_error, split_tool_namespace,
 };
 
 const CHIP_FONT: TextStyle = TextStyle::new(12.0, 440.0).mono().lh(16.0);
-const BADGE_FONT: TextStyle = TextStyle::new(11.0, 530.0).mono().lh(11.0).tracking(0.05).features("\"tnum\"");
+const BADGE_FONT: TextStyle = TextStyle::new(11.0, 530.0)
+    .mono()
+    .lh(11.0)
+    .tracking(0.05)
+    .features("\"tnum\"");
 const PILL_FONT: TextStyle = TextStyle::new(11.0, 440.0).mono().lh(16.0);
 
 /// Compact `×N` count badge for consecutive identical calls collapsed from a Code Mode loop
@@ -73,8 +78,15 @@ pub fn script_tool<S: TimelineHost>(s: &S, p: &Pal, cx: Ctx, c: &Call) -> El {
     let d = Display::of(s, cx, c, false);
     let summary = script_summary(c.metadata, c.status);
     let failed = script_runtime_error(c.status, c.metadata).is_some();
-    let tag = failed.then(|| (opencode_i18n::t!("ui.toolErrorCard.failed").to_owned(), true));
-    let code = field(c.input, "code").map(str::trim_end).filter(|x| !x.is_empty());
+    let tag = failed.then(|| {
+        (
+            opencode_i18n::t!("ui.toolErrorCard.failed").to_owned(),
+            true,
+        )
+    });
+    let code = field(c.input, "code")
+        .map(str::trim_end)
+        .filter(|x| !x.is_empty());
     let view_code = code
         .filter(|_| *c.status != ToolStatus::Pending)
         .map(|_| super::execute::view_code_button::<S>(p, cx.session, c.id).ml(4.0));
@@ -99,8 +111,15 @@ fn script_summary(metadata: &Value, status: &ToolStatus) -> Option<String> {
     if total == 0 {
         return None;
     }
-    let (mut valid, mut reads, mut searches, mut commands, mut model_calls, mut subagents, mut edits) =
-        (0usize, 0usize, 0usize, 0usize, 0usize, 0usize, 0usize);
+    let (
+        mut valid,
+        mut reads,
+        mut searches,
+        mut commands,
+        mut model_calls,
+        mut subagents,
+        mut edits,
+    ) = (0usize, 0usize, 0usize, 0usize, 0usize, 0usize, 0usize);
     let mut namespaces: Vec<String> = Vec::new();
     for item in raw {
         let Some((tool, _)) = normalized_tool_name(item) else {
@@ -131,19 +150,34 @@ fn script_summary(metadata: &Value, status: &ToolStatus) -> Option<String> {
         parts.push(opencode_i18n::plural!("ui.timeline.activity.reads", reads));
     }
     if searches > 0 {
-        parts.push(opencode_i18n::plural!("ui.timeline.activity.searches", searches));
+        parts.push(opencode_i18n::plural!(
+            "ui.timeline.activity.searches",
+            searches
+        ));
     }
     if commands > 0 {
-        parts.push(opencode_i18n::plural!("ui.timeline.activity.commands", commands));
+        parts.push(opencode_i18n::plural!(
+            "ui.timeline.activity.commands",
+            commands
+        ));
     }
     if model_calls > 0 {
-        parts.push(opencode_i18n::plural!("ui.timeline.activity.modelCalls", model_calls));
+        parts.push(opencode_i18n::plural!(
+            "ui.timeline.activity.modelCalls",
+            model_calls
+        ));
     }
     if subagents > 0 {
-        parts.push(opencode_i18n::plural!("ui.timeline.activity.subagents", subagents));
+        parts.push(opencode_i18n::plural!(
+            "ui.timeline.activity.subagents",
+            subagents
+        ));
     }
     if edits > 0 {
-        parts.push(opencode_i18n::plural!("ui.timeline.activity.editedFiles", edits));
+        parts.push(opencode_i18n::plural!(
+            "ui.timeline.activity.editedFiles",
+            edits
+        ));
     }
     for ns in namespaces {
         parts.push(ns);
@@ -158,15 +192,28 @@ fn script_summary(metadata: &Value, status: &ToolStatus) -> Option<String> {
 /// Whether `mcp_tool` has args that warrant an expandable parameter card (`codemode-tools.tsx:130-143`):
 /// true when args exceed 3 entries, contain multiline/long/nested values, OR when the inline
 /// preview overflows `available_w` horizontally.
-pub fn mcp_expandable_in(input: &Value, tool_name: &str, repeat: Option<u64>, available_w: f32) -> bool {
-    let Some(obj) = input.as_object() else { return false };
+pub fn mcp_expandable_in(
+    input: &Value,
+    tool_name: &str,
+    repeat: Option<u64>,
+    available_w: f32,
+) -> bool {
+    let Some(obj) = input.as_object() else {
+        return false;
+    };
     if obj.is_empty() {
         return false;
     }
     if obj.len() > 3 || obj.values().any(|v| inline_value_preview(v).1) {
         return true;
     }
-    let called_w = rune::text::measure(opencode_i18n::t!("ui.timeline.codemode.called"), &[], UI, None).0;
+    let called_w = rune::text::measure(
+        opencode_i18n::t!("ui.timeline.codemode.called"),
+        &[],
+        UI,
+        None,
+    )
+    .0;
     let chip_w = if split_tool_namespace(tool_name).is_some() {
         rune::text::measure(tool_name, &[], CHIP_FONT, None).0 + 12.0 + 6.0
     } else {
@@ -214,7 +261,10 @@ fn inline_value_preview(value: &Value) -> (String, bool) {
             } else {
                 single
             };
-            (serde_json::to_string(&clipped).unwrap_or(clipped), multiline || len > 32)
+            (
+                serde_json::to_string(&clipped).unwrap_or(clipped),
+                multiline || len > 32,
+            )
         }
         Value::Array(items) => {
             if items.is_empty() {
@@ -250,14 +300,20 @@ fn is_primitive_array(v: &Value) -> Option<&[Value]> {
     if arr.is_empty() || arr.len() > 8 {
         return None;
     }
-    arr.iter().all(|x| matches!(x, Value::String(_) | Value::Number(_) | Value::Bool(_))).then_some(arr.as_slice())
+    arr.iter()
+        .all(|x| matches!(x, Value::String(_) | Value::Number(_) | Value::Bool(_)))
+        .then_some(arr.as_slice())
 }
 
 /// Arbitrary / MCP namespaced tool call (`McpTool`, `codemode-tools.tsx:114-224`):
 /// `Called <namespace.method> (k: v, …) [×N]`, expanding into a structured parameter card only
 /// when args overflow or contain nested values.
 pub fn mcp_tool<S: TimelineHost>(s: &S, p: &Pal, cx: Ctx, c: &Call) -> El {
-    let entries: Vec<(&String, &Value)> = c.input.as_object().map(|m| m.iter().collect()).unwrap_or_default();
+    let entries: Vec<(&String, &Value)> = c
+        .input
+        .as_object()
+        .map(|m| m.iter().collect())
+        .unwrap_or_default();
     let repeat = repeat_count_of(c.metadata);
     let expandable = mcp_expandable_in(c.input, c.name, repeat, super::lists::column(cx.session));
     let d = Display::of(s, cx, c, expandable);
@@ -268,9 +324,19 @@ pub fn mcp_tool<S: TimelineHost>(s: &S, p: &Pal, cx: Ctx, c: &Call) -> El {
     } else {
         text(called).key("title").font(UI).color(p.muted)
     };
-    let mut words = row().key("words").gap(6.0).center_y().shrink().min_w(0.0).child(title);
+    let mut words = row()
+        .key("words")
+        .gap(6.0)
+        .center_y()
+        .shrink()
+        .min_w(0.0)
+        .child(title);
     if split_tool_namespace(c.name).is_some() {
-        words = words.child(crate::style::align_baseline(namespace_chip(p, c.name), UI, CHIP_FONT));
+        words = words.child(crate::style::align_baseline(
+            namespace_chip(p, c.name),
+            UI,
+            CHIP_FONT,
+        ));
     }
     if !entries.is_empty() && !(expandable && d.open()) {
         // Build the entire `(k1: v1, k2: v2, ...)` preview as one styled text run so earlier
@@ -321,12 +387,28 @@ pub fn mcp_tool<S: TimelineHost>(s: &S, p: &Pal, cx: Ctx, c: &Call) -> El {
     if let Some(badge) = repeat_badge(p, repeat) {
         words = words.child(badge);
     }
-    let mut button = row().key(id.clone()).h(28.0).gap(6.0).center_y().shrink().min_w(0.0).child(words);
+    let mut button = row()
+        .key(id.clone())
+        .h(28.0)
+        .gap(6.0)
+        .center_y()
+        .shrink()
+        .min_w(0.0)
+        .child(words);
     if expandable {
         let k = super::key(c.id);
-        let a = el().key("arrow").w(16.0).h(24.0).center().child(arrow(p, d.open()));
+        let a = el()
+            .key("arrow")
+            .w(16.0)
+            .h(24.0)
+            .center()
+            .child(arrow(p, d.open()));
         button = button
-            .child(if d.open() || crate::style::hover_none() { a } else { a.group_opacity(0.0, 1.0) })
+            .child(if d.open() || crate::style::hover_none() {
+                a
+            } else {
+                a.group_opacity(0.0, 1.0)
+            })
             .role("button")
             .label(format!("{called} {}", c.name))
             .expanded(d.open())
@@ -334,16 +416,35 @@ pub fn mcp_tool<S: TimelineHost>(s: &S, p: &Pal, cx: Ctx, c: &Call) -> El {
             .focus_default(p)
             .hover_group_focus()
             .hover_motion(HOVER_FADE, HOVER_FADE)
-            .on_press_tx(crate::disclosure::set::<S>(k, super::default_open(s, c), id));
+            .on_press_tx(crate::disclosure::set::<S>(
+                k,
+                super::default_open(s, c),
+                id,
+            ));
     }
     let actions: Vec<El> = super::source_execute_code_action(s, p, cx.session, c)
         .into_iter()
         .chain(s.tool_row_action(p, cx.session, c))
         .collect();
     let line = if actions.is_empty() {
-        row().key("line").w_full().h(28.0).gap(2.0).center_y().animate_layout().child(button.grow(1.0))
+        row()
+            .key("line")
+            .w_full()
+            .h(28.0)
+            .gap(2.0)
+            .center_y()
+            .animate_layout()
+            .child(button.grow(1.0))
     } else {
-        row().key("line").w_full().h(28.0).gap(2.0).center_y().animate_layout().child(button).child(row().key("actions").gap(2.0).center_y().children(actions))
+        row()
+            .key("line")
+            .w_full()
+            .h(28.0)
+            .gap(2.0)
+            .center_y()
+            .animate_layout()
+            .child(button)
+            .child(row().key("actions").gap(2.0).center_y().children(actions))
     };
     if !expandable {
         return still(line);
@@ -352,7 +453,11 @@ pub fn mcp_tool<S: TimelineHost>(s: &S, p: &Pal, cx: Ctx, c: &Call) -> El {
         let raw_json = serde_json::to_string_pretty(c.input).unwrap_or_else(|_| "{}".into());
         let copy_id = format!("codemode-params-{}", c.id);
         let done = crate::copied::is_copied(s, &copy_id);
-        let copy_label = if done { opencode_i18n::t!("ui.message.copied") } else { opencode_i18n::t!("ui.message.copy") };
+        let copy_label = if done {
+            opencode_i18n::t!("ui.message.copied")
+        } else {
+            opencode_i18n::t!("ui.message.copy")
+        };
         let copy_btn = row()
             .key("copy-btn")
             .role("button")
@@ -374,7 +479,13 @@ pub fn mcp_tool<S: TimelineHost>(s: &S, p: &Pal, cx: Ctx, c: &Call) -> El {
                     crate::copied::mark_copied(s, copy_id.clone(), tx);
                 }
             })
-            .child(crate::copied::glyph_of(s, &copy_id, 14.0, p.text, &rune_theme_opencode::icons::COPY));
+            .child(crate::copied::glyph_of(
+                s,
+                &copy_id,
+                14.0,
+                p.text,
+                &rune_theme_opencode::icons::COPY,
+            ));
         // Match `grid-template-columns: auto minmax(0, 1fr); gap: 5px 14px;` (`timeline-next.css:811-815`)
         // by sizing every key cell to the widest measured key in this card.
         let key_w = entries
@@ -385,7 +496,13 @@ pub fn mcp_tool<S: TimelineHost>(s: &S, p: &Pal, cx: Ctx, c: &Call) -> El {
         let mut grid = col().key("codemode-params-grid").w_full().gap(5.0);
         for (k, v) in &entries {
             let val_el = if let Some(items) = is_primitive_array(v) {
-                let mut pills = row().key("pills").flex_wrap().gap(4.0).grow(1.0).shrink().min_w(0.0);
+                let mut pills = row()
+                    .key("pills")
+                    .flex_wrap()
+                    .gap(4.0)
+                    .grow(1.0)
+                    .shrink()
+                    .min_w(0.0);
                 for item in items {
                     let s = match item {
                         Value::String(s) => s.clone(),
@@ -406,7 +523,10 @@ pub fn mcp_tool<S: TimelineHost>(s: &S, p: &Pal, cx: Ctx, c: &Call) -> El {
             } else if v.is_array() || v.is_object() {
                 let pretty = serde_json::to_string_pretty(v).unwrap_or_default();
                 let vp = col().w_full().max_h(180.0);
-                let inner = col().w_full().px(8.0).py(6.0).child(readable(p, text(pretty).font(PILL_FONT).color(p.text).wrap()));
+                let inner = col().w_full().px(8.0).py(6.0).child(readable(
+                    p,
+                    text(pretty).font(PILL_FONT).color(p.text).wrap(),
+                ));
                 col()
                     .grow(1.0)
                     .shrink()
@@ -425,7 +545,13 @@ pub fn mcp_tool<S: TimelineHost>(s: &S, p: &Pal, cx: Ctx, c: &Call) -> El {
                     Value::String(s) => (s.clone(), p.text),
                     other => (other.to_string(), p.text),
                 };
-                readable(p, text(s).font(TOOL_CODE.lh(16.0)).color(ink).wrap_anywhere()).grow(1.0).shrink().min_w(0.0)
+                readable(
+                    p,
+                    text(s).font(TOOL_CODE.lh(16.0)).color(ink).wrap_anywhere(),
+                )
+                .grow(1.0)
+                .shrink()
+                .min_w(0.0)
             };
             grid = grid.child(
                 row()
@@ -449,7 +575,11 @@ pub fn mcp_tool<S: TimelineHost>(s: &S, p: &Pal, cx: Ctx, c: &Call) -> El {
             .hover_group()
             .hover_motion(INSTANT, INSTANT)
             .child(grid)
-            .child(el().key("copy").pin(None, Some(4.0), Some(4.0), None).child(copy_btn.group_opacity(0.0, 1.0)));
+            .child(
+                el().key("copy")
+                    .pin(None, Some(4.0), Some(4.0), None)
+                    .child(copy_btn.group_opacity(0.0, 1.0)),
+            );
         // Open nested content starts the small gap below the trigger's 16 pt line (16 - 6 = 10 pt,
         // `timeline-next.css:479-484`, matching `tools/console.rs:62`).
         body(card, false, crate::timeline::rhythm::S - 6.0)
@@ -462,13 +592,28 @@ pub fn codemode_search_tool<S: TimelineHost>(s: &S, p: &Pal, cx: Ctx, c: &Call) 
     let d = Display::of(s, cx, c, false);
     let repeat = repeat_badge(p, repeat_count_of(c.metadata));
     let code_act = super::source_execute_code_action(s, p, cx.session, c);
-    if let Some(ns) = field(c.input, "namespace").map(str::trim).filter(|s| !s.is_empty()) {
+    if let Some(ns) = field(c.input, "namespace")
+        .map(str::trim)
+        .filter(|s| !s.is_empty())
+    {
         let marker = "__OPENCODE_LOADED_TOOLS__";
         let template = opencode_i18n::t!("ui.timeline.codemode.loadedTools", name = marker);
         let (before, after) = template.split_once(marker).unwrap_or(("Loaded", "tools"));
-        let item = loaded_item(s, p, before.trim(), &[(ns.to_owned(), d.busy())], Some(after.trim()).filter(|a| !a.is_empty()));
+        let item = loaded_item(
+            s,
+            p,
+            before.trim(),
+            &[(ns.to_owned(), d.busy())],
+            Some(after.trim()).filter(|a| !a.is_empty()),
+        );
         let row_el = if repeat.is_some() || code_act.is_some() {
-            let mut r = row().key(format!("tool-{}", c.id)).w_full().min_h(28.0).gap(6.0).center_y().child(item.shrink().min_w(0.0));
+            let mut r = row()
+                .key(format!("tool-{}", c.id))
+                .w_full()
+                .min_h(28.0)
+                .gap(6.0)
+                .center_y()
+                .child(item.shrink().min_w(0.0));
             if let Some(b) = repeat {
                 r = r.child(b);
             }
@@ -481,16 +626,32 @@ pub fn codemode_search_tool<S: TimelineHost>(s: &S, p: &Pal, cx: Ctx, c: &Call) 
         };
         return still(row_el);
     }
-    let query = field(c.input, "query").map(str::trim).filter(|s| !s.is_empty()).map(str::to_owned);
+    let query = field(c.input, "query")
+        .map(str::trim)
+        .filter(|s| !s.is_empty())
+        .map(str::to_owned);
     let label = opencode_i18n::t!("ui.timeline.codemode.searchedTools");
     let title = if d.busy() {
         crate::working::shimmer(s, p, label, UI).key("title")
     } else {
         text(label).key("title").font(UI).color(p.muted)
     };
-    let mut r = row().key(format!("tool-{}", c.id)).w_full().min_h(28.0).gap(6.0).center_y().child(title);
+    let mut r = row()
+        .key(format!("tool-{}", c.id))
+        .w_full()
+        .min_h(28.0)
+        .gap(6.0)
+        .center_y()
+        .child(title);
     if let Some(q) = query {
-        r = r.child(readable(p, text(q).key("value").font(UI).color(p.text).truncate_fade()).shrink().min_w(0.0));
+        r = r.child(
+            readable(
+                p,
+                text(q).key("value").font(UI).color(p.text).truncate_fade(),
+            )
+            .shrink()
+            .min_w(0.0),
+        );
     }
     if let Some(b) = repeat {
         r = r.child(b);
@@ -508,7 +669,12 @@ pub fn codemode_llm_tool<S: TimelineHost>(s: &S, p: &Pal, cx: Ctx, c: &Call) -> 
         .map(str::trim)
         .filter(|s| !s.is_empty())
         .map(str::to_owned)
-        .or_else(|| field(c.input, "model").map(str::trim).filter(|s| !s.is_empty()).map(str::to_owned))
+        .or_else(|| {
+            field(c.input, "model")
+                .map(str::trim)
+                .filter(|s| !s.is_empty())
+                .map(str::to_owned)
+        })
         .or_else(|| {
             field(c.input, "prompt").and_then(|pr| {
                 let line = pr.trim().lines().next().unwrap_or("").trim();

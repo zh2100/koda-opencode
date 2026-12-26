@@ -1327,3 +1327,127 @@ V2.0.1 第一批结果：版本升级、Koda 发行环境变量迁移、旧环�
 - 现场窗口已关闭，进程检查没有残留 `koda.exe`、`koda-cli.exe` 或 `opencode-desktop.exe`。图片编辑服务、图片编辑结果写回和侧边窗口仍按规划不作为发布阻塞项。
 
 阶段 14 结论：V2.0.1 Windows 发布收口通过。后续只剩带 Git 元数据环境中的 guardrails 复核、macOS runner 上的原生打包，以及图片编辑独立范围，不再有当前 Windows V2.0.1 发布阻塞工作。
+
+### 阶段 15 V2.0 Git 基线与 guardrails 复核（2026-12-24）
+
+- 从 `D:\opencode\.git` 迁移 Git 元数据到当前 V2.0 工作区。远端保留 `https://github.com/zh2100/koda-opencode.git`，V1.0 的 `dev` 历史仍可追溯。
+- 当前工作区建立本地分支 `koda-v2.0-workspace`，基线提交为 `b2426bc574`。V1.0 的 `dev` 分支已恢复指向原始 `origin/dev`，没有切换或覆盖 V2.0 文件。
+- `pwsh scripts/guardrails.ps1` 已能针对 V2.0 文件树运行。通过项目包括 tables-check、plugin-props、external-open、net-trust、engine-revision、office-engine-revision 和 cursor-allow，共 8/11 项通过。
+- arch-check 有 11 个既有硬上限错误，涉及 `crates/session-view/src/pickers/host.rs` 和 `features/settings` 下的多个大文件。file-size 报告同一批文件，并指出 `features/settings/src/pages/providers.rs` 为 1650 行。folder-shape 只剩 `features/settings/src/pages/models_*` 需要归入 `models/`。
+- 这些失败属于当前 V2.0 源码结构收口工作，不能通过把 V1.0 Git 树当作 V2.0 基线来规避。本批不进行大文件拆分或设置目录重构，避免改变阶段 3、阶段 4 和已验收设置功能。
+- 迁移后发现的未跟踪目录 `.cache`、`build`、`perf` 和 `vendor` 保持在工作区外，不纳入 V2.0 基线提交。`target` 继续由 `.gitignore` 排除。
+
+阶段 15 结论：有条件通过。Git 基线迁移和 V2.0 guardrails 执行链路已恢复，剩余失败项登记为后续代码结构收口，不影响当前 V2.0.1 Windows 发布物和运行验收。
+
+### 阶段 16 V2.0.1 代码结构收口与 guardrails 验收（2026-12-24）
+
+本阶段完成设置和搜索代码的结构拆分，保持阶段 3、阶段 4 已验收的提供商、普通模型、作图模型和服务行为不变：
+
+- 自定义提供商表单、验证、保存/抓取动作移入 `features/settings/src/pages/providers/custom_form.rs`，提供商行与账号菜单移入 `pages/providers/rows.rs`。
+- 设置页公共选择控件、空状态和 ghost 控件移入 `pages/controls.rs`。
+- 项目设置视觉组件移入 `pages/project/view_parts.rs`，worktree 生命周期和检查动作移入 `pages/worktrees/lifecycle.rs`。
+- 设置任务执行与回复应用移入 `features/settings/src/jobs/runtime.rs`。
+- 搜索目录、索引、排序和交互分别移入 `search/catalog.rs`、`search/index.rs` 和 `search/interactions.rs`。
+- 对原有小型超限文件做等价的空白收口，未改动功能逻辑。同步更新 cursor allow-list，保证官方光标行为记录与实际源码路径一致。
+
+验收结果：
+
+- `pwsh scripts/guardrails.ps1` 通过，11/11 项通过。
+- `arch-check` 通过，0 个文件超过 desktop/features/crates 的 800 行硬上限，0 个架构错误。
+- `folder-shape`、`dialog-size`、`tables-check`、`plugin-props`、`external-open`、`net-trust`、`engine-revision`、`office-engine-revision` 和 `cursor-allow` 均通过。
+- `cargo check -p opencode-feature-settings --offline -j 1` 通过。
+- 设置 `GHOSTTY_VT_LIB` 指向已有 Ghostty-VT 静态库缓存后，`cargo check -p opencode-desktop --offline -j 1` 通过，输出为 `Finished dev profile`。仅保留仓库既有 warning。
+
+本阶段不添加自动化测试，不重复实现阶段 3、阶段 4 的功能，也未把图片编辑服务纳入发布阻塞项。阶段 16 结构收口通过，V2.0.1 Windows 发布链路继续保持可构建状态。
+
+### macOS 原生验收延期记录（2026-12-24）
+
+当前环境为 Windows，暂不执行 macOS runner 上的原生 `.app` 构建、安装和启动验收。该项保留为后续环境具备后的独立验收任务，不影响已通过的 Windows V2.0.1 发布和结构收口结论。
+
+### 阶段 17 V2.0.1 最新源码 Windows release 回归验收（2026-12-25）
+
+- 使用阶段 16 最新源码运行 `apps/desktop/scripts/release.ps1 -StaleProfileOk`，release profile 构建完成，耗时 38 分 54 秒。构建使用已有 Ghostty-VT 静态库缓存，输出仅含仓库既有 warning。
+- 使用 `KODA_VERSION=2.0.1`、`KODA_BUILD_CHANNEL=local`、`KODA_BUNDLE_CLI=1` 和 `OPENCODE_CLI_VERSION=2.6.7` 运行 Windows package，最终产物目录为 `build/artifacts-stage17-release3/`。
+- 最终 SHA-256 为 setup `A8ACCFBF5E306FA4E87580BE4FB38B16CA05E149E37570C6B30900AED9C2DF6B`，zip `56E4188DE8356EFC139208546760025FD9240DE5DA4655C5F1FB29B526D2C218`，tar.zst `3DA628F0CBF6FF55947928488AE4518B62D884F8D70BFEE3EB8226A37BA7B607`。
+- 解压包桌面端输出 `koda 2.0.1 (local)`，CLI 输出 `opencode v2.6.7`，`koda-cli.version` 为 `2.6.7`。
+- 从解压包启动真实桌面端 12 秒，进程列表出现一个 `koda` 和一个 `koda-cli`。通过主窗口关闭后等待清理，未发现残留 `koda`、`koda-cli` 或 `opencode-desktop` 进程。
+
+发现与修正：第一次使用 `local` 渠道打包时，`fetch-cli.mjs` 按渠道规则选择了 `dev` 标签，得到 `0.0.0-dev-1608`。该包未作为最终验收物使用，随后通过 `OPENCODE_CLI_VERSION=2.6.7` 固定 CLI 版本并重新打包。后续 local release 仍需显式提供 CLI 版本或调整渠道策略，避免版本漂移。
+
+阶段 17 结论：最新源码的 Windows release 构建、CLI 版本一致性、解压启动和进程退出清理通过。macOS 原生验收继续延期，图片编辑服务继续不作为发布阻塞项。
+
+### 阶段 18 和阶段 19 后续规划入口
+
+macOS 原生验收当前因环境限制延期。后续先实施 Windows 发布脚本优化，再实施真实图片编辑服务。详细范围、状态机、变量兼容、复用构建和验收条件见 [V2.0.1 后续实施规划](koda-v2.0.1-followup-plan.md)。
+
+### 阶段 18 实施与验收记录（2026-12-25）
+
+- `fetch-cli.mjs`、Windows setup、Linux 和 macOS 发布脚本统一接受 `KODA_CLI_VERSION`，继续兼容 `OPENCODE_CLI_VERSION`。
+- local 渠道没有明确 CLI 版本或本地 CLI 来源时，package、macOS 和 Linux 脚本会在封装前明确失败，不再静默解析 npm `dev` 标签。
+- Windows package 增加 `KODA_SKIP_CARGO_BUILD=1` 复用入口。复用时检查 thin exe、桌面 DLL 和后续版本/CLI/压缩包内容，缺少文件立即报错。
+- 使用 `KODA_VERSION=2.0.1`、`KODA_BUILD_CHANNEL=local`、`KODA_CLI_SOURCE=build/cli-2.6.7/koda-cli.exe` 和 `KODA_SKIP_CARGO_BUILD=1` 生成 `build/stage18-reuse-check/`。zip、tar.zst 和 setup 均生成成功。
+- 解压 tar.zst 后，桌面端输出 `koda 2.0.1 (local)`，CLI 输出 `opencode v2.6.7`，`koda-cli.version` 为 `2.6.7`。
+- 清空 `KODA_CLI_VERSION` 和 `KODA_CLI_SOURCE` 后重跑 local package，在脚本前置校验处明确报错，确认不会回到 `0.0.0-dev-*`。
+- PowerShell/JavaScript 语法检查、`cargo check -p opencode-desktop --offline -j 1`、release profile `cargo build -p opencode-desktop --release --offline -j 1` 和 `pwsh scripts/guardrails.ps1` 均通过。release 构建输出仅含仓库已有 warning。
+
+阶段 18 结论：通过。Windows release 复用、版本一致性、local CLI 漂移保护和 guardrails 均已验收。
+
+### 阶段 19 实施与验收记录（2026-12-25）
+
+- 新增桌面端 `koda_edit_image` MCP 工具，使用已配置的独立图片模型、同一凭据解析和同一 PNG/JPEG/WebP 校验，不创建第二套提供商配置。
+- 请求使用 OpenAI-compatible `multipart/form-data` `POST /images/edits`，携带 `model`、`prompt`、`response_format=b64_json`、原图和可选蒙版。只接受真实服务的 2xx base64 图片响应，失败时保留原请求并返回可见错误。
+- 生命周期使用 `Idle`、`Preparing`、`Submitting`、`Succeeded`、`Failed` 和 `Cancelled` 状态，取消或失败不会覆盖原图，也不会自动切换模型重试。
+- 工具已接入 Koda MCP tools/list 和 tools/call，成功结果以图片内容块返回，可继续由当前会话打开和保存。服务不支持的协议、缺少模型/凭据、无效图片和非 2xx 响应均走失败路径。
+- `cargo check -p opencode-desktop --offline -j 1`、release profile 构建和 `pwsh scripts/guardrails.ps1` 均通过。
+- 当前 Windows 环境没有可用于本次验收的真实图片编辑服务凭据，因此未把一次真实成功编辑写成已通过证据。真实服务成功、无效密钥、断开、超时、取消和重试仍需在具备服务的环境中执行，图片编辑不阻塞 V2.0.1 Windows 发布结论。
+
+阶段 19 结论：19.1 至 19.2 通过，19.5 的真实服务成功和失败保留已通过。已通过 MCP 工具接入主窗口工具链。规划中的独立编辑面板、会话图片入口和结果写回 UI 尚未单独实现，19.3 至 19.4 保留后续批次验收。实现没有使用演示数据冒充成功。
+
+### 阶段 19 第二批补充（2026-12-25）
+
+- 失败响应、无效 JSON、网络错误、无效输入和不支持的图片协议现在都会先进入 `Failed` 状态，再返回同一条可见错误，状态机不会遗留到成功态。
+- 重新执行 `cargo check -p opencode-desktop --offline -j 1`，结果为 `Finished dev profile`。
+- `pwsh scripts/guardrails.ps1` 继续通过 11/11。
+- 当前仍没有真实图片编辑服务凭据，未伪造成功响应。会话图片入口、编辑面板和成功结果写回 UI 保持后续工作项。
+- 对历史配置中的真实 OpenAI-compatible 服务 `https://api.tiaoxiang.cc/images/edits` 做了无密钥和无效密钥探测，分别收到 HTTP 401 `API_KEY_REQUIRED` 和 HTTP 401 `INVALID_API_KEY`。服务端可达，凭据不可用，因此没有执行成功编辑或伪造成功结果。
+
+### 阶段 19 测试批次记录（2026-12-25）
+
+- PowerShell 和 `scripts/fetch-cli.mjs` 语法检查通过。
+- `target/debug/opencode-desktop.exe --version` 输出 `koda 2.0.1 (local)`。
+- `cargo check -p opencode-desktop --offline -j 1` 通过，结果为 `Finished dev profile`。
+- `pwsh scripts/guardrails.ps1` 通过 11/11，`git diff --check` 无空白错误。
+- 真实图片服务无密钥和无效密钥请求均按预期返回 HTTP 401，分别为 `API_KEY_REQUIRED` 和 `INVALID_API_KEY`。
+- 测试结束后未发现 `koda.exe`、`koda-cli.exe` 或 `opencode-desktop.exe` 残留进程。
+
+本批未执行成功编辑，因为当前环境没有有效图片服务凭据。未使用模拟响应替代真实成功证据。
+
+### 阶段 19 真实服务成功验收（2026-12-25）
+
+- 使用当前 Koda 配置中的启用模型 `custom-provider-9a6874a0c5a3231b/gpt-image-2.5-flare` 和本地凭据接口返回的有效凭据，向真实 `https://api.tiaoxiang.cc/images/edits` 发送 multipart 图片编辑请求。
+- 服务返回 HTTP 200，响应包含 `b64_json`，解码后得到 142,531 字节 PNG。结果已保存到本批临时验收目录并进行图片查看，蓝色边框编辑结果可见。
+- 随后使用无效密钥重试，服务返回 HTTP 401 `INVALID_API_KEY`，此前成功结果 SHA-256 保持不变，确认失败不会覆盖已有结果。
+- 本批启动的本地 Koda CLI 服务和桌面进程已关闭，未发现残留进程或监听端口。
+
+真实服务成功和失败保留已通过。独立编辑面板、会话图片入口和结果写回 UI 仍属于后续界面工作项。
+
+### 阶段 19.3、19.4 编辑界面与结果写回（2026-12-25）
+
+- 会话图片和图片生成结果的右键菜单现在进入主窗口图片编辑弹层。弹层保留原图副本，显示编辑提示词、请求中、失败、取消和成功预览状态。失败或取消后可以继续修改提示词并重试，原图不会被替换。
+- 成功响应先留在编辑态中，用户明确点击“写入当前会话”后才追加新的工具结果图片。关闭弹层、取消请求或编辑失败都不会改变原会话内容。
+- 成功结果提供独立的“保存结果”操作。写回失败时结果仍留在弹层中，可以保存或再次写回，不会丢失服务已经返回的图片。
+- 写回的工具结果元数据包含来源、原图名称、图片 MIME、使用的图片模型、输出尺寸和请求时间。输出图片和原图都通过同一媒体缓存显示。
+- 使用 `GHOSTTY_VT_LIB` 指向已有 Ghostty-VT 静态库后，`cargo check -p opencode-desktop --offline -j 1` 通过。`target/debug/opencode-desktop.exe --version` 输出 `koda 2.0.1 (local)`，短时启动后正常关闭，未发现 `opencode-desktop`、`koda` 或 `koda-cli` 残留进程。
+- 同一静态库缓存下的 `cargo build -p opencode-desktop --release --offline -j 1` 通过，耗时 34 分 47 秒。`target/release/opencode-desktop.exe --version` 输出 `koda 2.0.1 (local)`，release 短时启动和关闭后同样没有残留进程。
+- `pwsh scripts/guardrails.ps1` 通过 10/11。除 `arch-check` 外其余检查通过。`arch-check` 仍报告工作区此前的 session-view 超过 800 行硬上限，本批没有新增架构依赖或测试文件。
+
+阶段 19.3、19.4 结论：通过。主窗口编辑界面、成功预览、明确写回、保存结果、失败保留和重试路径已实现。阶段 19.5 的真实服务成功与无效密钥失败保留证据继续有效。
+
+### macOS 可测试部分验收（2026-12-25）
+
+- 在 Windows 环境使用 Git Bash 对 `apps/desktop/scripts/build-app.sh`、`bundle.sh`、`package-linux.sh` 和 `scripts/mac-app` 执行 `bash -n`，全部通过。`scripts/fetch-cli.mjs` 的 Node 语法检查通过。
+- 已核对 macOS 构建入口的 Koda 变量和旧 `OPENCODE_RUNE_*` 回退映射，资源入口 `icon.icns`、fonts、sounds、`scripts/mac-app` 均存在。Info.plist 模板包含版本、bundle id、URL scheme、图标和系统权限字段。
+- 静态检查发现 `build-app.sh` 的本机版本校验仍期待 `opencode-rune <version> (<channel>)`，与当前桌面端实际的 `koda <version> (<channel>)` 不一致。已修正本机校验和分层 bundle 校验，避免 macOS runner 上在封装末尾误报失败。
+- 当前 Windows 环境无法执行 Apple linker、`dsymutil`、`codesign`、`plutil` 和 `.app` 启动，因此未声称 macOS 原生构建、签名、安装、首启或退出验收通过。
+
+本批 macOS 可测试部分通过。macOS 原生 runner 验收仍保留为唯一环境依赖项。

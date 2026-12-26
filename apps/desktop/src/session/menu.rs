@@ -202,10 +202,6 @@ impl SessionMenuHost for App {
         crate::status_toast::failed_wire(self, title, &error);
     }
 
-    fn offer_delete_undo(&mut self, title: &str, server: ServerKey, session: String, hidden: Vec<SessionInfo>) {
-        crate::undo::offer(self, title, crate::undo::Undoable::Deleted { server, session, hidden });
-    }
-
     fn storage_ready(&self) -> bool {
         crate::storage::is_ready()
     }
@@ -425,10 +421,6 @@ impl App {
 
     pub(crate) fn send_delete(&mut self, server: ServerKey, session: String, hidden: Vec<SessionInfo>, tx: &mut Tx) {
         send_delete(self, server, session, hidden, tx);
-    }
-
-    pub(crate) fn undelete(&mut self, server: &ServerKey, hidden: Vec<SessionInfo>) {
-        undelete(self, server, hidden);
     }
 
     pub(crate) fn exporting(&self, server: &ServerKey, id: &str) -> bool {

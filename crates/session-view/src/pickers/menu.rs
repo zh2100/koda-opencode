@@ -155,7 +155,11 @@ pub enum Effect {
 
 pub fn step(state: &mut State, event: Event<'_>) -> Effect {
     match event {
-        Event::Open { kind, gesture, items } => {
+        Event::Open {
+            kind,
+            gesture,
+            items,
+        } => {
             if state.kind() == Some(kind) {
                 return step(state, Event::Close(CloseReason::Escape));
             }
@@ -179,8 +183,16 @@ pub fn step(state: &mut State, event: Event<'_>) -> Effect {
                         _ => (format!("picker-{}", kind.key()), false),
                     };
                     let scroll_option = active.clone();
-                    *state = State::Menu { kind: mk, modality, active };
-                    Effect::Focus { key, ring, scroll_option }
+                    *state = State::Menu {
+                        kind: mk,
+                        modality,
+                        active,
+                    };
+                    Effect::Focus {
+                        key,
+                        ring,
+                        scroll_option,
+                    }
                 }
             }
         }
@@ -190,39 +202,60 @@ pub fn step(state: &mut State, event: Event<'_>) -> Effect {
                 State::Closed => Effect::None,
                 State::Model => match reason {
                     CloseReason::Replaced => Effect::LeaveFocus,
-                    CloseReason::Picked | CloseReason::Escape | CloseReason::Tab | CloseReason::Outside => Effect::FocusComposer,
+                    CloseReason::Picked
+                    | CloseReason::Escape
+                    | CloseReason::Tab
+                    | CloseReason::Outside => Effect::FocusComposer,
                 },
-                State::Menu { kind: MenuKind::Project, .. } => match reason {
+                State::Menu {
+                    kind: MenuKind::Project,
+                    ..
+                } => match reason {
                     CloseReason::Replaced | CloseReason::Outside => Effect::LeaveFocus,
-                    CloseReason::Picked | CloseReason::Escape | CloseReason::Tab => Effect::FocusComposer,
+                    CloseReason::Picked | CloseReason::Escape | CloseReason::Tab => {
+                        Effect::FocusComposer
+                    }
                 },
                 State::Menu { kind, modality, .. } => match reason {
                     CloseReason::Outside | CloseReason::Replaced => Effect::LeaveFocus,
-                    CloseReason::Picked | CloseReason::Escape | CloseReason::Tab => Effect::ReturnTrigger {
-                        key: kind.kind().key(),
-                        ring: modality == Modality::Keyboard,
-                    },
+                    CloseReason::Picked | CloseReason::Escape | CloseReason::Tab => {
+                        Effect::ReturnTrigger {
+                            key: kind.kind().key(),
+                            ring: modality == Modality::Keyboard,
+                        }
+                    }
                 },
             }
         }
         Event::Hover(key) => match state {
             State::Menu { active, .. } => {
                 *active = Some(key.clone());
-                Effect::Focus { key: format!("option-{key}"), ring: false, scroll_option: None }
+                Effect::Focus {
+                    key: format!("option-{key}"),
+                    ring: false,
+                    scroll_option: None,
+                }
             }
             _ => Effect::None,
         },
         Event::Step { step: delta, items } => match state {
             State::Menu { active, .. } if !items.is_empty() => {
                 let len = items.len();
-                let next_idx = match active.as_ref().and_then(|cur| items.iter().position(|k| k == cur)) {
+                let next_idx = match active
+                    .as_ref()
+                    .and_then(|cur| items.iter().position(|k| k == cur))
+                {
                     Some(at) => (at as i64 + delta).rem_euclid(len as i64) as usize,
                     None if delta >= 0 => 0,
                     None => len - 1,
                 };
                 let key = items[next_idx].clone();
                 *active = Some(key.clone());
-                Effect::Focus { key: format!("option-{key}"), ring: true, scroll_option: Some(key) }
+                Effect::Focus {
+                    key: format!("option-{key}"),
+                    ring: true,
+                    scroll_option: Some(key),
+                }
             }
             _ => Effect::None,
         },
@@ -232,7 +265,11 @@ pub fn step(state: &mut State, event: Event<'_>) -> Effect {
                     return Effect::None;
                 };
                 *active = Some(key.clone());
-                Effect::Focus { key: format!("option-{key}"), ring: true, scroll_option: Some(key) }
+                Effect::Focus {
+                    key: format!("option-{key}"),
+                    ring: true,
+                    scroll_option: Some(key),
+                }
             }
             _ => Effect::None,
         },

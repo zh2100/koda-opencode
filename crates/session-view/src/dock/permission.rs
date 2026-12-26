@@ -57,7 +57,10 @@ pub enum QueueState {
 pub enum QueueEvent<'a> {
     /// Reconcile the pinned request against the active session and its FIFO queue of waiting
     /// permission IDs.
-    Sync { session: Option<&'a str>, queue: &'a [&'a str] },
+    Sync {
+        session: Option<&'a str>,
+        queue: &'a [&'a str],
+    },
     /// Drop the pinned request immediately (e.g. when forgotten on reply/cancel).
     Clear,
 }
@@ -67,16 +70,27 @@ pub enum QueueEvent<'a> {
 pub fn step(state: &mut QueueState, event: QueueEvent<'_>) -> bool {
     let next = match event {
         QueueEvent::Clear => QueueState::Empty,
-        QueueEvent::Sync { session: None, .. } | QueueEvent::Sync { queue: &[], .. } => QueueState::Empty,
-        QueueEvent::Sync { session: Some(session), queue } => {
+        QueueEvent::Sync { session: None, .. } | QueueEvent::Sync { queue: &[], .. } => {
+            QueueState::Empty
+        }
+        QueueEvent::Sync {
+            session: Some(session),
+            queue,
+        } => {
             let keep = match state {
-                QueueState::Showing { session: cur, request_id } if cur == session => {
-                    queue.contains(&request_id.as_str()).then(|| request_id.clone())
-                }
+                QueueState::Showing {
+                    session: cur,
+                    request_id,
+                } if cur == session => queue
+                    .contains(&request_id.as_str())
+                    .then(|| request_id.clone()),
                 _ => None,
             };
             let request_id = keep.unwrap_or_else(|| queue[0].to_owned());
-            QueueState::Showing { session: session.to_owned(), request_id }
+            QueueState::Showing {
+                session: session.to_owned(),
+                request_id,
+            }
         }
     };
     if *state == next {
@@ -102,7 +116,9 @@ pub fn description(action: &str) -> Option<&'static str> {
         "todowrite" => opencode_i18n::t!("settings.permissions.tool.todowrite.description"),
         "webfetch" => opencode_i18n::t!("settings.permissions.tool.webfetch.description"),
         "websearch" => opencode_i18n::t!("settings.permissions.tool.websearch.description"),
-        "external_directory" => opencode_i18n::t!("settings.permissions.tool.external_directory.description"),
+        "external_directory" => {
+            opencode_i18n::t!("settings.permissions.tool.external_directory.description")
+        }
         "doom_loop" => opencode_i18n::t!("settings.permissions.tool.doom_loop.description"),
         _ => return None,
     })
@@ -136,7 +152,13 @@ pub fn sync<S: DockHost>(s: &mut S) -> bool {
     let asks = queue(s);
     let ids: Vec<&str> = asks.iter().map(Pending::id).collect();
     let mut next = s.dock().permission.clone();
-    if !step(&mut next, QueueEvent::Sync { session: session.as_deref(), queue: &ids }) {
+    if !step(
+        &mut next,
+        QueueEvent::Sync {
+            session: session.as_deref(),
+            queue: &ids,
+        },
+    ) {
         return false;
     }
     s.dock_mut().permission = next;
@@ -157,9 +179,10 @@ fn active<S: DockHost>(s: &S) -> Option<(Pending, usize)> {
         return None;
     }
     let pinned = match &s.dock().permission {
-        QueueState::Showing { session, request_id } if session == id => {
-            asks.iter().position(|p| p.id() == request_id)
-        }
+        QueueState::Showing {
+            session,
+            request_id,
+        } if session == id => asks.iter().position(|p| p.id() == request_id),
         _ => None,
     };
     let idx = pinned.unwrap_or(0);
@@ -209,20 +232,37 @@ pub fn decide<S: DockHost>(s: &mut S, id: &str, decision: &str, tx: &mut Tx) {
 
 /// The permission's face of the composer surface: header and patterns, then the answers.
 pub fn face<S: DockHost>(s: &S, p: &Pal) -> Option<Vec<El>> {
-    let (Pending::Permission { id, session, action, resources, message, input, can_save, .. }, total) = active(s)? else {
+    let (
+        Pending::Permission {
+            id,
+            session,
+            action,
+            resources,
+            message,
+            input,
+            can_save,
+            ..
+        },
+        total,
+    ) = active(s)?
+    else {
         return None;
     };
     let origin = origin(s, &session);
     // Intentional UX addition over official Desktop's `session-permission-dock.tsx` (which hides
     // queue depth and subagent origin): when multiple requests wait or a subagent asks, show a
     // compact `1 of N` counter and subagent label so identical cards remain distinguishable.
-    let queue_counter = (total > 1).then(|| opencode_i18n::t!("rune.permission.queue", current = 1, total = total));
+    let queue_counter =
+        (total > 1).then(|| opencode_i18n::t!("rune.permission.queue", current = 1, total = total));
     // What a reader hears on the card that takes focus when the request arrives (`speech.rs`):
     // origin (if subagent), what the tool does, then on what.
     let said = origin
         .as_deref()
         .into_iter()
-        .chain([description(&action).unwrap_or_else(|| crate::turns::tool_title(&action)), message.as_str()])
+        .chain([
+            description(&action).unwrap_or_else(|| crate::turns::tool_title(&action)),
+            message.as_str(),
+        ])
         .chain(input.iter().map(String::as_str))
         .chain(resources.iter().map(String::as_str))
         .filter(|w| !w.trim().is_empty())
@@ -234,8 +274,19 @@ pub fn face<S: DockHost>(s: &S, p: &Pal) -> Option<Vec<El>> {
         .w_full()
         .gap(8.0)
         .center_y()
-        .child(el().key("permission-icon").size(ICON_W, 20.0).center().child(icon(&ic::WARNING, 16.0).color(p.v1_icon_warning)))
-        .child(text(opencode_i18n::t!("notification.permission.title")).key("permission-title").font(TITLE).color(p.text).shrink())
+        .child(
+            el().key("permission-icon")
+                .size(ICON_W, 20.0)
+                .center()
+                .child(icon(&ic::WARNING, 16.0).color(p.v1_icon_warning)),
+        )
+        .child(
+            text(opencode_i18n::t!("notification.permission.title"))
+                .key("permission-title")
+                .font(TITLE)
+                .color(p.text)
+                .shrink(),
+        )
         .children(origin.map(|who| {
             row()
                 .key("permission-origin")
@@ -244,36 +295,92 @@ pub fn face<S: DockHost>(s: &S, p: &Pal) -> Option<Vec<El>> {
                 .shrink()
                 .min_w(0.0)
                 .child(text("·").font(HINT).color(p.faint))
-                .child(text(who).key("permission-origin-label").font(HINT).color(p.muted).truncate_fade().shrink().min_w(0.0))
+                .child(
+                    text(who)
+                        .key("permission-origin-label")
+                        .font(HINT)
+                        .color(p.muted)
+                        .truncate_fade()
+                        .shrink()
+                        .min_w(0.0),
+                )
         }));
     if let Some(count) = queue_counter {
-        header = header
-            .child(spacer().min_w(0.0))
-            .child(text(count).key("permission-queue-count").font(COUNTER).color(p.muted));
+        header = header.child(spacer().min_w(0.0)).child(
+            text(count)
+                .key("permission-queue-count")
+                .font(COUNTER)
+                .color(p.muted),
+        );
     }
     // What the tool does, else its name in code.
     let what = match description(&action) {
-        Some(d) => text(d).key("permission-hint").font(HINT).color(p.muted).wrap(),
-        None => text(action.clone()).key("permission-action").font(CODE).color(p.text).wrap_anywhere(),
+        Some(d) => text(d)
+            .key("permission-hint")
+            .font(HINT)
+            .color(p.muted)
+            .wrap(),
+        None => text(action.clone())
+            .key("permission-action")
+            .font(CODE)
+            .color(p.text)
+            .wrap_anywhere(),
     };
-    let message = (!message.is_empty()).then(|| text(message.clone()).key("permission-message").font(HINT).color(p.muted).wrap());
+    let message = (!message.is_empty()).then(|| {
+        text(message.clone())
+            .key("permission-message")
+            .font(HINT)
+            .color(p.muted)
+            .wrap()
+    });
     // The arguments scroll rather than truncate: all of what's approved must be reachable.
     let input = (!input.is_empty()).then(|| {
         // A plain `overflow-y: auto` box's bar (`message-part.css:1583-1586`).
-        let list = col().key("permission-input-list").w_full().gap(2.0).children(input.iter().enumerate().map(|(i, line)| {
-            text(line.clone()).key(format!("input-{i}")).font(CODE).color(p.v1_text_weak).wrap_anywhere()
-        }));
-        crate::scroller::scroller("permission-input").build::<S>(p, col().w_full().max_h(INPUT_MAX_H).mt(8.0), list)
+        let list = col()
+            .key("permission-input-list")
+            .w_full()
+            .gap(2.0)
+            .children(input.iter().enumerate().map(|(i, line)| {
+                text(line.clone())
+                    .key(format!("input-{i}"))
+                    .font(CODE)
+                    .color(p.v1_text_weak)
+                    .wrap_anywhere()
+            }));
+        crate::scroller::scroller("permission-input").build::<S>(
+            p,
+            col().w_full().max_h(INPUT_MAX_H).mt(8.0),
+            list,
+        )
     });
     let patterns = (!resources.is_empty()).then(|| {
         // The user approves every command in this list, so its scrollbar thumb stays visible without
         // hover whenever the list overflows (`message-part.css:1747-1766`, `opencode#68250`).
-        let list = col().key("permission-pattern-list").w_full().gap(6.0).pt(1.0).pb(8.0).children(resources.iter().enumerate().map(|(i, r)| {
-            text(r.clone()).key(format!("pattern-{i}")).font(CODE).color(p.v1_text_base).wrap_anywhere()
-        }));
+        let list = col()
+            .key("permission-pattern-list")
+            .w_full()
+            .gap(6.0)
+            .pt(1.0)
+            .pb(8.0)
+            .children(resources.iter().enumerate().map(|(i, r)| {
+                text(r.clone())
+                    .key(format!("pattern-{i}"))
+                    .font(CODE)
+                    .color(p.v1_text_base)
+                    .wrap_anywhere()
+            }));
         crate::scroller::scroller("permission-patterns")
             .always_visible()
-            .build::<S>(p, col().w_full().max_h(PATTERNS_MAX_H).scroll_edge_fade(16.0).mt(8.0).mb(16.0), list)
+            .build::<S>(
+                p,
+                col()
+                    .w_full()
+                    .max_h(PATTERNS_MAX_H)
+                    .scroll_edge_fade(16.0)
+                    .mt(8.0)
+                    .mb(16.0),
+                list,
+            )
     });
     let body = col()
         .key("permission")
@@ -283,12 +390,27 @@ pub fn face<S: DockHost>(s: &S, p: &Pal) -> Option<Vec<El>> {
         .gap(16.0)
         .child(header)
         // Keyed by request: the next one's words fade in over the last's instead of swapping.
-        .child(col().key(format!("permission-{id}")).w_full().pl(INDENT).gap(4.0).transition(fade()).child(what).children(message).children(input).children(patterns));
+        .child(
+            col()
+                .key(format!("permission-{id}"))
+                .w_full()
+                .pl(INDENT)
+                .gap(4.0)
+                .transition(fade())
+                .child(what)
+                .children(message)
+                .children(input)
+                .children(patterns),
+        );
     let live = !s.dock_busy(&id);
     let answer = |key: &str, label: &str, variant: Variant, decision: &'static str| {
         let id = id.clone();
         let b = button(p, key, label, variant, None, live).h(28.0).px(12.0);
-        if live { b.on_press_tx(move |s: &mut S, tx: &mut Tx| decide(s, &id, decision, tx)) } else { b }
+        if live {
+            b.on_press_tx(move |s: &mut S, tx: &mut Tx| decide(s, &id, decision, tx))
+        } else {
+            b
+        }
     };
     let footer = row()
         .key("permission-footer")
@@ -300,10 +422,27 @@ pub fn face<S: DockHost>(s: &S, p: &Pal) -> Option<Vec<El>> {
             row()
                 .key("permission-actions")
                 .gap(8.0)
-                .child(answer("perm-deny", opencode_i18n::t!("ui.permission.deny"), Variant::Ghost, "reject"))
+                .child(answer(
+                    "perm-deny",
+                    opencode_i18n::t!("ui.permission.deny"),
+                    Variant::Ghost,
+                    "reject",
+                ))
                 // `session-permission-dock.tsx:55` (`opencode#67687`): hide Allow always when `save` is empty.
-                .children(can_save.then(|| answer("perm-always", opencode_i18n::t!("ui.permission.allowAlways"), Variant::Neutral, "always")))
-                .child(answer("perm-once", opencode_i18n::t!("ui.permission.allowOnce"), Variant::Submit, "once")),
+                .children(can_save.then(|| {
+                    answer(
+                        "perm-always",
+                        opencode_i18n::t!("ui.permission.allowAlways"),
+                        Variant::Neutral,
+                        "always",
+                    )
+                }))
+                .child(answer(
+                    "perm-once",
+                    opencode_i18n::t!("ui.permission.allowOnce"),
+                    Variant::Submit,
+                    "once",
+                )),
         );
     // Its own card (`dock-prompt[data-kind="permission"]`): mask the tray edge behind the card
     // with an opaque `bg-base` 0.5 pt ring underneath `--v2-elevation-raised` (`composer/mod.rs:473`),

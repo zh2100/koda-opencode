@@ -24,7 +24,11 @@ pub(crate) enum Resolution {
 impl Resolution {
     pub(crate) fn new(full: Image, fallback: Image) -> Self {
         if full.is_ready() {
-            if full.error().is_none() { Self::Ready(full) } else { Self::Ready(fallback) }
+            if full.error().is_none() {
+                Self::Ready(full)
+            } else {
+                Self::Ready(fallback)
+            }
         } else {
             Self::Decoding { full, fallback }
         }
@@ -32,11 +36,17 @@ impl Resolution {
 
     /// Advances `Decoding` -> `Ready` once `full` settles. True when the displayed image changed.
     fn poll(&mut self) -> bool {
-        let Self::Decoding { full, fallback } = self else { return false };
+        let Self::Decoding { full, fallback } = self else {
+            return false;
+        };
         if !full.is_ready() {
             return false;
         }
-        let next = if full.error().is_none() { full.clone() } else { fallback.clone() };
+        let next = if full.error().is_none() {
+            full.clone()
+        } else {
+            fallback.clone()
+        };
         *self = Self::Ready(next);
         true
     }
@@ -73,7 +83,11 @@ pub struct Strip {
 
 impl Strip {
     pub fn new(key: impl Into<String>, files: Arc<[Attachment]>, at: usize) -> Strip {
-        Strip { key: key.into(), files, at }
+        Strip {
+            key: key.into(),
+            files,
+            at,
+        }
     }
 
     /// The open image's shared-element id.
@@ -110,38 +124,60 @@ fn show<S: TimelineHost>(s: &mut S, v: Viewing) {
 ///
 /// `strip`: the gallery it belongs to, which the viewer steps through with ← and → (a lone
 /// image is a strip of one).
-pub fn opens<S: TimelineHost>(s: &S, thumb: El, held: El, strip: Strip, image: Image, message: Option<&str>) -> El {
+pub fn opens<S: TimelineHost>(
+    s: &S,
+    thumb: El,
+    held: El,
+    strip: Strip,
+    image: Image,
+    message: Option<&str>,
+) -> El {
     let id = strip.id();
     if s.media_store().viewing.as_ref().is_some_and(|v| v.id == id) {
         return held.key(HELD);
     }
     let f = &strip.files[strip.at];
     let (name, dragged) = (f.name.clone(), Dragged::File(f.clone()));
-    let thumb = super::menu::on_image::<S>(draggable::<S>(thumb, dragged.clone()), dragged.clone(), message);
-    thumb.matched(id.clone()).token_motion(flight(s)).on_press_tx(move |s: &mut S, tx: &mut Tx| {
-        let store = s.media_store();
-        let f = &strip.files[strip.at];
-        let full = store.image_full(f).unwrap_or_else(|| image.clone());
-        let natural = store.natural_size(f);
-        open(
-            s,
-            Viewing {
-                id: id.clone(),
-                name: name.clone(),
-                resolution: Resolution::new(full, image.clone()),
-                natural,
-                dragged: dragged.clone(),
-                strip: Some(strip.clone()),
-            },
-            tx,
-        );
-    })
+    let thumb = super::menu::on_image::<S>(
+        draggable::<S>(thumb, dragged.clone()),
+        dragged.clone(),
+        message,
+    );
+    thumb
+        .matched(id.clone())
+        .token_motion(flight(s))
+        .on_press_tx(move |s: &mut S, tx: &mut Tx| {
+            let store = s.media_store();
+            let f = &strip.files[strip.at];
+            let full = store.image_full(f).unwrap_or_else(|| image.clone());
+            let natural = store.natural_size(f);
+            open(
+                s,
+                Viewing {
+                    id: id.clone(),
+                    name: name.clone(),
+                    resolution: Resolution::new(full, image.clone()),
+                    natural,
+                    dragged: dragged.clone(),
+                    strip: Some(strip.clone()),
+                },
+                tx,
+            );
+        })
 }
 
 /// Opens the viewer on the `index`th of `files`, the gallery keyed `key`, as pressing its
 /// thumbnail does (the storybook's images stories). False while its image isn't loaded.
-pub fn view_image<S: TimelineHost>(s: &mut S, key: &str, files: &[Attachment], index: usize, tx: &mut Tx) -> bool {
-    let Some(v) = viewing(s, Strip::new(key, files.into(), index)) else { return false };
+pub fn view_image<S: TimelineHost>(
+    s: &mut S,
+    key: &str,
+    files: &[Attachment],
+    index: usize,
+    tx: &mut Tx,
+) -> bool {
+    let Some(v) = viewing(s, Strip::new(key, files.into(), index)) else {
+        return false;
+    };
     open(s, v, tx);
     true
 }
@@ -153,7 +189,14 @@ fn viewing<S: TimelineHost>(s: &S, strip: Strip) -> Option<Viewing> {
     let fallback = store.image(f).filter(|img| img.error().is_none())?;
     let full = store.image_full(f).unwrap_or_else(|| fallback.clone());
     let natural = store.natural_size(f);
-    Some(Viewing { id: strip.id(), name: f.name.clone(), resolution: Resolution::new(full, fallback), natural, dragged: Dragged::File(f.clone()), strip: Some(strip) })
+    Some(Viewing {
+        id: strip.id(),
+        name: f.name.clone(),
+        resolution: Resolution::new(full, fallback),
+        natural,
+        dragged: Dragged::File(f.clone()),
+        strip: Some(strip),
+    })
 }
 
 /// ← and →: the gallery's previous or next picture, fitted, stopping at either end (Desktop's
@@ -164,10 +207,29 @@ fn arrow<S: TimelineHost>(s: &mut S, ev: &KeyEvent, _: &mut Tx) -> bool {
     if m.cmd || m.ctrl || m.alt || m.logo || !matches!(ev.key, Key::Left | Key::Right) {
         return false;
     }
-    let Some(strip) = s.media_store().viewing.as_ref().and_then(|v| v.strip.clone()) else { return true };
+    let Some(strip) = s
+        .media_store()
+        .viewing
+        .as_ref()
+        .and_then(|v| v.strip.clone())
+    else {
+        return true;
+    };
     // The nearest loaded picture that way: a file that isn't one, or failed, is passed over.
-    let at = |j| viewing(s, Strip { at: j, ..strip.clone() });
-    let next = if ev.key == Key::Left { (0..strip.at).rev().find_map(at) } else { (strip.at + 1..strip.files.len()).find_map(at) };
+    let at = |j| {
+        viewing(
+            s,
+            Strip {
+                at: j,
+                ..strip.clone()
+            },
+        )
+    };
+    let next = if ev.key == Key::Left {
+        (0..strip.at).rev().find_map(at)
+    } else {
+        (strip.at + 1..strip.files.len()).find_map(at)
+    };
     if let Some(v) = next {
         show(s, v);
     }
@@ -191,9 +253,14 @@ pub fn poll<S: TimelineHost>(s: &mut S, now: f64, tx: &mut Tx) -> bool {
     // Touch the tracked host store only when a clip changes, a full-res lightbox decode lands,
     // or a zoom glide is running.
     let clips = s.media_store().videos.poll(s.active_session_id(), tx);
-    if clips { let _ = s.media_store_mut(); }
+    if clips {
+        let _ = s.media_store_mut();
+    }
     let promoted = matches!(s.media_store().viewing.as_ref().map(|v| &v.resolution), Some(Resolution::Decoding { full, .. }) if full.is_ready())
-        && s.media_store_mut().viewing.as_mut().is_some_and(|v| v.resolution.poll());
+        && s.media_store_mut()
+            .viewing
+            .as_mut()
+            .is_some_and(|v| v.resolution.poll());
     clips | promoted | (s.media_store().zoom.gliding() && s.media_store_mut().zoom.poll(now, tx))
 }
 
@@ -205,9 +272,19 @@ fn close<S: TimelineHost>(s: &mut S, _: &mut Tx) {
 /// and composer, as it flew out; a place scrolled under them takes it home inside the
 /// timeline's clip, so it slides under the edge instead of landing unseen.
 fn home_in_view<S: TimelineHost>(s: &S, cx: &Cx<S>) -> bool {
-    let Some(session) = s.active_session_id() else { return false };
-    let (Some(home), Some(port)) = (cx.window_layout(HELD), cx.window_layout(&format!("scroll-{session}"))) else { return false };
-    home[0] >= port[0] - 0.5 && home[1] >= port[1] - 0.5 && home[0] + home[2] <= port[0] + port[2] + 0.5 && home[1] + home[3] <= port[1] + port[3] + 0.5
+    let Some(session) = s.active_session_id() else {
+        return false;
+    };
+    let (Some(home), Some(port)) = (
+        cx.window_layout(HELD),
+        cx.window_layout(&format!("scroll-{session}")),
+    ) else {
+        return false;
+    };
+    home[0] >= port[0] - 0.5
+        && home[1] >= port[1] - 0.5
+        && home[0] + home[2] <= port[0] + port[2] + 0.5
+        && home[1] + home[3] <= port[1] + port[3] + 0.5
 }
 
 fn zoom<S: TimelineHost>(s: &mut S) -> &mut ImageZoom {
@@ -216,14 +293,26 @@ fn zoom<S: TimelineHost>(s: &mut S) -> &mut ImageZoom {
 
 /// The open viewer, over the whole window: a scrim, and the preview.
 pub fn viewer<S: TimelineHost>(s: &S, p: &Pal, cx: &Cx<S>) -> Vec<El> {
-    let Some(v) = &s.media_store().viewing else { return Vec::new() };
+    let Some(v) = &s.media_store().viewing else {
+        return Vec::new();
+    };
     // The preview fills the overlay layer it's drawn in, so it fits the image to its own box. The
     // shell's `window` row is shorter under a plugin's bottom bar, and a story's stage has none
     // (the image then fitted a made-up 1280 × 820 and ran off the stage). Before the preview
     // has a box of its own, the `zoomed` layer it sits in stands in.
-    let window = cx.layout_size(rune_kit::image_zoom::KEY).or_else(|| cx.layout_size("zoomed")).or_else(|| cx.layout_size("window")).unwrap_or([1280.0, 820.0]);
+    let window = cx
+        .layout_size(rune_kit::image_zoom::KEY)
+        .or_else(|| cx.layout_size("zoomed"))
+        .or_else(|| cx.layout_size("window"))
+        .unwrap_or([1280.0, 820.0]);
     let fade = SpringPair::new(Spring::new(0.15, 0.0), Spring::new(0.12, 0.0));
-    let scrim = el().key("image-viewer-scrim").absolute(0.0, 0.0).w_full().h_full().fill(p.scrim).transition(Transition::opacity().springs(fade));
+    let scrim = el()
+        .key("image-viewer-scrim")
+        .absolute(0.0, 0.0)
+        .w_full()
+        .h_full()
+        .fill(p.scrim)
+        .transition(Transition::opacity().springs(fade));
     let shown = v.resolution.shown();
     let natural = match &v.resolution {
         Resolution::Decoding { fallback, .. } => v.natural.or_else(|| fallback.size()),
@@ -243,7 +332,10 @@ pub fn viewer<S: TimelineHost>(s: &S, p: &Pal, cx: &Cx<S>) -> Vec<El> {
     let store = s.media_store();
     let unclipped = home_in_view(s, cx);
     let preview = Preview::new(zoom::<S>, natural, image)
-        .icons(&rune_theme_opencode::icons::MINUS, &rune_theme_opencode::icons::PLUS)
+        .icons(
+            &rune_theme_opencode::icons::MINUS,
+            &rune_theme_opencode::icons::PLUS,
+        )
         .labels(
             opencode_i18n::t!("ui.imagePreview.zoomOut"),
             opencode_i18n::t!("ui.imagePreview.zoomToFit"),
@@ -264,9 +356,13 @@ pub fn viewer<S: TimelineHost>(s: &S, p: &Pal, cx: &Cx<S>) -> Vec<El> {
         })
         // Arrows step the gallery; every other key goes on to the preview's own zoom keys.
         .on_key(arrow::<S>)
-        .build(&store.zoom, crate::palette::kit(p), window, cx.is_reduced_motion())
+        .build(
+            &store.zoom,
+            crate::palette::kit(p),
+            window,
+            cx.is_reduced_motion(),
+        )
         .role("dialog")
         .label(v.name.clone());
     vec![scrim, preview]
 }
-

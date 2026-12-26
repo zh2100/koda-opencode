@@ -5,7 +5,9 @@
 
 use std::hash::{Hash, Hasher};
 
-pub use opencode_kit::mention::{SessionRef, find_session_ids as find, plain_session_ids as plain_ids};
+pub use opencode_kit::mention::{
+    SessionRef, find_session_ids as find, plain_session_ids as plain_ids,
+};
 use rune::{LinkPaint, Span};
 
 use crate::TimelineHost;
@@ -16,7 +18,10 @@ use crate::user_parts::{session_link, session_of_link, session_of_raw_link, sess
 fn escape(t: &str) -> String {
     let mut out = String::with_capacity(t.len());
     for c in t.chars() {
-        if matches!(c, '\\' | '`' | '*' | '_' | '[' | ']' | '<' | '>' | '#' | '~' | '|' | '!' | '(' | ')') {
+        if matches!(
+            c,
+            '\\' | '`' | '*' | '_' | '[' | ']' | '<' | '>' | '#' | '~' | '|' | '!' | '(' | ')'
+        ) {
             out.push('\\');
         }
         out.push(if c == '\n' { ' ' } else { c });
@@ -37,7 +42,11 @@ pub fn rewrite(src: &str, known: impl Fn(&str) -> Option<SessionRef>) -> Option<
     for (r, id) in found {
         out.push_str(&src[at..r.start]);
         match known(id) {
-            Some(info) => out.push_str(&format!("[@{}]({})", escape(info.label(id)), session_link(id))),
+            Some(info) => out.push_str(&format!(
+                "[@{}]({})",
+                escape(info.label(id)),
+                session_link(id)
+            )),
             None => out.push_str(&format!("[`{id}`]({})", session_raw_link(id))),
         }
         at = r.end;
@@ -87,13 +96,19 @@ pub fn tip(info: &SessionRef, id: &str, now: i64) -> String {
     let mut lines = vec![info.label(id).to_owned()];
     match info.parent.as_deref() {
         Some("") => lines.push(opencode_i18n::t!("rune.session.chip.subagent").to_owned()),
-        Some(parent) => lines.push(opencode_i18n::t!("rune.session.chip.subagentOf", parent = parent)),
+        Some(parent) => lines.push(opencode_i18n::t!(
+            "rune.session.chip.subagentOf",
+            parent = parent
+        )),
         None => {}
     }
     if info.busy {
         lines.push(opencode_i18n::t!("rune.session.chip.running").to_owned());
     } else if info.updated > 0 {
-        lines.push(opencode_i18n::t!("rune.session.chip.active", ago = ago(now, info.updated)));
+        lines.push(opencode_i18n::t!(
+            "rune.session.chip.active",
+            ago = ago(now, info.updated)
+        ));
     }
     lines.push(id.to_owned());
     lines.join("\n")
@@ -103,7 +118,12 @@ pub fn tip(info: &SessionRef, id: &str, now: i64) -> String {
 pub fn tips<S: TimelineHost>(s: &S, src: &str) -> Vec<(String, String)> {
     find(src)
         .into_iter()
-        .filter_map(|(_, id)| Some((session_link(id), tip(&s.session_ref(id)?, id, s.now_minute_ms()))))
+        .filter_map(|(_, id)| {
+            Some((
+                session_link(id),
+                tip(&s.session_ref(id)?, id, s.now_minute_ms()),
+            ))
+        })
         .collect()
 }
 

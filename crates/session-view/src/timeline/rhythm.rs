@@ -72,7 +72,16 @@ pub struct Edges {
 }
 
 const fn edges(who: Who, item: Item, inset: f32) -> Edges {
-    Edges { who, item, top: inset, bottom: inset, reports: false, assistant_part: false, execute_id: 0, changes_script_id: 0 }
+    Edges {
+        who,
+        item,
+        top: inset,
+        bottom: inset,
+        reports: false,
+        assistant_part: false,
+        execute_id: 0,
+        changes_script_id: 0,
+    }
 }
 
 fn script_tag(id: &str) -> u64 {
@@ -104,11 +113,17 @@ pub(crate) fn prose_insets() -> (f32, f32) {
 
 fn atx_heading(line: &str) -> Option<rune::TextStyle> {
     let s = line.trim_start_matches(' ');
-    if line.len() - s.len() > 3 { return None; }
+    if line.len() - s.len() > 3 {
+        return None;
+    }
     let n = s.bytes().take_while(|&b| b == b'#').count();
-    if !(1..=6).contains(&n) { return None; }
+    if !(1..=6).contains(&n) {
+        return None;
+    }
     let rest = &s[n..];
-    if !rest.is_empty() && !rest.starts_with([' ', '\t']) { return None; }
+    if !rest.is_empty() && !rest.starts_with([' ', '\t']) {
+        return None;
+    }
     Some(crate::style::md_headings()[(n - 1).min(3)])
 }
 
@@ -116,7 +131,11 @@ fn atx_heading(line: &str) -> Option<rune::TextStyle> {
 /// fenced block), matching `text-box: trim-both text` (`timeline-next.css:425-428`).
 pub(crate) fn prose_top_inset(body: &str) -> f32 {
     let first = body.trim().lines().next().unwrap_or("");
-    if first.starts_with("```") || first.starts_with("~~~") { 0.0 } else { line_insets(atx_heading(first).unwrap_or_else(|| crate::style::md_font(true))).0 }
+    if first.starts_with("```") || first.starts_with("~~~") {
+        0.0
+    } else {
+        line_insets(atx_heading(first).unwrap_or_else(|| crate::style::md_font(true))).0
+    }
 }
 
 /// Bottom half-leading of `body`'s last line in points when it ends in text (rather than a
@@ -158,10 +177,11 @@ pub(crate) fn prose_bottom_trim(body: &str) -> f32 {
 /// trimmed height just as Blink + TanStack Virtual (`virtualizer.tsx:369`) do; the footer under
 /// it moves down by the same trim (`parts::footer_top`), which its tail's room counts.
 fn prose(body: &str) -> Edges {
-    Edges { top: prose_top_inset(body), ..edges(Who::Agent, Item::Prose, 0.0) }
+    Edges {
+        top: prose_top_inset(body),
+        ..edges(Who::Agent, Item::Prose, 0.0)
+    }
 }
-
-
 
 /// Block `b`'s place in the rhythm, which its row keeps from the fold that made it
 /// (`RowContent::Turn`'s `edges`), so spacing a turn never folds it again.
@@ -176,11 +196,22 @@ pub fn block_edges(b: &Block) -> Edges {
         },
         // A subagent's rows, its reports too, continue the reply (`spacing.ts`'s `reportsBack`
         // counts only events rows).
-        Block::Subagent { .. } | Block::Group { .. } | Block::Thought { .. } => Edges { assistant_part: true, ..edges(Who::Agent, Item::Line, LINE_INSET) },
+        Block::Subagent { .. } | Block::Group { .. } | Block::Thought { .. } => Edges {
+            assistant_part: true,
+            ..edges(Who::Agent, Item::Line, LINE_INSET)
+        },
         Block::Calls { kind, steps, .. } => {
-            let top = if *kind == turns::Calls::Files && turns::file_run_head_is_card(steps) { 0.0 } else { LINE_INSET };
+            let top = if *kind == turns::Calls::Files && turns::file_run_head_is_card(steps) {
+                0.0
+            } else {
+                LINE_INSET
+            };
             let execute_id = if *kind == turns::Calls::One {
-                steps.first().and_then(turns::Step::tool_ref).filter(|t| t.name == "execute").map_or(0, |t| script_tag(t.id))
+                steps
+                    .first()
+                    .and_then(turns::Step::tool_ref)
+                    .filter(|t| t.name == "execute")
+                    .map_or(0, |t| script_tag(t.id))
             } else {
                 0
             };
@@ -202,7 +233,10 @@ pub fn block_edges(b: &Block) -> Edges {
         }
         // Its 28 pt header sits 6 in like a trigger, and its open answers end 6 over its foot
         // (`question_row::answered`), so the rhythm measures from the words either way.
-        Block::Question { .. } => Edges { assistant_part: true, ..edges(Who::Agent, Item::Line, LINE_INSET) },
+        Block::Question { .. } => Edges {
+            assistant_part: true,
+            ..edges(Who::Agent, Item::Line, LINE_INSET)
+        },
     }
 }
 
@@ -211,17 +245,37 @@ fn edges_of(t: &Transcript, row: &RowContent) -> Option<Edges> {
         RowContent::User { .. } | RowContent::Pending { .. } => edges(Who::User, Item::Line, 0.0),
         RowContent::Notice { message, .. } => match &t.messages[*message] {
             Message::Notice(n) if crate::turn_errors::is_divider(n) => return None,
-            Message::Notice(n) if matches!(n.kind, opencode_kit::model::NoticeKind::Finished(ref f) if f.subagent) => Edges { assistant_part: true, ..edges(Who::Agent, Item::Line, LINE_INSET) },
-            Message::Notice(n) if matches!(n.kind, opencode_kit::model::NoticeKind::Finished(_)) => Edges { reports: true, assistant_part: true, ..edges(Who::Agent, Item::Line, LINE_INSET) },
+            Message::Notice(n) if matches!(n.kind, opencode_kit::model::NoticeKind::Finished(ref f) if f.subagent) => {
+                Edges {
+                    assistant_part: true,
+                    ..edges(Who::Agent, Item::Line, LINE_INSET)
+                }
+            }
+            Message::Notice(n)
+                if matches!(n.kind, opencode_kit::model::NoticeKind::Finished(_)) =>
+            {
+                Edges {
+                    reports: true,
+                    assistant_part: true,
+                    ..edges(Who::Agent, Item::Line, LINE_INSET)
+                }
+            }
             _ => edges(Who::Event, Item::Line, 0.0),
         },
         RowContent::PendingNotice(_, subagent, _) => {
             if *subagent {
-                Edges { assistant_part: true, ..edges(Who::Agent, Item::Line, LINE_INSET) }
+                Edges {
+                    assistant_part: true,
+                    ..edges(Who::Agent, Item::Line, LINE_INSET)
+                }
             } else {
-                Edges { reports: true, assistant_part: true, ..edges(Who::Agent, Item::Line, LINE_INSET) }
+                Edges {
+                    reports: true,
+                    assistant_part: true,
+                    ..edges(Who::Agent, Item::Line, LINE_INSET)
+                }
             }
-        },
+        }
         RowContent::Error { .. } => edges(Who::Agent, Item::Line, 0.0),
         RowContent::TurnText { message, part, .. } => match &t.messages[*message] {
             Message::Assistant(a) => match a.parts.get(*part) {
@@ -234,7 +288,12 @@ fn edges_of(t: &Transcript, row: &RowContent) -> Option<Edges> {
         // A group's tool-result gallery keeps its own `S` (16 pt) top gap below the group and
         // holds 8 pt bottom padding (`images::gallery`), spacing the row after it as an activity
         // block (`M` 20 pt to prose/activity, `L` 32 pt to the next prompt).
-        RowContent::ToolImages { .. } => Edges { top: 0.0, bottom: 8.0, assistant_part: true, ..edges(Who::Agent, Item::Line, 0.0) },
+        RowContent::ToolImages { .. } => Edges {
+            top: 0.0,
+            bottom: 8.0,
+            assistant_part: true,
+            ..edges(Who::Agent, Item::Line, 0.0)
+        },
         // The running turn's tail spaces itself; a finished turn's footer sits above the full `L` gap.
         RowContent::TurnFooter { .. } => edges(Who::Agent, Item::Prose, 0.0),
         _ => return None,
@@ -247,8 +306,13 @@ fn gap(above: Edges, below: Edges) -> f32 {
     if below.reports || above.who != below.who || below.who == Who::User {
         L
     } else if above.item == below.item {
-        let before_own_changes = above.execute_id != 0 && above.execute_id == below.changes_script_id;
-        if above.assistant_part && !before_own_changes { M } else { S }
+        let before_own_changes =
+            above.execute_id != 0 && above.execute_id == below.changes_script_id;
+        if above.assistant_part && !before_own_changes {
+            M
+        } else {
+            S
+        }
     } else {
         M
     }
@@ -272,18 +336,30 @@ pub(super) fn space(t: &Transcript, out: &mut [RowSpec]) {
 /// there when the turn before it arrived and move what is on screen. The room is whole points,
 /// as rows stack (`virtualizer.tsx:362`), so a row is as tall as before with it.
 pub(super) fn space_at(t: &Transcript, out: &mut [RowSpec], at: std::ops::Range<usize>) {
-    let mut above: Option<(usize, Option<Edges>)> = out[..at.start.min(out.len())].iter().enumerate().next_back().map(|(i, r)| (i, edges_of(t, &r.content)));
+    let mut above: Option<(usize, Option<Edges>)> = out[..at.start.min(out.len())]
+        .iter()
+        .enumerate()
+        .next_back()
+        .map(|(i, r)| (i, edges_of(t, &r.content)));
     let end = at.end.min(out.len());
     for i in at.start.min(end)..end {
         let here = edges_of(t, &out[i].content);
-        let Some((up, prev)) = above.replace((i, here)) else { continue };
+        let Some((up, prev)) = above.replace((i, here)) else {
+            continue;
+        };
         if let (Some(prev), Some(h)) = (prev, here) {
             let room = (gap(prev, h) - prev.bottom - h.top).max(0.0);
             match &mut out[i].content {
                 // Consecutive prompts hold together as a run (`TurnGap`), which spaces them.
-                RowContent::User { top, .. } | RowContent::Pending { top, .. } => if prev.who != Who::User && room > 0.0 { *top = room },
+                RowContent::User { top, .. } | RowContent::Pending { top, .. } => {
+                    if prev.who != Who::User && room > 0.0 {
+                        *top = room
+                    }
+                }
                 RowContent::Notice { pt, .. } | RowContent::PendingNotice(_, _, pt) => *pt = room,
-                RowContent::Error { pt, .. } | RowContent::TurnText { pt, .. } | RowContent::Turn { pt, .. } => *pt = room,
+                RowContent::Error { pt, .. }
+                | RowContent::TurnText { pt, .. }
+                | RowContent::Turn { pt, .. } => *pt = room,
                 _ => {}
             }
         }
@@ -293,13 +369,18 @@ pub(super) fn space_at(t: &Transcript, out: &mut [RowSpec], at: std::ops::Range<
         // already stands taller than `L`, so a prompt under it adds only what `L` lacks
         // (none): its tail seals into a footer `L` over it, and the prompt stays nearly
         // where it stood rather than jumping up by its own room as well.
-        let prompt = matches!(out[i].content, RowContent::User { .. } | RowContent::Pending { .. } | RowContent::UserImages { .. });
+        let prompt = matches!(
+            out[i].content,
+            RowContent::User { .. } | RowContent::Pending { .. } | RowContent::UserImages { .. }
+        );
         let after_active_tail = matches!(out[up].content, RowContent::TurnTail { .. });
         match top_of(&mut out[i].content) {
             // Keep TurnTail's own height untouched when a Pending steer lands under it, while
             // giving the steer full `L` (32 pt) clearance below the status text (matching `Used N
             // tools` -> steer so replacing Thinking with a tool row causes 0 pt vertical shift).
-            Some(room) if prompt && after_active_tail => *room = (L - crate::working::LANE_TEXT_BOTTOM).max(0.0).round(),
+            Some(room) if prompt && after_active_tail => {
+                *room = (L - crate::working::LANE_TEXT_BOTTOM).max(0.0).round()
+            }
             Some(room) if prompt => out[up].under = std::mem::take(room).round(),
             Some(room) => *room = room.round(),
             None => {}
@@ -313,7 +394,9 @@ pub(super) fn top_of(row: &mut RowContent) -> Option<&mut f32> {
     match row {
         RowContent::User { top, .. } | RowContent::Pending { top, .. } => Some(top),
         RowContent::Notice { pt, .. } | RowContent::PendingNotice(_, _, pt) => Some(pt),
-        RowContent::Error { pt, .. } | RowContent::TurnText { pt, .. } | RowContent::Turn { pt, .. } => Some(pt),
+        RowContent::Error { pt, .. }
+        | RowContent::TurnText { pt, .. }
+        | RowContent::Turn { pt, .. } => Some(pt),
         RowContent::UserImages { pt, .. } | RowContent::TurnDiff { pt, .. } => Some(pt),
         _ => None,
     }
@@ -322,8 +405,16 @@ pub(super) fn top_of(row: &mut RowContent) -> Option<&mut f32> {
 /// Extra top room inside the active `TurnTail` lane so `Working` / `Thinking` / `Waiting`
 /// follows the same vertical rhythm as every other assistant activity row (`L` 32 pt below a
 /// user prompt, `M` 20 pt below prose or activity) instead of crowding at `LANE_TEXT_TOP` (11 pt).
-pub(super) fn tail_extra_iter<'a>(t: &Transcript, rows_rev: impl IntoIterator<Item = &'a RowSpec>) -> f32 {
-    let Some(prev) = rows_rev.into_iter().find_map(|r| edges_of(t, &r.content)) else { return 0.0 };
-    let tail = Edges { assistant_part: true, ..edges(Who::Agent, Item::Line, crate::working::LANE_TEXT_TOP) };
+pub(super) fn tail_extra_iter<'a>(
+    t: &Transcript,
+    rows_rev: impl IntoIterator<Item = &'a RowSpec>,
+) -> f32 {
+    let Some(prev) = rows_rev.into_iter().find_map(|r| edges_of(t, &r.content)) else {
+        return 0.0;
+    };
+    let tail = Edges {
+        assistant_part: true,
+        ..edges(Who::Agent, Item::Line, crate::working::LANE_TEXT_TOP)
+    };
     (gap(prev, tail) - prev.bottom - tail.top).max(0.0).round()
 }

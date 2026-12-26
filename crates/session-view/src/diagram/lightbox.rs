@@ -44,7 +44,8 @@ impl Fit {
     fn clamp(&self, zoom: f32, pan: [f32; 2]) -> [f32; 2] {
         let k = self.k * zoom;
         let axis = |i: usize| {
-            let reach = ((self.win[i] + k * self.size[i]) / 2.0 - KEEP.min(k * self.size[i])).max(0.0);
+            let reach =
+                ((self.win[i] + k * self.size[i]) / 2.0 - KEEP.min(k * self.size[i])).max(0.0);
             pan[i].clamp(-reach, reach)
         };
         [axis(0), axis(1)]
@@ -53,7 +54,12 @@ impl Fit {
     /// The card around the drawing at `zoom` and `pan`: its padding stays its size.
     pub fn card(&self, zoom: f32, pan: [f32; 2]) -> [f32; 4] {
         let (k, [x, y]) = self.place(zoom, pan);
-        [x - CARD_PAD, y - CARD_PAD, k * self.size[0] + 2.0 * CARD_PAD, k * self.size[1] + 2.0 * CARD_PAD]
+        [
+            x - CARD_PAD,
+            y - CARD_PAD,
+            k * self.size[0] + 2.0 * CARD_PAD,
+            k * self.size[1] + 2.0 * CARD_PAD,
+        ]
     }
 
     /// Whether `(x, y)` is on the card at `zoom` and `pan`.
@@ -67,7 +73,10 @@ impl Fit {
 /// width (20 to 48 points) at the sides, as the image viewer fits a still.
 fn room(win: [f32; 2]) -> [f32; 2] {
     let side = (win[0] * 0.03).clamp(8.0, 36.0) + 12.0;
-    [(win[0] - 2.0 * side).max(1.0), (win[1] - 2.0 * 56.0).max(1.0)]
+    [
+        (win[0] - 2.0 * side).max(1.0),
+        (win[1] - 2.0 * 56.0).max(1.0),
+    ]
 }
 
 /// The scale that fits a drawing of `size` in a `win` window with its card's padding around it.
@@ -99,7 +108,14 @@ pub fn pan<S: TimelineHost>(s: &mut S, dx: f32, dy: f32) {
 
 fn zoom_about<S: TimelineHost>(s: &mut S, by: f32, x: f32, y: f32) {
     let fit = s.diagrams().fit.get();
-    let Some(o) = s.diagrams_mut().open.as_mut().filter(|o| o.phase == Phase::Open && fit.k > 0.0) else { return };
+    let Some(o) = s
+        .diagrams_mut()
+        .open
+        .as_mut()
+        .filter(|o| o.phase == Phase::Open && fit.k > 0.0)
+    else {
+        return;
+    };
     let (k, [cx, cy]) = fit.place(o.zoom, o.pan);
     let zoom = (o.zoom * by).clamp(SCALE_MIN / fit.k, (SCALE_MAX / fit.k).max(1.0));
     let k2 = fit.k * zoom;
@@ -111,7 +127,12 @@ fn zoom_about<S: TimelineHost>(s: &mut S, by: f32, x: f32, y: f32) {
 
 fn pan_by<S: TimelineHost>(s: &mut S, dx: f32, dy: f32) {
     let fit = s.diagrams().fit.get();
-    if let Some(o) = s.diagrams_mut().open.as_mut().filter(|o| o.phase == Phase::Open) {
+    if let Some(o) = s
+        .diagrams_mut()
+        .open
+        .as_mut()
+        .filter(|o| o.phase == Phase::Open)
+    {
         o.pan = fit.clamp(o.zoom, [o.pan[0] + dx, o.pan[1] + dy]);
     }
 }
@@ -125,7 +146,12 @@ pub(super) fn zoom_step<S: TimelineHost>(s: &mut S, by: f32, tx: &mut Tx) {
 
 /// ⌘0: fitted and centred again.
 pub(super) fn fit<S: TimelineHost>(s: &mut S, tx: &mut Tx) {
-    if let Some(o) = s.diagrams_mut().open.as_mut().filter(|o| o.phase == Phase::Open) {
+    if let Some(o) = s
+        .diagrams_mut()
+        .open
+        .as_mut()
+        .filter(|o| o.phase == Phase::Open)
+    {
         o.zoom = 1.0;
         o.pan = [0.0, 0.0];
     }
@@ -135,7 +161,11 @@ pub(super) fn fit<S: TimelineHost>(s: &mut S, tx: &mut Tx) {
 /// Smart magnify and a double-click on the card: fitted goes to twice as big about the
 /// pointer, anything else back to fitted.
 fn toggle<S: TimelineHost>(s: &mut S, x: f32, y: f32, tx: &mut Tx) {
-    if s.diagrams().open.as_ref().is_some_and(|o| (o.zoom - 1.0).abs() < 0.01 && o.pan == [0.0, 0.0]) {
+    if s.diagrams()
+        .open
+        .as_ref()
+        .is_some_and(|o| (o.zoom - 1.0).abs() < 0.01 && o.pan == [0.0, 0.0])
+    {
         zoom_about(s, 2.0, x, y);
     } else {
         fit(s, tx);
@@ -145,11 +175,15 @@ fn toggle<S: TimelineHost>(s: &mut S, x: f32, y: f32, tx: &mut Tx) {
 
 fn drag<S: TimelineHost>(s: &mut S, d: &mut Drag, tx: &mut Tx) {
     let fit = s.diagrams().fit.get();
-    let Some(o) = s.diagrams_mut().open.as_mut() else { return };
+    let Some(o) = s.diagrams_mut().open.as_mut() else {
+        return;
+    };
     match d.phase {
         Pointer::Down => o.gesture = Gesture::Panning { last: [d.x, d.y] },
         Pointer::Move => {
-            if let Gesture::Panning { last: [gx, gy] } = std::mem::replace(&mut o.gesture, Gesture::Panning { last: [d.x, d.y] }) {
+            if let Gesture::Panning { last: [gx, gy] } =
+                std::mem::replace(&mut o.gesture, Gesture::Panning { last: [d.x, d.y] })
+            {
                 pan_by(s, d.x - gx, d.y - gy);
             }
         }
@@ -168,18 +202,33 @@ fn drag<S: TimelineHost>(s: &mut S, d: &mut Drag, tx: &mut Tx) {
 
 /// The open diagram over the whole window: the scrim, and the card over it.
 pub fn view<S: TimelineHost>(s: &S, p: &Pal, cx: &Cx<S>) -> Vec<El> {
-    let Some(o) = &s.diagrams().open else { return Vec::new() };
-    let shell = cx.layout("zoomed").or_else(|| cx.layout("window")).unwrap_or([0.0, 0.0, 1280.0, 820.0]);
+    let Some(o) = &s.diagrams().open else {
+        return Vec::new();
+    };
+    let shell = cx
+        .layout("zoomed")
+        .or_else(|| cx.layout("window"))
+        .unwrap_or([0.0, 0.0, 1280.0, 820.0]);
     let win = [shell[2], shell[3]];
-    let Some(drawing) = rune_kit::mermaid::drawing(&o.seen.source, &o.seen.style, room(win)[0]) else { return Vec::new() };
-    let fit = Fit { k: fit_scale(win, drawing.size), win, size: drawing.size };
+    let Some(drawing) = rune_kit::mermaid::drawing(&o.seen.source, &o.seen.style, room(win)[0])
+    else {
+        return Vec::new();
+    };
+    let fit = Fit {
+        k: fit_scale(win, drawing.size),
+        win,
+        size: drawing.size,
+    };
     s.diagrams().fit.set(fit);
     let (card, k) = match o.phase {
         Phase::Open => (fit.card(o.zoom, o.pan), fit.place(o.zoom, o.pan).0),
         // Over its card in the reply, the drawing fitted inside it.
         Phase::Opening | Phase::Closing { .. } => {
             let [x, y, w, h] = o.seen.rect;
-            ([x - shell[0], y - shell[1], w, h], contain([w, h], drawing.size))
+            (
+                [x - shell[0], y - shell[1], w, h],
+                contain([w, h], drawing.size),
+            )
         }
     };
     let inset = |i: usize| (card[2 + i] - k * drawing.size[i]) / 2.0;
@@ -228,7 +277,11 @@ pub fn view<S: TimelineHost>(s: &S, p: &Pal, cx: &Cx<S>) -> Vec<El> {
             // Desktop's `diagram-preview.tsx`: Cmd or Ctrl + wheel scales by `wheelZoomFactor` of
             // the browser's `deltaY`, which a macOS pinch is `-100 ln(1 + delta)` of.
             .on_magnify(|s: &mut S, e, tx| {
-                let by = if e.wheel { wheel_zoom_factor(-e.delta * 200.0) } else { 1.0 + e.delta };
+                let by = if e.wheel {
+                    wheel_zoom_factor(-e.delta * 200.0)
+                } else {
+                    1.0 + e.delta
+                };
                 zoom_about(s, by, e.x, e.y);
                 tx.instant();
                 true
@@ -247,7 +300,14 @@ pub fn view<S: TimelineHost>(s: &S, p: &Pal, cx: &Cx<S>) -> Vec<El> {
                 true
             })
             .on_drag(drag::<S>)
-            .child(el().key("diagram-scrim").absolute(0.0, 0.0).w_full().h_full().fill(p.scrim).transition(Transition::opacity().springs(fade)));
+            .child(
+                el().key("diagram-scrim")
+                    .absolute(0.0, 0.0)
+                    .w_full()
+                    .h_full()
+                    .fill(p.scrim)
+                    .transition(Transition::opacity().springs(fade)),
+            );
     }
     vec![stage.child(body)]
 }

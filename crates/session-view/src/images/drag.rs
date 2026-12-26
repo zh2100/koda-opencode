@@ -18,7 +18,10 @@ pub enum Dragged {
     /// A prompt attachment or a tool result's image.
     File(Attachment),
     /// A markdown image in a reply, by its source as written.
-    Markdown { directory: Option<String>, src: String },
+    Markdown {
+        directory: Option<String>,
+        src: String,
+    },
 }
 
 /// `e` dragged out as its image's file, once the pointer leaves the press by the platform's
@@ -38,7 +41,9 @@ impl MediaStore {
     pub fn image_bytes(&self, d: &Dragged) -> Option<(Arc<[u8]>, String)> {
         match d {
             Dragged::File(f) => Some((self.bytes(f)?, f.name.clone())),
-            Dragged::Markdown { directory, src } => Some((self.markdown.bytes(directory.as_deref(), src)?, src.clone())),
+            Dragged::Markdown { directory, src } => {
+                Some((self.markdown.bytes(directory.as_deref(), src)?, src.clone()))
+            }
         }
     }
 
@@ -93,9 +98,15 @@ pub(crate) fn write(root: &Path, bytes: &[u8], hint: &str) -> Option<PathBuf> {
         return None;
     }
     let digest = Sha256::digest(bytes);
-    let dir = root.join(digest[..8].iter().map(|b| format!("{b:02x}")).collect::<String>());
+    let dir = root.join(
+        digest[..8]
+            .iter()
+            .map(|b| format!("{b:02x}"))
+            .collect::<String>(),
+    );
     let path = dir.join(file_name(hint, bytes));
-    if std::fs::symlink_metadata(&path).is_ok_and(|m| m.is_file() && m.len() == bytes.len() as u64) {
+    if std::fs::symlink_metadata(&path).is_ok_and(|m| m.is_file() && m.len() == bytes.len() as u64)
+    {
         return Some(path);
     }
     std::fs::create_dir_all(&dir).ok()?;
@@ -127,7 +138,13 @@ pub(crate) fn sniff_image_ext(bytes: &[u8]) -> Option<&'static str> {
 }
 
 fn sanitize_stem(hint: &str) -> String {
-    let last = hint.split(['?', '#']).next().unwrap_or("").rsplit(['/', '\\']).next().unwrap_or("");
+    let last = hint
+        .split(['?', '#'])
+        .next()
+        .unwrap_or("")
+        .rsplit(['/', '\\'])
+        .next()
+        .unwrap_or("");
     let raw_stem = match last.rsplit_once('.') {
         Some((s, _)) if !s.is_empty() => s,
         _ => last,
@@ -156,9 +173,16 @@ fn sanitize_stem(hint: &str) -> String {
 fn looks_like_svg(bytes: &[u8]) -> bool {
     let bytes = bytes.strip_prefix(b"\xEF\xBB\xBF").unwrap_or(bytes);
     let trimmed = bytes.trim_ascii_start();
-    trimmed.get(..4).is_some_and(|h| h.eq_ignore_ascii_case(b"<svg"))
-        || (trimmed.get(..5).is_some_and(|h| h.eq_ignore_ascii_case(b"<?xml"))
-            && trimmed.windows(4).take(512).any(|w| w.eq_ignore_ascii_case(b"<svg")))
+    trimmed
+        .get(..4)
+        .is_some_and(|h| h.eq_ignore_ascii_case(b"<svg"))
+        || (trimmed
+            .get(..5)
+            .is_some_and(|h| h.eq_ignore_ascii_case(b"<?xml"))
+            && trimmed
+                .windows(4)
+                .take(512)
+                .any(|w| w.eq_ignore_ascii_case(b"<svg")))
 }
 
 /// A safe file name for drag-out / reveal: sanitized stem from `hint` paired strictly with an
@@ -176,7 +200,7 @@ pub(crate) fn file_name(hint: &str, bytes: &[u8]) -> String {
 /// raster extensions only.
 pub(crate) fn save_file_name(hint: &str, bytes: &[u8]) -> String {
     let stem = sanitize_stem(hint);
-    let ext = sniff_image_ext(bytes).unwrap_or_else(|| if looks_like_svg(bytes) { "svg" } else { "png" });
+    let ext =
+        sniff_image_ext(bytes).unwrap_or_else(|| if looks_like_svg(bytes) { "svg" } else { "png" });
     format!("{stem}.{ext}")
 }
-

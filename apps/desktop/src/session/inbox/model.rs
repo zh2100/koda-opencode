@@ -133,6 +133,12 @@ impl App {
     /// A server that refused our credentials lists nothing until it signs in again.
     pub fn inbox_entries(&self) -> Vec<Entry<'_>> {
         let here = crate::servers::runtime::active(self);
+        let scoped_project = self.home_selected().map(|p| opencode_servers::home::same_directory_key(&p.directory));
+        let matches_scope = |server: &ServerKey, session: &SessionInfo| {
+            let Some(project_dir) = scoped_project.as_deref() else { return true };
+            server == here
+                && self.project_for_session(session).is_some_and(|project| opencode_servers::home::same_directory_key(&project.directory) == project_dir)
+        };
         let mut list: Vec<Entry<'_>> = if crate::servers::registry::is_hidden(self, here) {
             Vec::new()
         } else {
@@ -140,19 +146,19 @@ impl App {
             let mut l: Vec<_> = self
                 .sessions
                 .iter()
-                .filter(|s| s.parent.is_none())
+                .filter(|s| s.parent.is_none() && matches_scope(here, s))
                 .map(|s| self.inbox_entry_with(here, s, resolver.resolve(self, s)))
                 .collect();
             l.extend(
                 self.inbox_archived()
                     .iter()
-                    .filter(|a| self.session(&a.id).is_none())
+                    .filter(|a| self.session(&a.id).is_none() && matches_scope(here, a))
                     .map(|a| self.inbox_entry_with(here, a, resolver.resolve(self, a))),
             );
             l
         };
         let listed = crate::servers::runtime::listed();
-        let shown = |key: &ServerKey| key != here && !crate::servers::registry::is_hidden(self, key) && listed.iter().any(|l| l.key == *key && !l.signed_out);
+        let shown = |key: &ServerKey| scoped_project.is_none() && key != here && !crate::servers::registry::is_hidden(self, key) && listed.iter().any(|l| l.key == *key && !l.signed_out);
         list.extend(self.sidebar_inbox.servers.iter().filter(|(key, _)| shown(key)).flat_map(|(server, rows)| {
             rows.iter().map(move |r| Entry { server, session: &r.session, active_ms: r.session.updated, status: r.status, since: r.since, project: r.project.as_ref(), worktree: r.worktree, branch: r.branch.as_deref() })
         }));
@@ -166,7 +172,14 @@ impl App {
     pub fn inbox_entry_of<'a>(&'a self, shown: &crate::inbox_order::Shown) -> Option<Entry<'a>> {
         let here = crate::servers::runtime::active(self);
         if shown.server == *here {
-            return self.session(&shown.id).or_else(|| self.inbox_archived().iter().find(|a| a.id == shown.id)).map(|s| self.inbox_entry(here, s));
+            return self
+                .session(&shown.id)
+                .or_else(|| self.inbox_archived().iter().find(|a| a.id == shown.id))
+                .filter(|s| self.home_selected().is_none_or(|project| self.project_for_session(s).is_some_and(|owner| opencode_servers::home::same_directory_key(&owner.directory) == opencode_servers::home::same_directory_key(&project.directory))))
+                .map(|s| self.inbox_entry(here, s));
+        }
+        if self.home_selected().is_some() {
+            return None;
         }
         let (server, rows) = self.sidebar_inbox.servers.iter().find(|(key, _)| *key == shown.server)?;
         let r = rows.iter().find(|r| r.session.id == shown.id)?;

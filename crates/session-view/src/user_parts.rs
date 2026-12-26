@@ -52,12 +52,24 @@ pub struct MentionInk {
 
 pub fn mention_ink(p: &Pal) -> MentionInk {
     if let Some(code) = p.code {
-        return MentionInk { agent: code.ty, file: code.property, info: p.info };
+        return MentionInk {
+            agent: code.ty,
+            file: code.property,
+            info: p.info,
+        };
     }
     let hex = |s: &str| rune::color::hex(s).unwrap_or(p.text);
     MentionInk {
-        agent: if p.dark { hex("#ecf58c") } else { hex("#596600") },
-        file: if p.dark { hex("#ff9ae2") } else { hex("#ed6dc8") },
+        agent: if p.dark {
+            hex("#ecf58c")
+        } else {
+            hex("#596600")
+        },
+        file: if p.dark {
+            hex("#ff9ae2")
+        } else {
+            hex("#ed6dc8")
+        },
         info: p.info,
     }
 }
@@ -66,7 +78,11 @@ pub fn mention_ink(p: &Pal) -> MentionInk {
 pub fn mention_style(p: &Pal, kind: MentionKind) -> PillStyle {
     let k = mention_ink(p);
     let tinted = |c: Color| PillStyle::new().bg(c.alpha(mention_tint(p.dark))).fg(c);
-    let neutral = |fg: Color| PillStyle::new().bg(p.text.alpha(mention_neutral(p.dark))).fg(fg);
+    let neutral = |fg: Color| {
+        PillStyle::new()
+            .bg(p.text.alpha(mention_neutral(p.dark)))
+            .fg(fg)
+    };
     match kind {
         MentionKind::Agent => tinted(k.agent),
         MentionKind::File => tinted(k.file),
@@ -102,21 +118,37 @@ pub type BubbleBadges = (
 /// badges, pressable links in text order (session badges when the host can open them, plus plain
 /// URLs matching `packages/session-ui/src/message/message-content.tsx` `CurrentHighlightedText`
 /// and `packages/session-ui/src/components/message-part.css:195-213`), and LTR path ranges.
-pub fn bubble_badges<S: TimelineHost>(s: &S, p: &Pal, id: &str, body: &str, ink: Color) -> BubbleBadges {
-    let title = |sid: &str| s.session_ref(sid).map(|r| r.title).filter(|t| !t.trim().is_empty()).or_else(|| s.session_title(sid));
+pub fn bubble_badges<S: TimelineHost>(
+    s: &S,
+    p: &Pal,
+    id: &str,
+    body: &str,
+    ink: Color,
+) -> BubbleBadges {
+    let title = |sid: &str| {
+        s.session_ref(sid)
+            .map(|r| r.title)
+            .filter(|t| !t.trim().is_empty())
+            .or_else(|| s.session_title(sid))
+    };
     let (text, marks) = bubble_marks(body, &mention::user_mentions(id), title);
     let mut links: Vec<(usize, rune::Link)> = marks
         .iter()
         .filter(|_| s.can_open_session())
         .filter_map(|m| {
             let sid = m.session.as_deref()?;
-            let link = rune::Link::new(m.range.clone(), session_link(sid)).role("button").help(session_tip(sid, m.title.as_deref()));
+            let link = rune::Link::new(m.range.clone(), session_link(sid))
+                .role("button")
+                .help(session_tip(sid, m.title.as_deref()));
             Some((m.range.start, link))
         })
         .collect();
     let mut spans = Vec::new();
     for r in crate::tools::plain::urls(&text) {
-        if marks.iter().any(|m| m.range.start < r.end && r.start < m.range.end) {
+        if marks
+            .iter()
+            .any(|m| m.range.start < r.end && r.start < m.range.end)
+        {
             continue;
         }
         let url = &text[r.clone()];
@@ -131,12 +163,23 @@ pub fn bubble_badges<S: TimelineHost>(s: &S, p: &Pal, id: &str, body: &str, ink:
     }
     links.sort_by_key(|(start, _)| *start);
     let links = links.into_iter().map(|(_, link)| link).collect();
-    let paths = marks.iter().filter(|m| matches!(m.kind, MentionKind::File | MentionKind::Directory)).map(|m| m.range.clone()).collect();
+    let paths = marks
+        .iter()
+        .filter(|m| matches!(m.kind, MentionKind::File | MentionKind::Directory))
+        .map(|m| m.range.clone())
+        .collect();
     let pills = marks
         .into_iter()
         .map(|m| {
             let style = mention_style(p, m.kind);
-            (m.range, if m.session.is_some() { style.icon(&SESSION) } else { style })
+            (
+                m.range,
+                if m.session.is_some() {
+                    style.icon(&SESSION)
+                } else {
+                    style
+                },
+            )
         })
         .collect();
     (text, pills, spans, links, paths)
@@ -156,9 +199,12 @@ fn one_line(s: &str) -> String {
     s.split_whitespace().collect::<Vec<_>>().join(" ")
 }
 
-
 fn tooltip(q: &Quote) -> String {
-    let text: String = if q.text.chars().count() > TOOLTIP { format!("{}…", q.text.chars().take(TOOLTIP).collect::<String>()) } else { q.text.clone() };
+    let text: String = if q.text.chars().count() > TOOLTIP {
+        format!("{}…", q.text.chars().take(TOOLTIP).collect::<String>())
+    } else {
+        q.text.clone()
+    };
     match q.comment() {
         Some(c) => format!("{c}\n\n{text}"),
         None => text,
@@ -181,7 +227,11 @@ pub fn comment_card(p: &Pal, c: &PromptComment, hint: bool, active: bool, wide: 
 fn note_card(p: &Pal, n: &opencode_kit::model::NoteComment, active: bool, wide: bool) -> El {
     let comment = n.comment.trim();
     let title_trimmed = n.title.as_deref().map(str::trim).filter(|t| !t.is_empty());
-    let subtitle_trimmed = n.subtitle.as_deref().map(str::trim).filter(|s| !s.is_empty());
+    let subtitle_trimmed = n
+        .subtitle
+        .as_deref()
+        .map(str::trim)
+        .filter(|s| !s.is_empty());
     let heading_raw = if comment.is_empty() {
         title_trimmed.unwrap_or(&n.label)
     } else {
@@ -196,7 +246,12 @@ fn note_card(p: &Pal, n: &opencode_kit::model::NoteComment, active: bool, wide: 
         Some("select-element") => &rune_theme_opencode::icons::SELECT_ELEMENT,
         _ => &rune_theme_opencode::icons::GLOBE,
     };
-    let title = text(one_line(heading_raw)).key("title").font(CARD_TITLE).color(p.text).truncate().w_full();
+    let title = text(one_line(heading_raw))
+        .key("title")
+        .font(CARD_TITLE)
+        .color(p.text)
+        .truncate()
+        .w_full();
     let subtitle = row()
         .key("subtitle")
         .w_full()
@@ -205,14 +260,24 @@ fn note_card(p: &Pal, n: &opencode_kit::model::NoteComment, active: bool, wide: 
         .center_y()
         .min_w(0.0)
         .child(icon(glyph, 12.0).color(p.muted))
-        .child(text(detail.to_owned()).font(CARD_SUBTITLE).color(p.muted).dir(rune::Direction::Ltr).truncate());
+        .child(
+            text(detail.to_owned())
+                .font(CARD_SUBTITLE)
+                .color(p.muted)
+                .dir(rune::Direction::Ltr)
+                .truncate(),
+        );
     let c = col()
         .key("card")
         .padding(8.0)
         .gap(6.0)
         .radius(6.0)
         .fill(if p.dark { p.hover } else { p.bg_base })
-        .box_shadow(Pal::ring_in(if active { p.q.border_strong } else { p.border }))
+        .box_shadow(Pal::ring_in(if active {
+            p.q.border_strong
+        } else {
+            p.border
+        }))
         .child(title)
         .child(subtitle);
     let c = if wide { c.w_full() } else { c.w(160.0) };
@@ -231,7 +296,10 @@ pub fn filename_truncated(path: &str, max: usize) -> String {
     if chars.len() <= max {
         return name.to_owned();
     }
-    let dot = name.rfind('.').filter(|&d| d > 0).map(|d| name[..d].chars().count());
+    let dot = name
+        .rfind('.')
+        .filter(|&d| d > 0)
+        .map(|d| name[..d].chars().count());
     let extension: String = dot.map_or_else(String::new, |d| chars[d..].iter().collect());
     let available = max as i64 - extension.chars().count() as i64 - 1;
     if available <= 0 {
@@ -241,7 +309,12 @@ pub fn filename_truncated(path: &str, max: usize) -> String {
 }
 
 fn file_card(p: &Pal, f: &FileComment, active: bool, wide: bool) -> El {
-    let title = text(one_line(&f.comment)).key("title").font(CARD_TITLE).color(p.text).truncate().w_full();
+    let title = text(one_line(&f.comment))
+        .key("title")
+        .font(CARD_TITLE)
+        .color(p.text)
+        .truncate()
+        .w_full();
     let subtitle = row()
         .key("subtitle")
         .w_full()
@@ -251,14 +324,27 @@ fn file_card(p: &Pal, f: &FileComment, active: bool, wide: bool) -> El {
         .center_y()
         .min_w(0.0)
         .child(icon(rune_theme_opencode::file_icons::file(&f.path), 12.0))
-        .child(text(format!("{}{}", filename_truncated(&f.path, 14), f.lines_label())).font(CARD_SUBTITLE).color(p.muted).truncate());
+        .child(
+            text(format!(
+                "{}{}",
+                filename_truncated(&f.path, 14),
+                f.lines_label()
+            ))
+            .font(CARD_SUBTITLE)
+            .color(p.muted)
+            .truncate(),
+        );
     let c = col()
         .key("card")
         .padding(8.0)
         .gap(6.0)
         .radius(6.0)
         .fill(if p.dark { p.hover } else { p.bg_base })
-        .box_shadow(Pal::ring_in(if active { p.q.border_strong } else { p.border }))
+        .box_shadow(Pal::ring_in(if active {
+            p.q.border_strong
+        } else {
+            p.border
+        }))
         .child(title)
         .child(subtitle);
     let c = if wide { c.w_full() } else { c.w(160.0) };
@@ -283,29 +369,55 @@ pub fn quote_card(p: &Pal, q: &Quote, hint: bool, active: bool, wide: bool) -> E
     // A quote from outside the timeline names its source (`comment-card.tsx:135-137`): the
     // source's icon in place of the quote glyph, and its label while there's no comment.
     let glyph: &Icon = source_glyph(q).unwrap_or(&OUTLINE_QUOTE);
-    let label = if comment.is_some() { quote } else { q.source_label().unwrap_or(opencode_i18n::t!("ui.commentCard.quote")).to_owned() };
+    let label = if comment.is_some() {
+        quote
+    } else {
+        q.source_label()
+            .unwrap_or(opencode_i18n::t!("ui.commentCard.quote"))
+            .to_owned()
+    };
     // The quoted text starts as it is, whatever its first letter: official's card draws it as
     // plain text (`packages/session-ui/src/message/attachment-card.css`,
     // `attachment-card-title`; `comment-card.tsx:54`), with nothing over its start.
-    let mut title = text(title).key("title").font(CARD_TITLE).color(p.text).truncate().w_full();
+    let mut title = text(title)
+        .key("title")
+        .font(CARD_TITLE)
+        .color(p.text)
+        .truncate()
+        .w_full();
     let tip = tooltip(q);
     if comment.is_none() {
         title = title.help_when_truncated(tip.clone());
     }
     // `attachment-card-subtitle` is 16 tall, as on a file's card.
     let line = |key: &str, glyph, label: String, color| {
-        row().key(key).w_full().h(16.0).gap(4.0).center_y().min_w(0.0)
+        row()
+            .key(key)
+            .w_full()
+            .h(16.0)
+            .gap(4.0)
+            .center_y()
+            .min_w(0.0)
             .child(icon(glyph, 12.0).color(color))
             .child(text(label).font(CARD_SUBTITLE).color(color).truncate())
     };
     let mut subtitle = el().key("subtitle").w_full().h(16.0);
     if hint {
-        let edit = if comment.is_some() { opencode_i18n::t!("ui.commentCard.editComment") } else { opencode_i18n::t!("ui.commentCard.addComment") };
+        let edit = if comment.is_some() {
+            opencode_i18n::t!("ui.commentCard.editComment")
+        } else {
+            opencode_i18n::t!("ui.commentCard.addComment")
+        };
         subtitle = if crate::style::hover_none() && comment.is_none() {
             subtitle.child(line("comment-line", &COMMENT, edit.to_owned(), p.text))
         } else {
-            subtitle.child(line("quote-line", glyph, label, p.muted).group_opacity(1.0, 0.0))
-                .child(line("comment-line", &COMMENT, edit.to_owned(), p.text).absolute(0.0, 0.0).group_opacity(0.0, 1.0))
+            subtitle
+                .child(line("quote-line", glyph, label, p.muted).group_opacity(1.0, 0.0))
+                .child(
+                    line("comment-line", &COMMENT, edit.to_owned(), p.text)
+                        .absolute(0.0, 0.0)
+                        .group_opacity(0.0, 1.0),
+                )
         };
     } else {
         subtitle = subtitle.child(line("quote-line", glyph, label, p.muted));
@@ -316,16 +428,30 @@ pub fn quote_card(p: &Pal, q: &Quote, hint: bool, active: bool, wide: bool) -> E
         .gap(6.0)
         .radius(6.0)
         .fill(if p.dark { p.hover } else { p.bg_base })
-        .box_shadow(Pal::ring_in(if active { p.q.border_strong } else { p.border }))
+        .box_shadow(Pal::ring_in(if active {
+            p.q.border_strong
+        } else {
+            p.border
+        }))
         .child(title)
         .child(subtitle);
     c = if wide { c.w_full() } else { c.w(160.0) };
-    if comment.is_some() && !active { c.help(tip) } else { c }
+    if comment.is_some() && !active {
+        c.help(tip)
+    } else {
+        c
+    }
 }
 
 /// A sent prompt's comment cards (`UserMessageComments`), when it has any; under its words. Where
 /// the host shows quotes inline (`TimelineHost::inline_quotes`), those instead.
-pub fn quotes_on_message<S: TimelineHost>(s: &S, p: &Pal, id: &str, body: &str, pending: bool) -> Option<El> {
+pub fn quotes_on_message<S: TimelineHost>(
+    s: &S,
+    p: &Pal,
+    id: &str,
+    body: &str,
+    pending: bool,
+) -> Option<El> {
     if s.inline_quotes() {
         return crate::user_quotes::view(s, p, id, pending);
     }
@@ -335,9 +461,17 @@ pub fn quotes_on_message<S: TimelineHost>(s: &S, p: &Pal, id: &str, body: &str, 
     }
     let bounded = !body.trim().is_empty();
     let open = !bounded || s.quote_more_open(id) || quotes.len() <= BOUNDED;
-    let shown = if open { &quotes[..] } else { &quotes[..BOUNDED] };
+    let shown = if open {
+        &quotes[..]
+    } else {
+        &quotes[..BOUNDED]
+    };
     let mut c = col().key("quotes").w_full().gap(8.0);
-    c = if bounded { c.max_w(318.0).mt(8.0) } else { c.max_w(320.0) };
+    c = if bounded {
+        c.max_w(318.0).mt(8.0)
+    } else {
+        c.max_w(320.0)
+    };
     for (i, q) in shown.iter().enumerate() {
         c = c.child(comment_card(p, q, false, false, true).key(format!("quote-{i}")));
     }
@@ -359,7 +493,11 @@ pub fn quotes_on_message<S: TimelineHost>(s: &S, p: &Pal, id: &str, body: &str, 
                     tx.instant();
                     s.open_quote_more(id.clone());
                 })
-                .child(text(opencode_i18n::t!("ui.common.showMore")).font(BUTTON).color(p.muted)),
+                .child(
+                    text(opencode_i18n::t!("ui.common.showMore"))
+                        .font(BUTTON)
+                        .color(p.muted),
+                ),
         );
     }
     Some(c)

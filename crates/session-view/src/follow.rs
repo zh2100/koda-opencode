@@ -22,9 +22,14 @@
 pub enum Follow {
     #[default]
     Following,
-    Detached { far: bool },
+    Detached {
+        far: bool,
+    },
     /// `key`: the element held where it shows.
-    Anchored { key: String, far: bool },
+    Anchored {
+        key: String,
+        far: bool,
+    },
 }
 
 #[derive(Clone, Copy, Debug)]
@@ -35,7 +40,11 @@ pub enum Event<'a> {
     Far(bool),
     /// A disclosure opens (`opening`) or shuts: `row`, the opened row, and `header`, the
     /// pressed header.
-    Disclosure { opening: bool, row: &'a str, header: &'a str },
+    Disclosure {
+        opening: bool,
+        row: &'a str,
+        header: &'a str,
+    },
 }
 
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -51,7 +60,10 @@ impl Follow {
 
     /// Whether Jump to latest shows.
     pub fn far(&self) -> bool {
-        matches!(self, Follow::Detached { far: true } | Follow::Anchored { far: true, .. })
+        matches!(
+            self,
+            Follow::Detached { far: true } | Follow::Anchored { far: true, .. }
+        )
     }
 }
 
@@ -78,9 +90,22 @@ pub fn step(state: Follow, event: Event) -> (Follow, Option<Effect>) {
         (Follow::Detached { .. }, Event::Far(far)) => (Follow::Detached { far }, None),
         (Follow::Anchored { key, .. }, Event::Far(far)) => (Follow::Anchored { key, far }, None),
         (Follow::Following, Event::Disclosure { .. }) => (Follow::Following, None),
-        (state, Event::Disclosure { opening, row, header }) => {
+        (
+            state,
+            Event::Disclosure {
+                opening,
+                row,
+                header,
+            },
+        ) => {
             let key = if opening { row } else { header }.to_owned();
-            (Follow::Anchored { key: key.clone(), far: state.far() }, Some(Effect::Keep(key)))
+            (
+                Follow::Anchored {
+                    key: key.clone(),
+                    far: state.far(),
+                },
+                Some(Effect::Keep(key)),
+            )
         }
     }
 }

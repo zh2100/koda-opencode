@@ -3,13 +3,10 @@
 //! (Terminal shell, from the server's shells, written to its global config); with more, one card
 //! per server ([`inventory`]), with each reachable server's Terminal shell picker moved into a
 //! submenu of its `...` row menu (`anomalyco/opencode#63539`).
-
 pub mod inventory;
 pub mod switcher;
 pub mod unavailable;
-
 use std::collections::HashMap;
-
 use opencode_i18n::t;
 use opencode_kit::servers::ServerKey;
 use opencode_servers::ServerConn;
@@ -22,28 +19,23 @@ use rune::{Align, El, Tx, col, el, icon, row, rule, text};
 use rune_kit::ButtonVariant;
 use rune_theme_opencode::icons as ic;
 use serde_json::Value;
-
 use super::{ghost_menu_button, header_with, page_with};
 use crate::host::{HttpServer, SettingsHost};
 use crate::jobs::{SettingsJob, SettingsRequest};
 use crate::{list, setting};
 use inventory::{Kind, Server};
-
 const META: rune::TextStyle = rune::TextStyle::new(11.0, 440.0).lh(11.0);
-
 /// What the page read: each server's shells and its global config's choice.
 #[derive(Default)]
 pub struct State {
     pub shells: HashMap<ServerKey, Shells>,
 }
-
 /// One server's shells (`ConfigShellOption`: path, name, acceptable) and its configured one.
 #[derive(Clone, Debug, Default)]
 pub struct Shells {
     pub list: Vec<(String, String, bool)>,
     pub current: String,
 }
-
 /// Settings' own server (`SettingsSurface.server`): the one its per-server pages show, which
 /// the switcher changes inside Settings alone, and the Retry of the page shown while it can't be
 /// reached with its timer.
@@ -52,7 +44,6 @@ pub struct Scope {
     pub retry: opencode_servers::settings::Retry,
     pub wait: unavailable::Wait,
 }
-
 impl Default for Scope {
     fn default() -> Scope {
         Scope {
@@ -62,12 +53,10 @@ impl Default for Scope {
         }
     }
 }
-
 /// How many servers Settings lists.
 pub fn count(s: &dyn SettingsHost) -> usize {
     inventory::list(s).len()
 }
-
 /// Reads each reachable server's shells and config.
 pub fn load(s: &mut dyn SettingsHost) {
     let keys: Vec<ServerKey> = inventory::list(s)
@@ -82,7 +71,6 @@ pub fn load(s: &mut dyn SettingsHost) {
         });
     }
 }
-
 /// The shell the global config sets: the last document's before the first folder's.
 pub fn global_shell(entries: &[Value]) -> String {
     let end = entries
@@ -97,7 +85,6 @@ pub fn global_shell(entries: &[Value]) -> String {
         .unwrap_or_default()
         .to_owned()
 }
-
 /// `createShellOptions`: Auto first, then each shell by its name (its path where two share one),
 /// "(terminal only)" after one the agent can't use, and the configured one when unlisted.
 fn options(st: &Shells) -> Vec<(String, String)> {
@@ -134,7 +121,6 @@ fn options(st: &Shells) -> Vec<(String, String)> {
     }
     out
 }
-
 /// Sets server `key`'s shell in its global config; the choice goes back if the write fails.
 fn set_shell(s: &mut dyn SettingsHost, key: &ServerKey, value: &str) {
     let st = s
@@ -153,12 +139,10 @@ fn set_shell(s: &mut dyn SettingsHost, key: &ServerKey, value: &str) {
         },
     });
 }
-
 /// Desktop's `ServerHealthIndicator` drawn for `health`.
 pub fn status_indicator(p: &Pal, health: Option<&Health>) -> El {
     status_mark(p, indicator(health))
 }
-
 /// The health mark itself: 6 wide and 14 tall, or 16 for incompatible warning.
 pub fn status_mark(p: &Pal, ind: Indicator) -> El {
     let dot = |color| el().size(6.0, 6.0).my(3.5).radius(3.0).fill(color);
@@ -176,7 +160,6 @@ pub fn status_mark(p: &Pal, ind: Indicator) -> El {
         Indicator::Incompatible => icon(&ic::WARNING, 16.0).color(p.v1_icon_warning),
     }
 }
-
 fn handle_add_pick(s: &mut dyn SettingsHost, picked: Option<&str>, tx: &mut Tx) {
     match picked {
         Some("add") => s.open_server_dialog(None, tx),
@@ -184,7 +167,6 @@ fn handle_add_pick(s: &mut dyn SettingsHost, picked: Option<&str>, tx: &mut Tx) 
         None => {}
     }
 }
-
 pub fn view<H: SettingsHost + PopupHost + 'static>(s: &H, p: &Pal) -> El {
     let servers = inventory::list(s);
     let open = s.popup().open_at("settings-add-server");
@@ -278,7 +260,6 @@ pub fn view<H: SettingsHost + PopupHost + 'static>(s: &H, p: &Pal) -> El {
         true,
     )
 }
-
 fn shell_row<H: SettingsHost + PopupHost + 'static>(
     s: &H,
     p: &Pal,
@@ -319,7 +300,6 @@ fn shell_row<H: SettingsHost + PopupHost + 'static>(
         )],
     )
 }
-
 fn select_for<H: SettingsHost + PopupHost + 'static>(
     s: &H,
     p: &Pal,
@@ -352,7 +332,6 @@ fn select_for<H: SettingsHost + PopupHost + 'static>(
             });
         })
 }
-
 fn card(p: &Pal, rows: Vec<El>) -> El {
     let n = rows.len();
     rows.into_iter().enumerate().fold(
@@ -374,7 +353,6 @@ fn card(p: &Pal, rows: Vec<El>) -> El {
         },
     )
 }
-
 fn hidden_badge(p: &Pal) -> El {
     // `packages/app/src/settings/servers/servers.tsx:140-143` (`opencode#67520`):
     // `rounded-[3px] border border-v2-border-border-base px-1 py-0.5 text-[9px] leading-none text-v2-text-text-muted`.
@@ -390,7 +368,6 @@ fn hidden_badge(p: &Pal) -> El {
                 .color(p.muted),
         )
 }
-
 fn connection_row<H: SettingsHost + PopupHost + 'static>(
     s: &H,
     p: &Pal,
@@ -434,7 +411,6 @@ fn connection_row<H: SettingsHost + PopupHost + 'static>(
         Kind::Own { .. } => own_row::<H>(s, p, server, shell_key, hidden),
     }
 }
-
 /// Radio-style Terminal shell submenu (`packages/app/src/servers/registry/row-menu.tsx` `ShellSubmenu`).
 fn shell_submenu(opts: &[(String, String)], current: &str) -> Menu {
     let items = opts.iter().enumerate().map(|(i, (val, label))| {
@@ -445,7 +421,6 @@ fn shell_submenu(opts: &[(String, String)], current: &str) -> Menu {
         .items(items)
         .hug()
 }
-
 fn handle_shell_pick(
     s: &mut dyn SettingsHost,
     picked: &str,
@@ -465,7 +440,6 @@ fn handle_shell_pick(
     }
     true
 }
-
 fn handle_own_menu_pick(
     s: &mut dyn SettingsHost,
     server_key: &ServerKey,
@@ -488,7 +462,6 @@ fn handle_own_menu_pick(
         _ => {}
     }
 }
-
 fn build_own_menu(
     s: &dyn SettingsHost,
     server_key: &ServerKey,
@@ -530,7 +503,6 @@ fn build_own_menu(
     };
     (menu, opts)
 }
-
 fn own_row<H: SettingsHost + PopupHost + 'static>(
     s: &H,
     p: &Pal,
@@ -624,7 +596,6 @@ fn own_row<H: SettingsHost + PopupHost + 'static>(
         })
         .child(dots)
 }
-
 fn build_http_menu(
     s: &dyn SettingsHost,
     server_key: &ServerKey,
@@ -670,7 +641,6 @@ fn build_http_menu(
     };
     (menu, opts)
 }
-
 fn handle_http_menu_pick(
     s: &mut dyn SettingsHost,
     server_key: &ServerKey,
@@ -699,11 +669,9 @@ fn handle_http_menu_pick(
         _ => {}
     }
 }
-
 fn open_edit_http(s: &mut dyn SettingsHost, url: &str, tx: &mut Tx) {
     s.open_server_dialog(Some(url), tx);
 }
-
 /// A server added by address (`ServerConnectionRow`'s own row), inside its card's padding.
 #[allow(deprecated)]
 pub fn http_row<H: SettingsHost + PopupHost + 'static>(
@@ -713,7 +681,6 @@ pub fn http_row<H: SettingsHost + PopupHost + 'static>(
 ) -> El {
     http_row_with::<H>(p, server, health, None, false, false)
 }
-
 #[allow(deprecated)]
 fn http_row_with<H: SettingsHost + PopupHost + 'static>(
     p: &Pal,
@@ -813,7 +780,6 @@ fn http_row_with<H: SettingsHost + PopupHost + 'static>(
         })
         .child(row().gap(8.0).center_y().children(authenticate).child(dots))
 }
-
 /// Desktop's `SettingsServerSwitcher` on a per-server page's header ([`switcher::view`]).
 pub fn switcher<H: SettingsHost + PopupHost + 'static>(s: &H, p: &Pal) -> Option<El> {
     switcher::view(s, p)

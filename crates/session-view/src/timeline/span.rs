@@ -35,7 +35,13 @@ impl SpanOut {
         for chunk in self.chunks {
             out.extend(chunk.iter().cloned().map(|mut r| {
                 match &mut r.content {
-                    RowContent::Turn { start, end, live, shimmers, .. } => {
+                    RowContent::Turn {
+                        start,
+                        end,
+                        live,
+                        shimmers,
+                        ..
+                    } => {
                         if let Ok(i) = turns.binary_search_by_key(start, |m| m.start) {
                             *end = turns[i].end;
                             *live = turns[i].live;
@@ -57,7 +63,11 @@ impl SpanOut {
 
     pub fn shift_by(&mut self, by: usize) {
         for chunk in &mut self.chunks {
-            *chunk = chunk.iter().map(|r| super::projection::shifted(r, by)).collect::<Vec<_>>().into();
+            *chunk = chunk
+                .iter()
+                .map(|r| super::projection::shifted(r, by))
+                .collect::<Vec<_>>()
+                .into();
         }
         for tm in &mut self.turns {
             tm.start += by;
@@ -131,7 +141,9 @@ impl SpanBuilder {
     fn tail_at(&self, t: &Transcript, first: usize) -> usize {
         let spacer = |r: &RowSpec| match &r.content {
             RowContent::TurnDiff { .. } | RowContent::Compaction { .. } => true,
-            RowContent::Notice { message, .. } => matches!(&t.messages[*message], Message::Notice(n) if crate::turn_errors::is_divider(n)),
+            RowContent::Notice { message, .. } => {
+                matches!(&t.messages[*message], Message::Notice(n) if crate::turn_errors::is_divider(n))
+            }
             _ => false,
         };
         let min_p = first.saturating_sub(self.chunks_rows);
@@ -158,7 +170,10 @@ impl SpanBuilder {
 
     fn finish(mut self, t: &Transcript) -> SpanOut {
         self.flush_pending(t);
-        SpanOut { chunks: self.chunks, turns: self.turns }
+        SpanOut {
+            chunks: self.chunks,
+            turns: self.turns,
+        }
     }
 }
 
@@ -185,7 +200,9 @@ impl<'a> TurnBuild<'a> {
 
     fn prefix_range(&self) -> Range<usize> {
         match self {
-            Self::Assistant { start, prefix_end, .. } => *start..*prefix_end,
+            Self::Assistant {
+                start, prefix_end, ..
+            } => *start..*prefix_end,
             Self::Idle | Self::Shell { .. } => 0..0,
         }
     }
@@ -200,7 +217,11 @@ impl<'a> TurnBuild<'a> {
     fn push(&mut self, start_if_idle: usize, entry: Entry<'a>) {
         match self {
             Self::Idle => {
-                *self = Self::Assistant { start: start_if_idle, prefix_end: start_if_idle, steps: vec![entry] };
+                *self = Self::Assistant {
+                    start: start_if_idle,
+                    prefix_end: start_if_idle,
+                    steps: vec![entry],
+                };
             }
             Self::Shell { steps, .. } | Self::Assistant { steps, .. } => steps.push(entry),
         }
@@ -228,10 +249,40 @@ impl<'a> TurnBuild<'a> {
         match std::mem::take(self) {
             Self::Idle => {}
             Self::Shell { start, steps } => {
-                turn_cache::rows(s, t, out, &steps, start, start, end, live, detail, script_diffs, flatten_cm, turn_diffs);
+                turn_cache::rows(
+                    s,
+                    t,
+                    out,
+                    &steps,
+                    start,
+                    start,
+                    end,
+                    live,
+                    detail,
+                    script_diffs,
+                    flatten_cm,
+                    turn_diffs,
+                );
             }
-            Self::Assistant { start, prefix_end, steps } => {
-                turn_cache::rows(s, t, out, &steps, prefix_end, start, end, live, detail, script_diffs, flatten_cm, turn_diffs);
+            Self::Assistant {
+                start,
+                prefix_end,
+                steps,
+            } => {
+                turn_cache::rows(
+                    s,
+                    t,
+                    out,
+                    &steps,
+                    prefix_end,
+                    start,
+                    end,
+                    live,
+                    detail,
+                    script_diffs,
+                    flatten_cm,
+                    turn_diffs,
+                );
             }
         }
     }
@@ -254,11 +305,41 @@ impl<'a> TurnBuild<'a> {
             Self::Idle => {}
             Self::Shell { start, mut steps } => {
                 steps.extend(extra);
-                turn_cache::rows(s, t, out, &steps, start, start, end, live, detail, script_diffs, flatten_cm, turn_diffs);
+                turn_cache::rows(
+                    s,
+                    t,
+                    out,
+                    &steps,
+                    start,
+                    start,
+                    end,
+                    live,
+                    detail,
+                    script_diffs,
+                    flatten_cm,
+                    turn_diffs,
+                );
             }
-            Self::Assistant { start, prefix_end, mut steps } => {
+            Self::Assistant {
+                start,
+                prefix_end,
+                mut steps,
+            } => {
                 steps.extend(extra);
-                turn_cache::rows(s, t, out, &steps, prefix_end, start, end, live, detail, script_diffs, flatten_cm, turn_diffs);
+                turn_cache::rows(
+                    s,
+                    t,
+                    out,
+                    &steps,
+                    prefix_end,
+                    start,
+                    end,
+                    live,
+                    detail,
+                    script_diffs,
+                    flatten_cm,
+                    turn_diffs,
+                );
             }
         }
     }
@@ -295,17 +376,41 @@ impl<'a> Inputs<'a> {
         // A later prompt or shell note owns the tail; the previous reply already has its settled
         // footer (`packages/session-ui/src/timeline-next/projection.ts`, per-turn `turnRows`).
         // Notices, compaction and Changed files do not start a new turn.
-        let last_turn = t.messages[..shown].iter().rposition(|m| matches!(m, Message::Assistant(_) | Message::User { .. } | Message::Note { .. }));
+        let last_turn = t.messages[..shown].iter().rposition(|m| {
+            matches!(
+                m,
+                Message::Assistant(_) | Message::User { .. } | Message::Note { .. }
+            )
+        });
         let last_assistant = last_turn.filter(|&i| matches!(t.messages[i], Message::Assistant(_)));
         // A steer the transcript already has is a prompt, not Pending, however late the inbox
         // learns it was delivered: it shows once, under its key, as the turn it starts runs.
-        let delivered = |id: &str| t.messages[..shown].iter().rev().take(DELIVERED).any(|m| matches!(m, Message::User { id: u, .. } if u == id));
-        let pending = if revert.is_some() { Vec::new() } else { s.inbox_for(&t.session).map(|i| i.steering().filter(|i| !delivered(&i.id)).collect()).unwrap_or_default() };
+        let delivered = |id: &str| {
+            t.messages[..shown]
+                .iter()
+                .rev()
+                .take(DELIVERED)
+                .any(|m| matches!(m, Message::User { id: u, .. } if u == id))
+        };
+        let pending = if revert.is_some() {
+            Vec::new()
+        } else {
+            s.inbox_for(&t.session)
+                .map(|i| i.steering().filter(|i| !delivered(&i.id)).collect())
+                .unwrap_or_default()
+        };
         // Working, or a compaction waiting to start, sits between the last prompt and the steers.
-        let queued = if revert.is_none() { s.queued_compaction(&t.session) } else { None };
+        let queued = if revert.is_none() {
+            s.queued_compaction(&t.session)
+        } else {
+            None
+        };
         // A new session's first prompt has no reply above it yet, and Working (or Interrupted if
         // stopped before the first reply arrives) shows under it all the same.
-        let actions = last_assistant.or_else(|| ((busy || stopped) && revert.is_none() && shown > 0).then(|| last_turn.unwrap_or(shown - 1)));
+        let actions = last_assistant.or_else(|| {
+            ((busy || stopped) && revert.is_none() && shown > 0)
+                .then(|| last_turn.unwrap_or(shown - 1))
+        });
         Inputs {
             busy,
             stopped,
@@ -333,7 +438,15 @@ const DELIVERED: usize = 400;
 /// which the turn before it would claim.
 pub(super) fn boundary(messages: &[Message], c: usize) -> bool {
     let default_detail = Detail::default();
-    let job = |m: Option<&Message>| matches!(m, Some(Message::Notice(model::Notice { kind: model::NoticeKind::Job { .. }, .. })));
+    let job = |m: Option<&Message>| {
+        matches!(
+            m,
+            Some(Message::Notice(model::Notice {
+                kind: model::NoticeKind::Job { .. },
+                ..
+            }))
+        )
+    };
     c > 0
         && matches!(messages.get(c), Some(Message::User { .. }))
         && !matches!(messages[c - 1], Message::User { .. })
@@ -345,17 +458,26 @@ pub(super) fn boundary(messages: &[Message], c: usize) -> bool {
 /// ended, and the files its steps changed since.
 pub(super) fn run_at(messages: &[Message], c: usize) -> Option<(String, BTreeSet<String>)> {
     let first = run_start(messages, c)?;
-    let Message::User { id, .. } = &messages[first] else { return None };
-    let files = messages[first..c].iter().filter_map(|m| match m {
-        Message::Assistant(a) => Some(a.changed.iter().cloned()),
-        _ => None,
-    }).flatten().collect();
+    let Message::User { id, .. } = &messages[first] else {
+        return None;
+    };
+    let files = messages[first..c]
+        .iter()
+        .filter_map(|m| match m {
+            Message::Assistant(a) => Some(a.changed.iter().cloned()),
+            _ => None,
+        })
+        .flatten()
+        .collect();
     Some((id.clone(), files))
 }
 
 /// Where the run under way at message `c` started: its first prompt since the last run ended.
 fn run_start(messages: &[Message], c: usize) -> Option<usize> {
-    let from = messages[..c].iter().rposition(|m| matches!(m, Message::Notice(n) if n.kind == model::NoticeKind::Idle)).map_or(0, |i| i + 1);
+    let from = messages[..c]
+        .iter()
+        .rposition(|m| matches!(m, Message::Notice(n) if n.kind == model::NoticeKind::Idle))
+        .map_or(0, |i| i + 1);
     (from..c).find(|&i| matches!(messages[i], Message::User { .. }))
 }
 
@@ -363,8 +485,13 @@ fn run_start(messages: &[Message], c: usize) -> Option<usize> {
 /// `turn` belongs to, so a steer delivered mid-run (a new turn, the same run) keeps Working
 /// fading on its tracks, while a new run lands at once. A shell command's turn is its own.
 fn run_key(messages: &[Message], turn: &str) -> String {
-    let at = messages.iter().rposition(|m| matches!(m, Message::User { id, .. } if id == turn));
-    match at.and_then(|at| run_start(messages, at + 1)).map(|i| &messages[i]) {
+    let at = messages
+        .iter()
+        .rposition(|m| matches!(m, Message::User { id, .. } if id == turn));
+    match at
+        .and_then(|at| run_start(messages, at + 1))
+        .map(|i| &messages[i])
+    {
         Some(Message::User { id, .. }) => id.clone(),
         _ => turn.to_owned(),
     }
@@ -384,7 +511,13 @@ struct Open {
 /// The rows of messages `range` of `t`, spaced among themselves. A span that isn't the `last`
 /// ends where the next starts ([`boundary`]): the turn before it ends there, and what follows the
 /// transcript's end (the run's tail, the waiting steers) is the last span's.
-pub(super) fn project<S: TimelineHost>(s: &S, t: &Transcript, inp: &Inputs, range: Range<usize>, last: bool) -> SpanOut {
+pub(super) fn project<S: TimelineHost>(
+    s: &S,
+    t: &Transcript,
+    inp: &Inputs,
+    range: Range<usize>,
+    last: bool,
+) -> SpanOut {
     let mut out = SpanBuilder::new();
     let shown = inp.shown;
     let messages = &t.messages[..shown];
@@ -396,24 +529,47 @@ pub(super) fn project<S: TimelineHost>(s: &S, t: &Transcript, inp: &Inputs, rang
     let base = range.start > 0;
     let older = inp.older || base;
     let viewport = crate::fold::viewport(s, &t.session);
-    let fold = |_: &str| crate::fold::Fold { viewport, past: false };
+    let fold = |_: &str| crate::fold::Fold {
+        viewport,
+        past: false,
+    };
     let mut turn_build = TurnBuild::Idle;
     // The run under way (`execution`): its first prompt and the files its steps changed.
-    let mut run = if base { run_at(messages, range.start) } else { None };
+    let mut run = if base {
+        run_at(messages, range.start)
+    } else {
+        None
+    };
     let mut open = Open {
-        turn: messages.get(range.start).map_or_else(String::new, |m| m.id().to_owned()),
+        turn: messages
+            .get(range.start)
+            .map_or_else(String::new, |m| m.id().to_owned()),
         first: 0,
         reply: None,
         last_step: None,
         aborted: false,
     };
-    let mut at = messages[range.clone()].iter().enumerate().map(|(i, m)| (range.start + i, m)).peekable();
+    let mut at = messages[range.clone()]
+        .iter()
+        .enumerate()
+        .map(|(i, m)| (range.start + i, m))
+        .peekable();
     while let Some((mi, m)) = at.next() {
         match m {
             Message::Assistant(a) => {
                 // A reply doesn't join a shell command's turn.
                 if matches!(turn_build, TurnBuild::Shell { .. }) {
-                    turn_build.flush(s, t, &mut out, mi, false, detail, script_diffs, flatten_cm, turn_diffs);
+                    turn_build.flush(
+                        s,
+                        t,
+                        &mut out,
+                        mi,
+                        false,
+                        detail,
+                        script_diffs,
+                        flatten_cm,
+                        turn_diffs,
+                    );
                 }
                 if matches!(turn_build, TurnBuild::Idle)
                     && let Some(hit) = turn_cache::prefix(
@@ -435,7 +591,11 @@ pub(super) fn project<S: TimelineHost>(s: &S, t: &Transcript, inp: &Inputs, rang
                         open.reply = Some(lr);
                     }
                     open.aborted = hit.aborted;
-                    turn_build = TurnBuild::Assistant { start: mi, prefix_end: hit.cursor, steps: Vec::new() };
+                    turn_build = TurnBuild::Assistant {
+                        start: mi,
+                        prefix_end: hit.cursor,
+                        steps: Vec::new(),
+                    };
                     let skip = hit.cursor - mi - 1;
                     if skip > 0 {
                         let _ = at.nth(skip - 1);
@@ -456,79 +616,260 @@ pub(super) fn project<S: TimelineHost>(s: &S, t: &Transcript, inp: &Inputs, rang
                 // Interrupted divider: the user stopped the turn, so the timeline confirms it
                 // whatever the setting (`timeline-next/projection.ts`'s `turnRows`).
                 if step_aborted && matches!(messages.get(mi + 1), Some(Message::Assistant(_))) {
-                    turn_build.flush(s, t, &mut out, mi + 1, false, detail, script_diffs, flatten_cm, turn_diffs);
-                    out.push(RowSpec { key: format!("d-{}", a.id), content: RowContent::TurnDivider(Run::default()), streaming: false, under: 0.0, divider: None });
+                    turn_build.flush(
+                        s,
+                        t,
+                        &mut out,
+                        mi + 1,
+                        false,
+                        detail,
+                        script_diffs,
+                        flatten_cm,
+                        turn_diffs,
+                    );
+                    out.push(RowSpec {
+                        key: format!("d-{}", a.id),
+                        content: RowContent::TurnDivider(Run::default()),
+                        streaming: false,
+                        under: 0.0,
+                        divider: None,
+                    });
                     open.reply = None;
                     open.aborted = false;
                 }
             }
             // A run ends: with Changed files on, the files it changed list after its work.
-            Message::Notice(n) if n.kind == model::NoticeKind::Idle => match run.take().filter(|r| turn_diffs && !r.1.is_empty()) {
-                Some((from, files)) => {
-                    turn_build.flush(s, t, &mut out, mi, false, detail, script_diffs, flatten_cm, turn_diffs);
-                    out.push(RowSpec { key: format!("td-{}", n.id), content: RowContent::TurnDiff { idle: mi, from, files: files.into_iter().collect(), pt: 16.0 }, streaming: false, under: 0.0, divider: None });
+            Message::Notice(n) if n.kind == model::NoticeKind::Idle => {
+                match run.take().filter(|r| turn_diffs && !r.1.is_empty()) {
+                    Some((from, files)) => {
+                        turn_build.flush(
+                            s,
+                            t,
+                            &mut out,
+                            mi,
+                            false,
+                            detail,
+                            script_diffs,
+                            flatten_cm,
+                            turn_diffs,
+                        );
+                        out.push(RowSpec {
+                            key: format!("td-{}", n.id),
+                            content: RowContent::TurnDiff {
+                                idle: mi,
+                                from,
+                                files: files.into_iter().collect(),
+                                pt: 16.0,
+                            },
+                            streaming: false,
+                            under: 0.0,
+                            divider: None,
+                        });
+                    }
+                    None => turn_build.push_if_open(Entry::Idle),
                 }
-                None => turn_build.push_if_open(Entry::Idle),
-            },
-            Message::Notice(n) if turn_build.is_open() || crate::detail::notice_folds(n, detail) => {
+            }
+            Message::Notice(n)
+                if turn_build.is_open() || crate::detail::notice_folds(n, detail) =>
+            {
                 match notice_placement(n, detail) {
                     _ if crate::detail::notice_folds(n, detail) => {
                         turn_build.push(mi, Entry::Notice(n));
                     }
                     Placement::Hidden => turn_build.push_if_open(Entry::Skip),
                     _ => {
-                        turn_build.flush(s, t, &mut out, mi, false, detail, script_diffs, flatten_cm, turn_diffs);
-                        out.push(RowSpec { key: format!("n-{}", n.id), content: RowContent::Notice { message: mi, alongside: None, from: None, run: Run::default(), pt: rhythm::NOTICE_PT }, streaming: false, under: 0.0, divider: None });
+                        turn_build.flush(
+                            s,
+                            t,
+                            &mut out,
+                            mi,
+                            false,
+                            detail,
+                            script_diffs,
+                            flatten_cm,
+                            turn_diffs,
+                        );
+                        out.push(RowSpec {
+                            key: format!("n-{}", n.id),
+                            content: RowContent::Notice {
+                                message: mi,
+                                alongside: None,
+                                from: None,
+                                run: Run::default(),
+                                pt: rhythm::NOTICE_PT,
+                            },
+                            streaming: false,
+                            under: 0.0,
+                            divider: None,
+                        });
                     }
                 }
             }
             Message::Notice(n) => {
                 if notice_placement(n, detail) == Placement::Separate {
-                    out.push(RowSpec { key: format!("n-{}", n.id), content: RowContent::Notice { message: mi, alongside: None, from: None, run: Run::default(), pt: rhythm::NOTICE_PT }, streaming: false, under: 0.0, divider: None });
+                    out.push(RowSpec {
+                        key: format!("n-{}", n.id),
+                        content: RowContent::Notice {
+                            message: mi,
+                            alongside: None,
+                            from: None,
+                            run: Run::default(),
+                            pt: rhythm::NOTICE_PT,
+                        },
+                        streaming: false,
+                        under: 0.0,
+                        divider: None,
+                    });
                 }
             }
             Message::User { id, .. } => {
                 run.get_or_insert_with(|| (id.clone(), Default::default()));
-                let end = delivery::end(turn_build.prefix_range(), turn_build.steps(), messages, mi, detail);
-                let extra = if turn_build.is_open() { entries(&messages[mi..end], detail) } else { Vec::new() };
-                turn_build.flush_extended(s, t, &mut out, extra, end, false, detail, script_diffs, flatten_cm, turn_diffs);
+                let end = delivery::end(
+                    turn_build.prefix_range(),
+                    turn_build.steps(),
+                    messages,
+                    mi,
+                    detail,
+                );
+                let extra = if turn_build.is_open() {
+                    entries(&messages[mi..end], detail)
+                } else {
+                    Vec::new()
+                };
+                turn_build.flush_extended(
+                    s,
+                    t,
+                    &mut out,
+                    extra,
+                    end,
+                    false,
+                    detail,
+                    script_diffs,
+                    flatten_cm,
+                    turn_diffs,
+                );
                 seal(s, t, &mut out, &open);
                 let has_prior = out.has_prior();
-                delivery::rows(&mut out.pending, has_prior, messages, mi..end, older, detail, &fold, inp.pending.first().copied().filter(|_| !inp.runs_off));
+                delivery::rows(
+                    &mut out.pending,
+                    has_prior,
+                    messages,
+                    mi..end,
+                    older,
+                    detail,
+                    &fold,
+                    inp.pending.first().copied().filter(|_| !inp.runs_off),
+                );
                 // The turn is its last prompt's: a steer joining a run of prompts opens its own.
                 let turn = messages[mi..end].iter().rev().find_map(|m| match m {
                     Message::User { id, .. } => Some(id.clone()),
                     _ => None,
                 });
-                open = Open { turn: turn.unwrap_or_else(|| id.clone()), first: out.len(), reply: None, last_step: None, aborted: false };
+                open = Open {
+                    turn: turn.unwrap_or_else(|| id.clone()),
+                    first: out.len(),
+                    reply: None,
+                    last_step: None,
+                    aborted: false,
+                };
                 while at.next_if(|(i, _)| *i < end).is_some() {}
             }
             Message::Note { id, step, .. } => {
-                turn_build.flush(s, t, &mut out, mi, false, detail, script_diffs, flatten_cm, turn_diffs);
+                turn_build.flush(
+                    s,
+                    t,
+                    &mut out,
+                    mi,
+                    false,
+                    detail,
+                    script_diffs,
+                    flatten_cm,
+                    turn_diffs,
+                );
                 seal(s, t, &mut out, &open);
-                open = Open { turn: id.clone(), first: out.len(), reply: None, last_step: None, aborted: false };
+                open = Open {
+                    turn: id.clone(),
+                    first: out.len(),
+                    reply: None,
+                    last_step: None,
+                    aborted: false,
+                };
                 let gap = if out.is_empty() && !base { 8.0 } else { 16.0 };
                 out.shell_gaps.push((out.pending.len(), mi, gap));
-                turn_build = TurnBuild::Shell { start: mi, steps: vec![Entry::Step(step)] };
+                turn_build = TurnBuild::Shell {
+                    start: mi,
+                    steps: vec![Entry::Step(step)],
+                };
             }
             Message::Compaction(c) => {
-                turn_build.flush(s, t, &mut out, mi, false, detail, script_diffs, flatten_cm, turn_diffs);
+                turn_build.flush(
+                    s,
+                    t,
+                    &mut out,
+                    mi,
+                    false,
+                    detail,
+                    script_diffs,
+                    flatten_cm,
+                    turn_diffs,
+                );
                 for piece in crate::compaction::pieces(c) {
-                    out.push(RowSpec { key: piece.key(&c.id), content: RowContent::Compaction { message: mi, piece, run: Run::default() }, streaming: false, under: 0.0, divider: None });
+                    out.push(RowSpec {
+                        key: piece.key(&c.id),
+                        content: RowContent::Compaction {
+                            message: mi,
+                            piece,
+                            run: Run::default(),
+                        },
+                        streaming: false,
+                        under: 0.0,
+                        divider: None,
+                    });
                 }
             }
         }
     }
     if !last {
         // The next span's first prompt ends this span's turn, as it would mid-transcript.
-        let end = delivery::end(turn_build.prefix_range(), turn_build.steps(), messages, range.end, detail);
-        let extra = if turn_build.is_open() { entries(&messages[range.end..end], detail) } else { Vec::new() };
-        turn_build.flush_extended(s, t, &mut out, extra, end, false, detail, script_diffs, flatten_cm, turn_diffs);
+        let end = delivery::end(
+            turn_build.prefix_range(),
+            turn_build.steps(),
+            messages,
+            range.end,
+            detail,
+        );
+        let extra = if turn_build.is_open() {
+            entries(&messages[range.end..end], detail)
+        } else {
+            Vec::new()
+        };
+        turn_build.flush_extended(
+            s,
+            t,
+            &mut out,
+            extra,
+            end,
+            false,
+            detail,
+            script_diffs,
+            flatten_cm,
+            turn_diffs,
+        );
         seal(s, t, &mut out, &open);
         return out.finish(t);
     }
     let had_open_turn = turn_build.is_open();
-    turn_build.flush(s, t, &mut out, shown, inp.busy && inp.revert.is_none(), detail, script_diffs, flatten_cm, turn_diffs);
+    turn_build.flush(
+        s,
+        t,
+        &mut out,
+        shown,
+        inp.busy && inp.revert.is_none(),
+        detail,
+        script_diffs,
+        flatten_cm,
+        turn_diffs,
+    );
     // Background shells and subagents that came back wait, each a notice of its own, in the
     // order the server admitted them (`visibleTimelineMessages`): above the run's tail, where
     // each lands as it is delivered, under the same key.
@@ -550,18 +891,38 @@ pub(super) fn project<S: TimelineHost>(s: &S, t: &Transcript, inp: &Inputs, rang
             out.pending.splice(at..at, notices);
             let at = at + reports;
             let tail = out.tail_extra(t, at);
-            out.pending.insert(at, RowSpec {
-                key: format!("tail-{}", open.turn),
-                content: RowContent::TurnTail { run: run_key(messages, &open.turn), reply: open.reply, anchor: last, busy: inp.busy, tail },
-                streaming: false,
-                under: 0.0,
-                divider: None,
-            });
-            if let Some(RowSpec { content: RowContent::TurnDiff { pt, .. }, .. }) = out.pending.get_mut(at + 1) {
-                let text = open.reply.and_then(|i| super::parts::last_reply_text(&t.messages[i]));
-                let interrupted = !inp.busy && (inp.stopped || crate::run_state::aborted(&t.messages[last]));
-                let sources = !inp.busy && open.reply.is_some_and(|i| super::parts::sources_of(s, t, i).is_some());
-                let footer = super::tail::lane_footer(text, open.reply.is_some(), interrupted, sources);
+            out.pending.insert(
+                at,
+                RowSpec {
+                    key: format!("tail-{}", open.turn),
+                    content: RowContent::TurnTail {
+                        run: run_key(messages, &open.turn),
+                        reply: open.reply,
+                        anchor: last,
+                        busy: inp.busy,
+                        tail,
+                    },
+                    streaming: false,
+                    under: 0.0,
+                    divider: None,
+                },
+            );
+            if let Some(RowSpec {
+                content: RowContent::TurnDiff { pt, .. },
+                ..
+            }) = out.pending.get_mut(at + 1)
+            {
+                let text = open
+                    .reply
+                    .and_then(|i| super::parts::last_reply_text(&t.messages[i]));
+                let interrupted =
+                    !inp.busy && (inp.stopped || crate::run_state::aborted(&t.messages[last]));
+                let sources = !inp.busy
+                    && open
+                        .reply
+                        .is_some_and(|i| super::parts::sources_of(s, t, i).is_some());
+                let footer =
+                    super::tail::lane_footer(text, open.reply.is_some(), interrupted, sources);
                 let lane_h = (tail + crate::working::LANE).max(footer);
                 *pt = (*pt - (lane_h - footer).max(0.0)).max(0.0);
             }
@@ -572,25 +933,55 @@ pub(super) fn project<S: TimelineHost>(s: &S, t: &Transcript, inp: &Inputs, rang
         }
     }
     if let Some(id) = inp.queued {
-        out.push(RowSpec { key: format!("cmpq-{id}"), content: RowContent::CompactionQueued(Run::default()), streaming: false, under: 0.0, divider: None });
+        out.push(RowSpec {
+            key: format!("cmpq-{id}"),
+            content: RowContent::CompactionQueued(Run::default()),
+            streaming: false,
+            under: 0.0,
+            divider: None,
+        });
     }
     let mut prev = match messages.last() {
-        Some(Message::User { text, .. }) if !had_open_turn && !inp.runs_off && !waits => Some(text.as_str()),
+        Some(Message::User { text, .. }) if !had_open_turn && !inp.runs_off && !waits => {
+            Some(text.as_str())
+        }
         _ => None,
     };
     let pending = &inp.pending;
-    let last_run = (1..pending.len()).rev().find(|&k| !prompts_join(&pending[k - 1].text, pending[k])).unwrap_or(0);
+    let last_run = (1..pending.len())
+        .rev()
+        .find(|&k| !prompts_join(&pending[k - 1].text, pending[k]))
+        .unwrap_or(0);
     let mut head = String::new();
     for (k, item) in pending.iter().enumerate() {
         let above = prev.is_some_and(|x| prompts_join(x, item));
-        let below = pending.get(k + 1).is_some_and(|n| prompts_join(&item.text, n));
+        let below = pending
+            .get(k + 1)
+            .is_some_and(|n| prompts_join(&item.text, n));
         if !above || head.is_empty() {
             head.clone_from(&item.id);
         }
-        let pending_key = if k >= last_run { format!("pending-{}", t.session) } else { format!("pending-{head}") };
+        let pending_key = if k >= last_run {
+            format!("pending-{}", t.session)
+        } else {
+            format!("pending-{head}")
+        };
         let has_prior = out.has_prior();
         let top = prompt_images_in(&mut out.pending, &item.id, older || has_prior, above);
-        out.push(RowSpec { key: format!("u-{}", item.id), content: RowContent::Pending { id: item.id.clone(), pending_key, above, below, top, fold: fold(&item.id) }, streaming: false, under: 0.0, divider: None });
+        out.push(RowSpec {
+            key: format!("u-{}", item.id),
+            content: RowContent::Pending {
+                id: item.id.clone(),
+                pending_key,
+                above,
+                below,
+                top,
+                fold: fold(&item.id),
+            },
+            streaming: false,
+            under: 0.0,
+            divider: None,
+        });
         prev = Some(&item.text);
     }
     if !pending.is_empty() {
@@ -615,20 +1006,34 @@ fn seal<S: TimelineHost>(s: &S, t: &Transcript, out: &mut SpanBuilder, open: &Op
     let at = out.tail_at(t, open.first);
     out.bump_shells(at, 1);
     let anchor = open.reply.or(open.last_step).unwrap_or(0);
-    let sources = !open.aborted && open.reply.is_some_and(|i| super::parts::sources_of(s, t, i).is_some());
-    out.pending.insert(at, RowSpec {
-        key: format!("tail-{}", open.turn),
-        content: RowContent::TurnFooter { reply: open.reply, anchor, interrupted: open.aborted, sources },
-        streaming: false,
-        under: 0.0,
-        divider: None,
-    });
+    let sources = !open.aborted
+        && open
+            .reply
+            .is_some_and(|i| super::parts::sources_of(s, t, i).is_some());
+    out.pending.insert(
+        at,
+        RowSpec {
+            key: format!("tail-{}", open.turn),
+            content: RowContent::TurnFooter {
+                reply: open.reply,
+                anchor,
+                interrupted: open.aborted,
+                sources,
+            },
+            streaming: false,
+            under: 0.0,
+            divider: None,
+        },
+    );
 }
 
 /// Each shell command's turn takes the room Desktop's TurnGap gives it.
 fn space_shells(out: &mut [RowSpec], gaps: Vec<(usize, usize, f32)>) {
     for (at, mi, gap) in gaps {
-        if let Some(RowSpec { content: RowContent::Turn { start, pt, .. }, .. }) = out.get_mut(at)
+        if let Some(RowSpec {
+            content: RowContent::Turn { start, pt, .. },
+            ..
+        }) = out.get_mut(at)
             && *start == mi
         {
             *pt = gap;

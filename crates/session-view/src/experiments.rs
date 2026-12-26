@@ -18,7 +18,12 @@ pub const WORD_FADE_S: Knob = Knob::new("Word fade", 0.0, 0.36, 0.18)
     .step(0.02)
     .about("Seconds a newly revealed word fades in");
 
-pub const GROUP: Group = Group::new("Streaming motion", "motion-experiments", &[PACER, FEATHER, WORD_FADE_S]).under("Timeline");
+pub const GROUP: Group = Group::new(
+    "Streaming motion",
+    "motion-experiments",
+    &[PACER, FEATHER, WORD_FADE_S],
+)
+.under("Timeline");
 
 /// Whether Adaptive Drip is active.
 pub fn drip(k: &Knobs) -> bool {
@@ -43,5 +48,9 @@ pub fn stream_edge(k: &Knobs) -> StreamEdge {
 
 /// Memo version key capturing every knob that changes streaming row layout or reveal.
 pub fn version_key(k: &Knobs) -> (bool, u32, u32) {
-    (drip(k), k.get(&FEATHER).to_bits(), k.get(&WORD_FADE_S).to_bits())
+    (
+        drip(k),
+        k.get(&FEATHER).to_bits(),
+        k.get(&WORD_FADE_S).to_bits(),
+    )
 }

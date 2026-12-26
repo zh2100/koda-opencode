@@ -37,15 +37,32 @@ impl Run {
             ToolStatus::Error => State::Failed,
             ToolStatus::Completed => State::Done,
         };
-        Run { state, steps: Vec::new(), taken: 0, ms: None, result: None, error: None }
+        Run {
+            state,
+            steps: Vec::new(),
+            taken: 0,
+            ms: None,
+            result: None,
+            error: None,
+        }
     }
 
     /// The one line that says where it is: its step while running, else its result or error.
     pub fn line(&self) -> String {
         match self.state {
-            State::Running => self.steps.last().cloned().unwrap_or_else(|| opencode_i18n::t!("rune.subagent.starting").to_owned()),
-            State::Done => self.result.clone().unwrap_or_else(|| opencode_i18n::t!("session.child.status.succeeded").to_owned()),
-            State::Failed => self.error.clone().unwrap_or_else(|| opencode_i18n::t!("session.child.status.failed").to_owned()),
+            State::Running => self
+                .steps
+                .last()
+                .cloned()
+                .unwrap_or_else(|| opencode_i18n::t!("rune.subagent.starting").to_owned()),
+            State::Done => self
+                .result
+                .clone()
+                .unwrap_or_else(|| opencode_i18n::t!("session.child.status.succeeded").to_owned()),
+            State::Failed => self
+                .error
+                .clone()
+                .unwrap_or_else(|| opencode_i18n::t!("session.child.status.failed").to_owned()),
             State::Steered => opencode_i18n::t!("rune.subagent.steered").to_owned(),
         }
     }
@@ -64,5 +81,8 @@ pub fn elapsed(ms: i64) -> String {
 /// A run time, "12s", in tabular digits. It changes at once, as Desktop's run times do: a digit
 /// that rolls each second smears the number while it's read.
 pub fn run_time(key: String, ms: i64, font: TextStyle, color: Color) -> El {
-    text(elapsed(ms)).key(key).font(font.features("\"tnum\"")).color(color)
+    text(elapsed(ms))
+        .key(key)
+        .font(font.features("\"tnum\""))
+        .color(color)
 }

@@ -1,6 +1,9 @@
 #!/usr/bin/env bash
 # Package a native release build. All three formats install the same executable.
 set -euo pipefail
+# Koda names are canonical. Legacy names remain accepted by the release workflow.
+if [[ -z "${KODA_CLI_VERSION:-}" ]]; then KODA_CLI_VERSION=${OPENCODE_CLI_VERSION:-}; fi
+if [[ -n "${KODA_CLI_VERSION:-}" ]]; then export KODA_CLI_VERSION OPENCODE_CLI_VERSION="$KODA_CLI_VERSION"; fi
 bin=$(realpath "${1:?usage: package-linux.sh binary output-directory}")
 mkdir -p "${2:?missing output directory}"
 out=$(realpath "$2")
@@ -56,6 +59,10 @@ office_out=$("$root/usr/bin/opencode-rune" --office-check 2>&1) || {
 echo "package-linux: $office_out" >&2
 cli_rpm_files=""
 if [ "${OPENCODE_RUNE_BUNDLE_CLI:-1}" != "0" ]; then
+  if [ "$OPENCODE_RUNE_BUILD_CHANNEL" = local ] && [ -z "${KODA_CLI_VERSION:-}" ] && [ -z "${KODA_CLI_SOURCE:-}" ]; then
+    echo "package-linux: local packages require KODA_CLI_VERSION or KODA_CLI_SOURCE" >&2
+    exit 1
+  fi
   bash "$repo_root/scripts/guardrails/run-js.sh" "$repo_root/scripts/fetch-cli.mjs" \
     --target "linux-$arch" --dest "$root/usr/share/opencode-rune" --channel "$OPENCODE_RUNE_BUILD_CHANNEL"
   cli_rpm_files=$'/usr/share/opencode-rune/opencode-cli\n/usr/share/opencode-rune/opencode-cli.version'

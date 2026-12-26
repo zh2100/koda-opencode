@@ -31,21 +31,40 @@ impl Pickers {
     /// that one names the model too. In a `draft` the model's speeds take what is named for
     /// the model (opencode#66107).
     fn configured_effort(&self, agent: &str, key: &str, base: &str, draft: bool) -> Option<&str> {
-        let names = |m: &&ModelRef| !m.variant.is_empty() && (m.key() == key || (draft && m.key() == base));
-        [self.agent_models.get(agent), self.configured.as_ref()].into_iter().flatten().find(names).map(|m| m.variant.as_str())
+        let names =
+            |m: &&ModelRef| !m.variant.is_empty() && (m.key() == key || (draft && m.key() == base));
+        [self.agent_models.get(agent), self.configured.as_ref()]
+            .into_iter()
+            .flatten()
+            .find(names)
+            .map(|m| m.variant.as_str())
     }
 
     /// The effort the model `key` runs with under `agent` when none was chosen, "" for its
     /// default (`variant.ts` `resolveModelVariant` for an inherited selection): the saved one
     /// before the configured one, and only an effort the model has.
     pub(crate) fn inherited_effort(&self, agent: &str, key: &str, draft: bool) -> String {
-        let Some(m) = self.models.iter().find(|m| m.key == key).filter(|m| !m.variants.is_empty()) else { return String::new() };
-        let base = m.speed.as_ref().map_or_else(|| key.to_owned(), |s| format!("{}:{}", m.provider, s.base));
+        let Some(m) = self
+            .models
+            .iter()
+            .find(|m| m.key == key)
+            .filter(|m| !m.variants.is_empty())
+        else {
+            return String::new();
+        };
+        let base = m
+            .speed
+            .as_ref()
+            .map_or_else(|| key.to_owned(), |s| format!("{}:{}", m.provider, s.base));
         let configured = self.configured_effort(agent, key, &base, draft);
         // A draft passes over a sibling speed's saved effort when one is configured
         // (`composer/selection.ts` `siblingFallback`).
         let saved = self.saved_effort(key, &base, !draft || configured.is_none());
-        saved.or(configured).filter(|v| *v != "default" && m.variants.iter().any(|x| x.as_str() == *v)).unwrap_or_default().to_owned()
+        saved
+            .or(configured)
+            .filter(|v| *v != "default" && m.variants.iter().any(|x| x.as_str() == *v))
+            .unwrap_or_default()
+            .to_owned()
     }
 
     /// The effort saved for the model `key`, whose standard model is `base` (`models.tsx`
@@ -58,8 +77,13 @@ impl Pickers {
         if saved.is_some() || !siblings {
             return saved;
         }
-        self.models.iter()
-            .filter(|m| m.speed.as_ref().is_some_and(|s| format!("{}:{}", m.provider, s.base) == base))
+        self.models
+            .iter()
+            .filter(|m| {
+                m.speed
+                    .as_ref()
+                    .is_some_and(|s| format!("{}:{}", m.provider, s.base) == base)
+            })
             .find_map(|m| self.prefs.variant(&m.key))
     }
 }

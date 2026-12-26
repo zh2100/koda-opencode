@@ -180,6 +180,8 @@
   "rune.session.reconnecting": "正在重新连接…",
   "rune.session.slowCopy": "此服务器响应缓慢 · 正在显示已保存的内容",
   "rune.session.untitled": "未命名会话",
+  "rune.settings.about.koda.description": "Koda 是一款以 OpenCode 为核心构建的开发工具，致力于提供简洁、高效且贴近开发者工作流的使用体验。",
+  "rune.settings.about.koda.github": "项目源码：GitHub",
   "rune.settings.experimental.row.smoothTimeline.description": "让待处理和排队中的消息在到达时平滑归位。",
   "rune.settings.experimental.row.smoothTimeline.title": "平滑时间线",
   "rune.settings.general.row.terminalMarks.description": "以一个脚本启动 {{shell}}，标记每条命令、其结束方式和所在文件夹，便于在命令之间跳转。不会修改你的配置文件。",

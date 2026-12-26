@@ -50,13 +50,17 @@ const UI_EDGES: (f32, f32) = (12.0, 24.0);
 
 /// Byte offsets where each line starts.
 fn line_starts(s: &str) -> Vec<usize> {
-    std::iter::once(0).chain(s.match_indices('\n').map(|(i, _)| i + 1)).collect()
+    std::iter::once(0)
+        .chain(s.match_indices('\n').map(|(i, _)| i + 1))
+        .collect()
 }
 
 /// Whether `line` opens a fence that may yet be a ```` ```ui ```` one.
 fn may_open_ui(line: &str) -> bool {
     let t = line.trim_start_matches(' ');
-    let Some(c) = t.chars().next().filter(|c| matches!(c, '`' | '~')) else { return false };
+    let Some(c) = t.chars().next().filter(|c| matches!(c, '`' | '~')) else {
+        return false;
+    };
     let n = t.chars().take_while(|&x| x == c).count();
     n >= 3 && "ui".starts_with(t[n..].trim_end())
 }
@@ -77,15 +81,28 @@ pub fn may_have_ui(body: &str, streaming: bool) -> bool {
 /// Cuts `body` into Markdown runs and outlines, or None when it has no outline (nor the start
 /// of one held back while streaming), so it draws as it always has.
 pub fn split(body: &str, streaming: bool) -> Option<Vec<Seg>> {
-    let tail_at = if streaming && !body.ends_with('\n') { body.rfind('\n').map_or(0, |i| i + 1) } else { body.len() };
+    let tail_at = if streaming && !body.ends_with('\n') {
+        body.rfind('\n').map_or(0, |i| i + 1)
+    } else {
+        body.len()
+    };
     let tail_opens = may_open_ui(&body[tail_at..]);
     if !tail_opens && !body.contains("```ui") && !body.contains("~~~ui") {
         return None;
     }
     let blocks = rune_parts::parse_note(body, streaming);
-    let in_fence = matches!(blocks.last(), Some(rune_parts::Block::Ui { open: true, .. } | rune_parts::Block::Fence { open: true, .. }));
+    let in_fence = matches!(
+        blocks.last(),
+        Some(
+            rune_parts::Block::Ui { open: true, .. } | rune_parts::Block::Fence { open: true, .. }
+        )
+    );
     let held = tail_opens && !in_fence;
-    if !held && !blocks.iter().any(|b| matches!(b, rune_parts::Block::Ui { .. })) {
+    if !held
+        && !blocks
+            .iter()
+            .any(|b| matches!(b, rune_parts::Block::Ui { .. }))
+    {
         return None;
     }
     let starts = line_starts(body);
@@ -94,15 +111,34 @@ pub fn split(body: &str, streaming: bool) -> Option<Vec<Seg>> {
     let mut out = Vec::new();
     let mut at = 0;
     for b in blocks {
-        let rune_parts::Block::Ui { line, src, nodes, open } = b else { continue };
+        let rune_parts::Block::Ui {
+            line,
+            src,
+            nodes,
+            open,
+        } = b
+        else {
+            continue;
+        };
         let fence = start(line - 1);
         if !body[at..fence].trim().is_empty() {
             out.push(Seg::Md(at..fence));
         }
         let rows = src.split_inclusive('\n').count();
-        let close = if open { body.len() } else { start(line + rows + 1) };
+        let close = if open {
+            body.len()
+        } else {
+            start(line + rows + 1)
+        };
         let src_at = start(line);
-        out.push(Seg::Ui { at: fence..close, src_at, line, nodes, code: src_at..(src_at + src.len()).min(body.len()), open });
+        out.push(Seg::Ui {
+            at: fence..close,
+            src_at,
+            line,
+            nodes,
+            code: src_at..(src_at + src.len()).min(body.len()),
+            open,
+        });
         at = close;
     }
     if at < end && !body[at..end].trim().is_empty() {
@@ -113,7 +149,9 @@ pub fn split(body: &str, streaming: bool) -> Option<Vec<Seg>> {
 
 /// Case folding as the interface's language searches (Turkish dotless i).
 fn folded() -> Case {
-    Case::Folded(rune_kit::search::Fold::for_language(opencode_i18n::locale().tag()))
+    Case::Folded(rune_kit::search::Fold::for_language(
+        opencode_i18n::locale().tag(),
+    ))
 }
 
 /// Matches of `query` in a reply's text as drawn, folded as the interface's language searches:
@@ -121,11 +159,17 @@ fn folded() -> Case {
 /// words it shows.
 pub fn find(body: &str, query: &str) -> Vec<Vec<Range<usize>>> {
     let case = folded();
-    let Some(segs) = split(body, false) else { return markdown::find(body, query, case) };
+    let Some(segs) = split(body, false) else {
+        return markdown::find(body, query, case);
+    };
     let mut out = Vec::new();
     for seg in segs {
         match seg {
-            Seg::Md(r) => out.extend(markdown::find(&body[r.clone()], query, case).into_iter().map(|m| shift(m, r.start))),
+            Seg::Md(r) => out.extend(
+                markdown::find(&body[r.clone()], query, case)
+                    .into_iter()
+                    .map(|m| shift(m, r.start)),
+            ),
             Seg::Ui { src_at, nodes, .. } => {
                 for (at, piece) in inline::pieces(body, src_at, &nodes) {
                     out.extend(inline::find(piece, query).into_iter().map(|m| shift(m, at)));
@@ -145,12 +189,22 @@ pub type Hits<'a> = Option<(&'a [Vec<Range<usize>>], Option<usize>)>;
 
 /// Matches lying wholly in `r`, moved to start from it: `(index in the row, ranges, active)`.
 pub(crate) fn hits_in(hits: Hits<'_>, r: &Range<usize>) -> Vec<(usize, Vec<Range<usize>>, bool)> {
-    let Some((ranges, active)) = hits else { return Vec::new() };
+    let Some((ranges, active)) = hits else {
+        return Vec::new();
+    };
     ranges
         .iter()
         .enumerate()
         .filter(|(_, m)| !m.is_empty() && m.iter().all(|x| x.start >= r.start && x.end <= r.end))
-        .map(|(i, m)| (i, m.iter().map(|x| x.start - r.start..x.end - r.start).collect(), active == Some(i)))
+        .map(|(i, m)| {
+            (
+                i,
+                m.iter()
+                    .map(|x| x.start - r.start..x.end - r.start)
+                    .collect(),
+                active == Some(i),
+            )
+        })
         .collect()
 }
 
@@ -158,7 +212,17 @@ pub(crate) fn hits_in(hits: Hits<'_>, r: &Range<usize>) -> Vec<(usize, Vec<Range
 /// `chips` are its session chips' tooltips (`session_chips::tips`); `links` its code naming
 /// files (`TimelineHost::code_links`).
 #[allow(clippy::too_many_arguments)]
-pub fn reply<S: TimelineHost>(s: &S, p: &Pal, row_key: &str, src: &str, fade: f32, streaming: bool, hits: Hits<'_>, chips: &[(String, String)], links: Option<std::rc::Rc<std::collections::HashSet<String>>>) -> Option<El> {
+pub fn reply<S: TimelineHost>(
+    s: &S,
+    p: &Pal,
+    row_key: &str,
+    src: &str,
+    fade: f32,
+    streaming: bool,
+    hits: Hits<'_>,
+    chips: &[(String, String)],
+    links: Option<std::rc::Rc<std::collections::HashSet<String>>>,
+) -> Option<El> {
     // Outlines draw as parts only while a plugin renders `ui` blocks (Rune UI); else as code.
     if !s.code_block_lang("ui") {
         return None;
@@ -171,28 +235,99 @@ pub fn reply<S: TimelineHost>(s: &S, p: &Pal, row_key: &str, src: &str, fade: f3
     for (i, seg) in segs.into_iter().enumerate() {
         let (el, (top, bottom)) = match seg {
             Seg::Md(r) => {
-                let marks = hits_in(hits, &r).into_iter().map(|(i, m, on)| (m, markdown_mark(p, i, on))).collect();
+                let marks = hits_in(hits, &r)
+                    .into_iter()
+                    .map(|(i, m, on)| (m, markdown_mark(p, i, on)))
+                    .collect();
                 let seg_scope = format!("{row_key}-md-{}", r.start);
-                let el = crate::style::markdown_styled_wrap::<S, _>(p, &src[r.clone()], fade, streaming && i + 1 == count, markdown_style(p, p.text, width), marks, crate::copied::current(s), Some(crate::images::md_media(s)), chips, None, links.clone(), crate::style::CodeWrap::of(s, &seg_scope));
+                let el = crate::style::markdown_styled_wrap::<S, _>(
+                    p,
+                    &src[r.clone()],
+                    fade,
+                    streaming && i + 1 == count,
+                    markdown_style(p, p.text, width),
+                    marks,
+                    crate::copied::current(s),
+                    Some(crate::images::md_media(s)),
+                    chips,
+                    None,
+                    links.clone(),
+                    crate::style::CodeWrap::of(s, &seg_scope),
+                );
                 // The first run is the root and keeps its blocks' keys from before any fence.
-                let el = if i == 0 { el } else { el.key(format!("md-{}", r.start)) };
+                let el = if i == 0 {
+                    el
+                } else {
+                    el.key(format!("md-{}", r.start))
+                };
                 (el, md_edges(&src[r]))
             }
-            Seg::Ui { at, src_at, line, nodes, code, open } => {
-                let marks: Vec<inline::Mark> = hits_in(hits, &at).into_iter().map(|(i, m, on)| (i, shift(m, at.start), on)).collect();
+            Seg::Ui {
+                at,
+                src_at,
+                line,
+                nodes,
+                code,
+                open,
+            } => {
+                let marks: Vec<inline::Mark> = hits_in(hits, &at)
+                    .into_iter()
+                    .map(|(i, m, on)| (i, shift(m, at.start), on))
+                    .collect();
                 let lines: Vec<(usize, u64)> = nodes_lines(&nodes);
-                let ver = (lines, src_at, width.to_bits(), fade.to_bits(), p.dark, (p.theme, p.generation), &marks);
+                let ver = (
+                    lines,
+                    src_at,
+                    width.to_bits(),
+                    fade.to_bits(),
+                    p.dark,
+                    (p.theme, p.generation),
+                    &marks,
+                );
                 let version = {
                     use std::hash::{Hash, Hasher};
                     let mut h = std::hash::DefaultHasher::new();
                     ver.hash(&mut h);
                     h.finish()
                 };
-                let outline = rune::memo(format!("outline-{line}"), ver, || inline::outline::<S>(p, src, src_at, &nodes, width, fade, marks.clone()));
+                let outline = rune::memo(format!("outline-{line}"), ver, || {
+                    inline::outline::<S>(p, src, src_at, &nodes, width, fade, marks.clone())
+                });
                 // The plugin that renders `ui` blocks places the outline (`ui.genUi`), or keeps the code.
-                let outline = s.code_block(p, "ui", &format!("outline-{line}"), &src[code], streaming && open, version, outline).unwrap_or_else(|| markdown_styled::<S, _>(p, &src[at.clone()], fade, false, markdown_style(p, p.text, width), Vec::<(Vec<Range<usize>>, rune_kit::Highlight)>::new(), crate::copied::current(s), None, chips, None, links.clone()));
+                let outline = s
+                    .code_block(
+                        p,
+                        "ui",
+                        &format!("outline-{line}"),
+                        &src[code],
+                        streaming && open,
+                        version,
+                        outline,
+                    )
+                    .unwrap_or_else(|| {
+                        markdown_styled::<S, _>(
+                            p,
+                            &src[at.clone()],
+                            fade,
+                            false,
+                            markdown_style(p, p.text, width),
+                            Vec::<(Vec<Range<usize>>, rune_kit::Highlight)>::new(),
+                            crate::copied::current(s),
+                            None,
+                            chips,
+                            None,
+                            links.clone(),
+                        )
+                    });
                 // A pane that gains a sibling while it streams springs to its new width.
-                (col().key(format!("ui-{line}")).w_full().animate_layout().child(outline), UI_EDGES)
+                (
+                    col()
+                        .key(format!("ui-{line}"))
+                        .w_full()
+                        .animate_layout()
+                        .child(outline),
+                    UI_EDGES,
+                )
             }
         };
         root = Some(match root {
@@ -206,10 +341,23 @@ pub fn reply<S: TimelineHost>(s: &S, p: &Pal, row_key: &str, src: &str, fade: f3
 
 /// One outline on its own, outside a reply (a plugin's `ui.genUi`): `source` is the outline,
 /// without its fences.
-pub fn standalone<S: TimelineHost>(p: &Pal, source: &str, width: f32, streaming: bool) -> Option<El> {
+pub fn standalone<S: TimelineHost>(
+    p: &Pal,
+    source: &str,
+    width: f32,
+    streaming: bool,
+) -> Option<El> {
     let body = format!("```ui\n{source}\n```\n");
     split(&body, streaming)?.into_iter().find_map(|s| match s {
-        Seg::Ui { src_at, nodes, .. } => Some(inline::outline::<S>(p, &body, src_at, &nodes, width, 0.0, Vec::new())),
+        Seg::Ui { src_at, nodes, .. } => Some(inline::outline::<S>(
+            p,
+            &body,
+            src_at,
+            &nodes,
+            width,
+            0.0,
+            Vec::new(),
+        )),
         Seg::Md(_) => None,
     })
 }
@@ -247,9 +395,14 @@ fn md_edges(src: &str) -> (f32, f32) {
 /// Layout rects are in the zoomed shell's points already.
 pub fn width<S: TimelineHost>(s: &S) -> f32 {
     let max_w = crate::style::content_w();
-    let Some(id) = s.active_session_id() else { return max_w };
+    let Some(id) = s.active_session_id() else {
+        return max_w;
+    };
     rune::memo::layout_with(&format!("scroll-{id}"), |r| r[2])
-        .or_else(|| s.timeline_frame().and_then(|k| rune::memo::layout_with(k, |r| r[2])))
+        .or_else(|| {
+            s.timeline_frame()
+                .and_then(|k| rune::memo::layout_with(k, |r| r[2]))
+        })
         .map_or(max_w, |w| (w - crate::style::sides()).clamp(0.0, max_w))
 }
 

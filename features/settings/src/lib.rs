@@ -7,14 +7,10 @@
 //! All state transitions, search indexing, key handlers, job execution, and poll loops operate on
 //! non-generic `&dyn SettingsHost` / `&mut dyn SettingsHost`. Generic bounds appear strictly on
 //! thin `rune::El` view callbacks delegating in one line to non-generic functions.
-
 #![forbid(unsafe_code)]
-
 #[cfg(target_arch = "wasm32")]
 extern crate ureq_web as ureq;
-
 pub mod host;
-mod interface_mode;
 pub mod jobs;
 mod mode_card;
 mod navigation_mode;
@@ -29,12 +25,9 @@ pub mod search;
 pub mod shell;
 pub mod stored;
 pub mod types;
-
 use std::collections::BTreeMap;
-
 use rune::{Color, Key, KeyEvent, Tx};
 use serde_json::{Value, json};
-
 pub use host::{
     AboutInfo, CommandItem, HttpServer, PluginPageMeta, PluginSearchItem, PluginServerInfo,
     ProviderRow, ServerEntry, ServerKind, SettingsConfig, SettingsHost, build_channel,
@@ -50,13 +43,11 @@ pub use types::{
     TabLayout, TerminalMarkShell, TextRenderer, UI_FONTS, ZOOM_LEVELS, ZOOM_MAX, ZOOM_MIN,
     css_family, custom_name, font_index, step_zoom,
 };
-
 pub const OVERLAY_ID: &str = "dialog.settings";
 pub const PROVIDER_REMOVAL_OVERLAY_ID: &str = "dialog.settings.provider_removal";
 pub const WORKTREE_DELETE_OVERLAY_ID: &str = "dialog.settings.worktree_delete";
 pub const ABOUT_NOTICES_OVERLAY_ID: &str = "dialog.settings.about_notices";
 pub use pages::theme_picker::OVERLAY_ID as THEME_PICKER_OVERLAY_ID;
-
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
 pub enum SettingsScreen {
     #[default]
@@ -71,9 +62,7 @@ impl SettingsScreen {
         *self = if open { Self::Open } else { Self::Closed };
     }
 }
-
 pub use prefs::question_composer_available;
-
 #[derive(Clone, Debug, PartialEq)]
 pub struct Settings {
     /// The composer's agent picker (`general.showCustomAgents`); the agent still applies when it's hidden.
@@ -194,7 +183,6 @@ pub struct Settings {
     /// Experimental › New navigation (`settings.v3` -> `navigation`, `opencode#67793`).
     pub new_navigation: new_navigation::NavigationSettings,
 }
-
 impl Default for Settings {
     fn default() -> Self {
         Settings {
@@ -262,7 +250,6 @@ impl Default for Settings {
         }
     }
 }
-
 impl Settings {
     pub fn to_json(&self) -> Value {
         let mut v = self.to_json_base();
@@ -299,20 +286,16 @@ impl Settings {
         }
         v
     }
-
     /// Experimental › Sidebar sections: off unless turned on.
     pub fn sidebar_sections(&self) -> bool {
         self.sidebar_sections.unwrap_or(false)
     }
-
     /// Experimental › Tab groups (`general.tabGroups`, #64407): opt-in (`false` by default) in
     /// every build while preserving any explicit `Some(true)` / `Some(false)` saved by the user.
     pub fn tab_groups(&self) -> bool {
         self.tab_groups.unwrap_or(false)
     }
-
     /// Experimental › Smooth timeline (deliveries, text reveals, rolling counts): off unless turned on.
-
     fn to_json_base(&self) -> Value {
         json!({
             "showAgentPicker": self.show_agent,
@@ -358,7 +341,6 @@ impl Settings {
             "navigation": self.new_navigation.to_json(),
         })
     }
-
     pub fn from_json(v: &Value) -> Settings {
         let d = Settings::default();
         Settings {
@@ -512,13 +494,11 @@ impl Settings {
             new_navigation: new_navigation::NavigationSettings::from_json(&v["navigation"]),
         }
     }
-
     /// Experimental › Organize vertical sidebar › Consolidated (`navigationPrototype`, `settings/model.tsx`).
     pub fn navigation_prototype(&self) -> bool {
         !self.new_navigation_enabled()
             && self.sidebar_organize.effective() == Organize::Consolidated
     }
-
     /// Search lives on Home and the sidebar has no Search button: Consolidated prototype, or New
     /// navigation's Sessions mode (`settings/model.tsx:659`, `opencode#67795`).
     pub fn home_search(&self) -> bool {
@@ -526,7 +506,6 @@ impl Settings {
             || (self.new_navigation_enabled()
                 && self.new_navigation.mode == crate::new_navigation::NavMode::Sessions)
     }
-
     /// The navigation prototype's List, else Tabs (`navigation`, `settings/model.tsx`).
     pub fn navigation(&self) -> Navigation {
         if self.navigation_prototype() {
@@ -535,7 +514,6 @@ impl Settings {
             Navigation::Tabs
         }
     }
-
     /// How open tabs are grouped: only under Consolidated, else not at all (`tabGrouping`,
     /// `settings/model.tsx:538-540`).
     pub fn tab_grouping(&self) -> TabGrouping {
@@ -545,12 +523,10 @@ impl Settings {
             TabGrouping::None
         }
     }
-
     /// Whether the New navigation experiment is switched on and offered by this build.
     pub fn new_navigation_enabled(&self) -> bool {
         new_navigation::available() && self.new_navigation.enabled
     }
-
     /// The shell layout (`tabLayout`, `settings/model.tsx`).
     pub fn effective_tab_layout(&self) -> TabLayout {
         if self.new_navigation_enabled() {
@@ -569,7 +545,6 @@ impl Settings {
             self.tab_layout
         }
     }
-
     /// Where tabs sit under the prototype's Tabs mode (`tabPosition`), preserved while List forces side tabs.
     pub fn tab_position(&self) -> TabLayout {
         if self.tab_layout == TabLayout::Horizontal {
@@ -578,12 +553,10 @@ impl Settings {
             TabLayout::Vertical
         }
     }
-
     /// The zoom as a whole percentage, as Appearance › Zoom names it.
     pub fn zoom_percent(&self, zoom: f32) -> String {
         format!("{}", (zoom * 100.0).round() as i32)
     }
-
     /// Whether the window resolves to dark mode given system contrast window colour and dark flag.
     pub fn is_dark(&self, system_contrast_window: Option<Color>, system_dark: bool) -> bool {
         if let Some(window) = system_contrast_window {
@@ -596,7 +569,6 @@ impl Settings {
         }
     }
 }
-
 /// The sans and mono font family lists `settings` picks, as `AppSpec::families` and
 /// `Tx::set_font_families` take them: a typed family before the default.
 pub fn families(settings: &Settings) -> (String, String) {
@@ -620,7 +592,6 @@ pub fn families(settings: &Settings) -> (String, String) {
         ),
     )
 }
-
 /// A saved theme id: one of Desktop's, or a plugin's (`<plugin>:<id>`), kept as written since
 /// plugins register their themes after the settings load.
 fn theme_id(id: &str) -> String {
@@ -631,34 +602,28 @@ fn theme_id(id: &str) -> String {
     all.get(opencode_ui::themes::index(id))
         .map_or_else(|| opencode_ui::themes::DEFAULT.to_owned(), |t| t.id.clone())
 }
-
 /// The preferences, from memory (the boot packet before the first frame): Desktop's
 /// `settings.v3` and `language`, and Rune's own `rune.settings` ([`stored`]).
 pub fn load() -> Settings {
     stored::load()
 }
-
 /// Written behind; an unchanged set writes nothing.
 pub fn save(settings: &Settings) {
     stored::save(settings);
 }
-
 /// Opens Settings on its first page, Preferences.
 pub fn open_settings(host: &mut dyn SettingsHost) {
     open_settings_at(host, pages::Page::General);
 }
-
 /// Opens Settings on `page`, as Desktop's `layout.settings(tab)` does.
 pub fn open_settings_at(host: &mut dyn SettingsHost, page: pages::Page) {
     open_settings_inner(host, page, None);
 }
-
 /// Opens Settings on `page`, capturing the current focus in `tx` for `OverlayStack` return focus.
 pub fn open_settings_tx(host: &mut dyn SettingsHost, page: pages::Page, tx: &mut Tx) {
     let return_focus = tx.focused().map(str::to_owned);
     open_settings_inner(host, page, return_focus);
 }
-
 fn open_settings_inner(
     host: &mut dyn SettingsHost,
     page: pages::Page,
@@ -680,7 +645,6 @@ fn open_settings_inner(
     }
     pages::show_page(host, page);
 }
-
 /// Closes Settings, clears search / capture / focus, and notifies `OverlayStack` (no-op in a Settings window).
 pub fn close_settings(host: &mut dyn SettingsHost) {
     if host.is_settings_window() {
@@ -698,7 +662,6 @@ pub fn close_settings(host: &mut dyn SettingsHost) {
         host.on_overlay_closed(OVERLAY_ID);
     }
 }
-
 /// Changes preferences, persists only touched keys, and notifies sibling windows.
 pub fn change_settings(host: &mut dyn SettingsHost, f: impl FnOnce(&mut Settings)) {
     let before = host.settings().to_json();
@@ -706,7 +669,6 @@ pub fn change_settings(host: &mut dyn SettingsHost, f: impl FnOnce(&mut Settings
     persist_settings_diff(host.persists(), &before, host.settings());
     host.on_settings_changed();
 }
-
 pub(crate) fn persist_settings_diff(persists: bool, before: &Value, settings: &Settings) {
     if !persists {
         return;
@@ -722,30 +684,24 @@ pub(crate) fn persist_settings_diff(persists: bool, before: &Value, settings: &S
     }
     save(&Settings::from_json(&saved));
 }
-
 pub fn set_show_agent(host: &mut dyn SettingsHost, on: bool) {
     change_settings(host, |s| s.show_agent = on);
 }
-
 pub fn set_fold_user(host: &mut dyn SettingsHost, on: bool) {
     change_settings(host, |s| s.fold_user = on);
 }
-
 pub fn set_notify(host: &mut dyn SettingsHost, kind: NotifyKind, on: bool) {
     change_settings(host, |s| s.notify.set(kind, on));
 }
-
 pub fn set_scheme(host: &mut dyn SettingsHost, scheme: Scheme, tx: &mut Tx) {
     tx.instant();
     change_settings(host, |s| s.scheme = scheme);
     tx.set_color_scheme(scheme.color_scheme());
 }
-
 pub fn set_terminal_placement(host: &mut dyn SettingsHost, placement: DockPlacement, tx: &mut Tx) {
     tx.instant();
     change_settings(host, |s| s.terminal_placement = placement);
 }
-
 /// Settings' keys: the shortcut being recorded takes every key; Escape steps back through
 /// search and then leaves; mod+f focuses the search (`settings.search.focus`).
 pub fn settings_key(host: &mut dyn SettingsHost, ev: &KeyEvent, tx: &mut Tx) -> bool {
@@ -769,7 +725,6 @@ pub fn settings_key(host: &mut dyn SettingsHost, ev: &KeyEvent, tx: &mut Tx) -> 
     }
     false
 }
-
 /// Escape or Back to app leaves Settings (no-op on root pages in a dedicated Settings window).
 pub fn back_to_app(host: &mut dyn SettingsHost, tx: &mut Tx) {
     if host.is_settings_window() || host.try_navigate_back_from_settings(tx) {
@@ -778,7 +733,6 @@ pub fn back_to_app(host: &mut dyn SettingsHost, tx: &mut Tx) {
     close_settings(host);
     host.restore_focus_after_settings_close(tx);
 }
-
 /// Opens Settings on Preferences or closes it when already open.
 pub fn toggle_settings(host: &mut dyn SettingsHost, tx: &mut Tx) {
     tx.instant();
@@ -789,7 +743,6 @@ pub fn toggle_settings(host: &mut dyn SettingsHost, tx: &mut Tx) {
         host.on_toggle_settings_opened(tx);
     }
 }
-
 /// Runs every Settings per-frame poll in one call (search reveal, server retry, worktree delete,
 /// project blur-save, About wordmark scramble, and Projects inline rename blur).
 pub fn poll(host: &mut dyn SettingsHost, now: f64, tx: &mut Tx) -> bool {

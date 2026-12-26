@@ -24,31 +24,20 @@ pub(crate) struct Toolbar {
     pub chevrons: bool,
     /// Effort has its own button; folded, it is chosen in the model picker (← →, ⇧⌘D).
     pub effort: bool,
-    /// The agent's button: its name, an icon, or gone (⌘. still cycles it).
-    pub agent: Agent,
     /// The model's name shows whole; otherwise it fades at its edge from `MODEL_FLOOR` down.
     pub model_whole: bool,
     /// The dictation mic shows (⇧⌘M still dictates).
     pub mic: bool,
 }
 
-#[derive(Clone, Copy, PartialEq, Eq, Debug)]
-pub(crate) enum Agent {
-    Name,
-    Icon,
-    Gone,
-}
-
 impl Toolbar {
     pub(crate) const FOLDS: usize = 6;
 
-    /// The toolbar after `k` folds: chevrons, effort, the agent to an icon, the model's name
-    /// fading, the mic, then the agent's icon.
+    /// The toolbar after `k` folds: chevrons, effort, the model's name fading, then the mic.
     pub(crate) fn after(k: usize) -> Self {
         Toolbar {
             chevrons: k < 1,
             effort: k < 2,
-            agent: match k { 0..=2 => Agent::Name, 3..=5 => Agent::Icon, _ => Agent::Gone },
             model_whole: k < 4,
             mic: k < 5,
         }

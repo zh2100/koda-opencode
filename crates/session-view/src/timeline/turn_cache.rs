@@ -52,7 +52,13 @@ thread_local! {
 }
 
 fn flags_of(detail: &Detail, script_diffs: bool, flatten: bool, turn_diffs: bool) -> Flags {
-    (*detail, script_diffs, flatten, turn_diffs, crate::scroller::device_scale().to_bits())
+    (
+        *detail,
+        script_diffs,
+        flatten,
+        turn_diffs,
+        crate::scroller::device_scale().to_bits(),
+    )
 }
 
 /// Fast-forwards `span::project` past unchanged frozen prefix chunks starting at `start`.
@@ -75,15 +81,26 @@ pub(super) fn prefix<S: TimelineHost>(
         return None;
     }
     let flags = flags_of(detail, script_diffs, flatten, turn_diffs);
-    let key = (s.transcript_source_id(), t.session.clone(), t.messages.get(start)?.id().to_owned());
+    let key = (
+        s.transcript_source_id(),
+        t.session.clone(),
+        t.messages.get(start)?.id().to_owned(),
+    );
     TURNS.with_borrow(|cache| {
-        let turn = cache.get(&key).filter(|k| k.start == start && k.flags == flags)?;
+        let turn = cache
+            .get(&key)
+            .filter(|k| k.start == start && k.flags == flags)?;
         let from = if turn.version == version {
             usize::MAX
         } else {
-            s.transcript_changed_from(&t.session, turn.version).unwrap_or(0)
+            s.transcript_changed_from(&t.session, turn.version)
+                .unwrap_or(0)
         };
-        let keep = turn.chunks.iter().take_while(|c| !c.has_idle && c.end < from && c.end < limit).count();
+        let keep = turn
+            .chunks
+            .iter()
+            .take_while(|c| !c.has_idle && c.end < from && c.end < limit)
+            .count();
         if keep == 0 {
             return None;
         }
@@ -131,9 +148,21 @@ pub(super) fn rows<S: TimelineHost>(
         } else {
             steps
         };
-        return super::turn_rows(&mut out.pending, all, start, end, live, detail, script_diffs, flatten);
+        return super::turn_rows(
+            &mut out.pending,
+            all,
+            start,
+            end,
+            live,
+            detail,
+            script_diffs,
+            flatten,
+        );
     };
-    if total_len < CHUNK || end - start != total_len || detail.placement(Category::Commentary) != Placement::Separate {
+    if total_len < CHUNK
+        || end - start != total_len
+        || detail.placement(Category::Commentary) != Placement::Separate
+    {
         let fallback;
         let all = if prefix_end > start {
             fallback = super::entries(&t.messages[start..end], detail);
@@ -141,20 +170,44 @@ pub(super) fn rows<S: TimelineHost>(
         } else {
             steps
         };
-        return super::turn_rows(&mut out.pending, all, start, end, live, detail, script_diffs, flatten);
+        return super::turn_rows(
+            &mut out.pending,
+            all,
+            start,
+            end,
+            live,
+            detail,
+            script_diffs,
+            flatten,
+        );
     }
-    let key = (s.transcript_source_id(), t.session.clone(), t.messages[start].id().to_owned());
+    let key = (
+        s.transcript_source_id(),
+        t.session.clone(),
+        t.messages[start].id().to_owned(),
+    );
     let flags = flags_of(detail, script_diffs, flatten, turn_diffs);
     let mut turn = TURNS
         .with_borrow_mut(|cache| cache.remove(&key))
         .filter(|k| k.start == start && k.flags == flags)
-        .unwrap_or(Turn { version, start, flags, chunks: Vec::new() });
+        .unwrap_or(Turn {
+            version,
+            start,
+            flags,
+            chunks: Vec::new(),
+        });
     let from = if turn.version == version {
         usize::MAX
     } else {
-        s.transcript_changed_from(&t.session, turn.version).unwrap_or(0)
+        s.transcript_changed_from(&t.session, turn.version)
+            .unwrap_or(0)
     };
-    turn.chunks.truncate(turn.chunks.iter().take_while(|c| c.end <= from && c.end < end).count());
+    turn.chunks.truncate(
+        turn.chunks
+            .iter()
+            .take_while(|c| c.end <= from && c.end < end)
+            .count(),
+    );
     let mut cursor = turn.chunks.last().map_or(start, |c| c.end);
     let mut blocks = turn.chunks.iter().map(|c| c.blocks).sum::<usize>();
     let recovered;
@@ -176,7 +229,9 @@ pub(super) fn rows<S: TimelineHost>(
         .rposition(barrier)
         .map(|i| cursor + i + 1);
     for next in cursor + 1..end {
-        if (next - cursor < CHUNK && Some(next) != last_barrier) || !barrier(&slice_entries[next - slice_base - 1]) {
+        if (next - cursor < CHUNK && Some(next) != last_barrier)
+            || !barrier(&slice_entries[next - slice_base - 1])
+        {
             continue;
         }
         let chunk = project_chunk(
@@ -228,11 +283,33 @@ fn barrier(entry: &Entry) -> bool {
         && matches!(a.parts.last(), Some(Part::Text { text }) if !text.trim().is_empty())
 }
 
-fn relocate_rows(rows: &mut [RowSpec], start: usize, from: usize, blocks: usize, frozen_prefix: bool) -> usize {
-    let count = rows.iter().filter(|r| matches!(r.content, RowContent::Turn { .. } | RowContent::TurnText { .. })).count();
+fn relocate_rows(
+    rows: &mut [RowSpec],
+    start: usize,
+    from: usize,
+    blocks: usize,
+    frozen_prefix: bool,
+) -> usize {
+    let count = rows
+        .iter()
+        .filter(|r| {
+            matches!(
+                r.content,
+                RowContent::Turn { .. } | RowContent::TurnText { .. }
+            )
+        })
+        .count();
     for (i, row) in rows.iter_mut().enumerate() {
         match &mut row.content {
-            RowContent::Turn { start: at, block, kind, loc, group, pt, .. } => {
+            RowContent::Turn {
+                start: at,
+                block,
+                kind,
+                loc,
+                group,
+                pt,
+                ..
+            } => {
                 // Preserve full-turn coordinates and block numbers, including the fallback
                 // renderer and jump-to-message behavior. Only the work is chunked.
                 *at = start;
@@ -241,7 +318,11 @@ fn relocate_rows(rows: &mut [RowSpec], start: usize, from: usize, blocks: usize,
                 if let Some(loc) = loc {
                     loc.entry += by;
                 }
-                if let super::TurnRowKind::Calls { script_loc: Some(sl), .. } = kind {
+                if let super::TurnRowKind::Calls {
+                    script_loc: Some(sl),
+                    ..
+                } = kind
+                {
                     sl.entry += by;
                 }
                 if let Some(group) = group {
@@ -282,7 +363,16 @@ fn project_chunk(
     flatten: bool,
 ) -> Chunk {
     let mut rows = Vec::new();
-    super::turn_rows(&mut rows, steps, from, end, true, detail, script_diffs, flatten);
+    super::turn_rows(
+        &mut rows,
+        steps,
+        from,
+        end,
+        true,
+        detail,
+        script_diffs,
+        flatten,
+    );
     let count = relocate_rows(&mut rows, start, from, blocks, true);
     rhythm::space(t, &mut rows);
     let mut last_step = None;

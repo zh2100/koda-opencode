@@ -10,10 +10,10 @@ use opencode_kit::model::{Attachment, Message, Part, Transcript};
 use rune::{Cx, El, Key, KeyEvent, Play, TextEdit, Tx, Waker, col, el};
 use rune_knobs::Knobs;
 
+use crate::arrivals::{Arrivals, Seen};
 use crate::composer::attachments::push_unique;
 use crate::composer::history::{Entry, PromptHistory, arrow_up};
 use crate::composer::{ComposerHost, dock, is_stop_shortcut_tx, land};
-use crate::arrivals::{Arrivals, Seen};
 use crate::fixture::{SESSION_ID, transcript};
 use crate::palette::{Pal, pal};
 use crate::style::INSTANT;
@@ -73,7 +73,10 @@ impl Host {
         let zoom = arg("--zoom")
             .and_then(|z| z.parse::<f32>().ok())
             .map_or(1.0, |z| z.clamp(0.5, 3.0));
-        let mut h = Self { zoom, ..Self::default() };
+        let mut h = Self {
+            zoom,
+            ..Self::default()
+        };
         if let Some(th) = arg("--theme")
             && th != "dark"
             && th != "light"
@@ -154,7 +157,10 @@ impl ComposerHost for Host {
             opencode_kit::model::set_user_files(&mid, files);
         }
         if let Some(t) = self.talk.borrow_mut().as_mut() {
-            t.messages.push(Message::User { id: mid.clone(), text });
+            t.messages.push(Message::User {
+                id: mid.clone(),
+                text,
+            });
         }
         let focused = self.edit.focused;
         self.edit = TextEdit::new("");
@@ -228,8 +234,10 @@ pub fn view(s: &Host, cx: &mut Cx<Host>) -> El {
     crate::themes::set_active(&s.theme);
     let p: &Pal = pal(is_dark(cx));
     let body = if s.show_composer {
-        s.with_transcript(SESSION_ID, |t| crate::timeline_area(s, p, SESSION_ID, Some(t), Vec::new(), None))
-            .unwrap_or_else(|| crate::timeline_area(s, p, SESSION_ID, None, Vec::new(), None))
+        s.with_transcript(SESSION_ID, |t| {
+            crate::timeline_area(s, p, SESSION_ID, Some(t), Vec::new(), None)
+        })
+        .unwrap_or_else(|| crate::timeline_area(s, p, SESSION_ID, None, Vec::new(), None))
     } else {
         s.with_transcript(SESSION_ID, |t| crate::read_only(s, p, SESSION_ID, Some(t)))
             .unwrap_or_else(|| crate::read_only(s, p, SESSION_ID, None))
@@ -263,23 +271,24 @@ pub fn view(s: &Host, cx: &mut Cx<Host>) -> El {
         .child(el().key("zoomed").w_full().h_full().child(inner))
 }
 
-pub const READ_ONLY_VARIANTS: &[(&str, usize)] = &[
-    ("Settled", 0),
-    ("Streaming", 1),
-    ("Fold off", 2),
-];
+pub const READ_ONLY_VARIANTS: &[(&str, usize)] =
+    &[("Settled", 0), ("Streaming", 1), ("Fold off", 2)];
 
 pub fn open_read_only(s: &mut Host, _tx: &mut Play<Host>) {
     s.reload(s.variant == 1);
 }
 
 pub fn toggle_fold(s: &mut Host, tx: &mut Tx) {
-    let last = s.with_transcript(SESSION_ID, |t| {
-        t.messages.iter().rev().find_map(|m| match m {
-            Message::User { id, text } if text.lines().count() > crate::fold::OVER => Some(id.clone()),
-            _ => None,
+    let last = s
+        .with_transcript(SESSION_ID, |t| {
+            t.messages.iter().rev().find_map(|m| match m {
+                Message::User { id, text } if text.lines().count() > crate::fold::OVER => {
+                    Some(id.clone())
+                }
+                _ => None,
+            })
         })
-    }).flatten();
+        .flatten();
     if let Some(id) = last {
         crate::fold::flip(s, &id, false, tx);
     }
@@ -345,8 +354,12 @@ pub fn open_motion(s: &mut Host, tx: &mut Play<Host>) {
     for (i, more) in crate::fixture::MOTION_STREAM.iter().enumerate() {
         tx.after(0.6 + 0.5 * i as f64, move |s, _| stream(s, more));
     }
-    tx.after(3.0, |s, tx| crate::disclosure::toggle_group::<Host>("c-prt_m1".into())(s, tx));
-    tx.after(4.2, |s, tx| crate::disclosure::toggle_group::<Host>("c-prt_m1".into())(s, tx));
+    tx.after(3.0, |s, tx| {
+        crate::disclosure::toggle_group::<Host>("c-prt_m1".into())(s, tx)
+    });
+    tx.after(4.2, |s, tx| {
+        crate::disclosure::toggle_group::<Host>("c-prt_m1".into())(s, tx)
+    });
     tx.after(5.2, |s, _| arrive(s));
 }
 
@@ -371,4 +384,3 @@ fn arg(flag: &str) -> Option<String> {
     }
     None
 }
-

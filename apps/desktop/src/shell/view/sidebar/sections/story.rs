@@ -11,20 +11,38 @@ use super::*;
 use crate::stories::{Story, Trigger, replay, stage};
 use crate::tabs::sections::{self as sec, Section, drag, naming, select};
 
-const VARIANTS: &[(&str, usize)] = &[("Default", 0), ("Multi-selected", 1), ("Naming new section", 2), ("Collapsed section", 3), ("Walkthrough", 4)];
+const VARIANTS: &[(&str, usize)] = &[
+    ("Default", 0),
+    ("Multi-selected", 1),
+    ("Naming new section", 2),
+    ("Collapsed section", 3),
+    ("Walkthrough", 4),
+];
 
 const KEYS: &[Trigger] = &[
     replay(open),
-    Trigger { key: 's', label: "Select two tabs", run: |s, _| pick(s) },
-    Trigger { key: 'g', label: "Group the selection", run: |s, tx| {
-        let uids = sec::state(s).selection.uids().to_vec();
-        sec::create(s, &uids, tx);
-    } },
-    Trigger { key: 'f', label: "Fold the first section", run: |s, tx| {
-        if let Some(id) = sec::state(s).doc.sections.first().map(|x| x.id.clone()) {
-            sec::toggle(s, &id, tx);
-        }
-    } },
+    Trigger {
+        key: 's',
+        label: "Select two tabs",
+        run: |s, _| pick(s),
+    },
+    Trigger {
+        key: 'g',
+        label: "Group the selection",
+        run: |s, tx| {
+            let uids = sec::state(s).selection.uids().to_vec();
+            sec::create(s, &uids, tx);
+        },
+    },
+    Trigger {
+        key: 'f',
+        label: "Fold the first section",
+        run: |s, tx| {
+            if let Some(id) = sec::state(s).doc.sections.first().map(|x| x.id.clone()) {
+                sec::toggle(s, &id, tx);
+            }
+        },
+    },
 ];
 
 const TABS: [(&str, &str); 8] = [
@@ -62,7 +80,12 @@ fn setup(s: &mut App) {
     }
     let lumen = vec![uid(s, 1), uid(s, 2)];
     let st = sec::state_mut(s);
-    st.doc.sections = vec![Section { id: "story-lumen".into(), name: "Lumen".into(), collapsed: false, members: lumen }];
+    st.doc.sections = vec![Section {
+        id: "story-lumen".into(),
+        name: "Lumen".into(),
+        collapsed: false,
+        members: lumen,
+    }];
     st.selection = select::Selection::Empty;
     st.naming = Default::default();
     st.drag = Default::default();
@@ -122,11 +145,16 @@ fn walkthrough(play: &mut rune::Play<'_, App>) {
     });
     play.after(3.9, |s, play| carry(s, play, None));
     for (k, dy) in [-12.0, -30.0, -52.0, -76.0, -98.0].into_iter().enumerate() {
-        play.after(4.0 + k as f64 * 0.12, move |s, play| carry(s, play, Some(dy)));
+        play.after(4.0 + k as f64 * 0.12, move |s, play| {
+            carry(s, play, Some(dy))
+        });
     }
     play.after(4.85, |s, play| {
         let now = *s.clock;
-        if let drag::Effect::Reorder { id, to } = drag::step(&mut sec::state_mut(s).drag, drag::Event::Up { on_self: true, now }) {
+        if let drag::Effect::Reorder { id, to } = drag::step(
+            &mut sec::state_mut(s).drag,
+            drag::Event::Up { on_self: true, now },
+        ) {
             sec::reorder_section(s, &id, to);
         }
         drag::step(&mut sec::state_mut(s).drag, drag::Event::Press(None));
@@ -146,8 +174,18 @@ fn carry(s: &mut App, play: &mut rune::Play<'_, App>, dy: Option<f32>) {
     let Some(id) = newest(s) else { return };
     let event = match dy {
         None => {
-            let uids = sec::state(s).doc.get(&id).map(|x| x.members.clone()).unwrap_or_default();
-            drag::Event::DownSection { id, uids, items: sec::shown_items(s), start_scroll: 0.0, touch: false }
+            let uids = sec::state(s)
+                .doc
+                .get(&id)
+                .map(|x| x.members.clone())
+                .unwrap_or_default();
+            drag::Event::DownSection {
+                id,
+                uids,
+                items: sec::shown_items(s),
+                start_scroll: 0.0,
+                touch: false,
+            }
         }
         Some(dy) => drag::Event::MoveSection { dy, scroll_y: 0.0 },
     };
@@ -162,7 +200,12 @@ fn pick_one(s: &mut App, play: &mut rune::Play<'_, App>, i: usize) {
 }
 
 fn newest(s: &App) -> Option<String> {
-    sec::state(s).doc.sections.iter().find(|x| x.id != "story-lumen").map(|x| x.id.clone())
+    sec::state(s)
+        .doc
+        .sections
+        .iter()
+        .find(|x| x.id != "story-lumen")
+        .map(|x| x.id.clone())
 }
 
 fn fold_new(s: &mut App, play: &mut rune::Play<'_, App>) {

@@ -23,6 +23,12 @@ static SHELL_ENV: OnceLock<Option<BTreeMap<String, String>>> = OnceLock::new();
 /// AppImage for their own (`packages/client/src/service-contender.ts:13-14`, `opencode#67594`).
 const APPIMAGE_ENV: &[&str] = &["APPIMAGE", "APPDIR", "ARGV0", "OWD"];
 
+/// The bundled 2.6.x service exposes the legacy `generate_image` tool unless the old
+/// experimental flag is explicitly false. Keep this override in the child service environment so
+/// Koda's provider-backed MCP tools remain the only image route without changing the user's
+/// OpenCode configuration.
+const DISABLE_LEGACY_IMAGE_GENERATION: &str = r#"{"experimental":{"image_generate":false}}"#;
+
 fn strip_appimage_env(env: &mut BTreeMap<String, String>) {
     for key in APPIMAGE_ENV {
         env.remove(*key);
@@ -73,6 +79,7 @@ fn apply_service_overrides(env: &mut BTreeMap<String, String>, _isolated: bool) 
     env.insert("OPENCODE_EXPERIMENTAL_ICON_DISCOVERY".into(), "true".into());
     env.insert("OPENCODE_EXPERIMENTAL_FILEWATCHER".into(), "true".into());
     env.insert("OPENCODE_CLIENT".into(), "desktop".into());
+    env.insert("OPENCODE_CONFIG_CONTENT".into(), DISABLE_LEGACY_IMAGE_GENERATION.into());
 
     // Koda owns its service registration. Keeping the state below the Koda profile prevents a
     // separately installed client from being selected by accident and gives the installer one

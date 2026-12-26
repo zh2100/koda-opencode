@@ -18,9 +18,18 @@ use rune_theme_opencode::icons as ic;
 use crate::TimelineHost;
 
 /// `COPY_FEEDBACK_MS`: how long the tick stays.
-pub const SHOW: Knob = Knob::new("Copied tick", 0.4, 3.0, 2.0).step(0.1).label("Tick shows").about("Seconds the tick stays after Copy");
-pub const GROW: Knob = Knob::new("Copied grow", 0.0, 0.4, 0.15).step(0.01).label("Tick grows").about("Seconds the tick takes to grow in");
-pub const FROM: Knob = Knob::new("Copied from", 0.5, 1.0, 0.7).step(0.05).label("Grows from").about("The tick's starting scale");
+pub const SHOW: Knob = Knob::new("Copied tick", 0.4, 3.0, 2.0)
+    .step(0.1)
+    .label("Tick shows")
+    .about("Seconds the tick stays after Copy");
+pub const GROW: Knob = Knob::new("Copied grow", 0.0, 0.4, 0.15)
+    .step(0.01)
+    .label("Tick grows")
+    .about("Seconds the tick takes to grow in");
+pub const FROM: Knob = Knob::new("Copied from", 0.5, 1.0, 0.7)
+    .step(0.05)
+    .label("Grows from")
+    .about("The tick's starting scale");
 
 pub const GROUP: Group = Group::new("Copy", "copy", &[SHOW, GROW, FROM]).under("Timeline");
 
@@ -95,16 +104,32 @@ impl ZoneClicks {
                 Effects::none()
             }
             ClickEvent::PrimaryDown { key, now, point } => match self {
-                Self::One { key: prev, at, point: p0 } if prev == key && near(*p0, point, now - *at) => {
-                    *self = Self::Two { key: key.to_owned(), at: now, point };
+                Self::One {
+                    key: prev,
+                    at,
+                    point: p0,
+                } if prev == key && near(*p0, point, now - *at) => {
+                    *self = Self::Two {
+                        key: key.to_owned(),
+                        at: now,
+                        point,
+                    };
                     Effects::none()
                 }
-                Self::Two { key: prev, at, point: p1 } if prev == key && near(*p1, point, now - *at) => {
+                Self::Two {
+                    key: prev,
+                    at,
+                    point: p1,
+                } if prev == key && near(*p1, point, now - *at) => {
                     *self = Self::Idle;
                     Effects::one(ClickEffect::CopySection)
                 }
                 _ => {
-                    *self = Self::One { key: key.to_owned(), at: now, point };
+                    *self = Self::One {
+                        key: key.to_owned(),
+                        at: now,
+                        point,
+                    };
                     Effects::none()
                 }
             },
@@ -125,17 +150,22 @@ impl Copied {
         match event {
             Event::Copied { now, secs } => {
                 let until = now + secs;
-                self.ticks.insert(key.to_owned(), Feedback::Copied { until });
+                self.ticks
+                    .insert(key.to_owned(), Feedback::Copied { until });
                 Effects::one(Effect::WakeAt(until))
             }
             Event::Tick { now } => {
-                self.ticks.retain(|_, Feedback::Copied { until }| *until > now + 1e-9);
-                let next = self.ticks.values().map(|Feedback::Copied { until }| *until).reduce(f64::min);
+                self.ticks
+                    .retain(|_, Feedback::Copied { until }| *until > now + 1e-9);
+                let next = self
+                    .ticks
+                    .values()
+                    .map(|Feedback::Copied { until }| *until)
+                    .reduce(f64::min);
                 next.map_or(Effects::none(), |due| Effects::one(Effect::WakeAt(due)))
             }
         }
     }
-
 }
 
 /// Passively observes a button-down inside zone `key` and copies `copy` on triple-click, calling
@@ -154,7 +184,10 @@ pub fn observe_zone_press<S: TimelineHost>(
         return;
     }
     let now = s.clock();
-    let effects = s.copied_state_mut().clicks.step(ClickEvent::PrimaryDown { key, now, point });
+    let effects = s
+        .copied_state_mut()
+        .clicks
+        .step(ClickEvent::PrimaryDown { key, now, point });
     let mut copied_now = false;
     for ClickEffect::CopySection in effects {
         copied_now = true;
@@ -168,7 +201,10 @@ pub fn observe_zone_press<S: TimelineHost>(
 
 /// Shows the tick on copy button `key`.
 pub fn mark_copied<S: TimelineHost>(s: &mut S, key: impl Into<String>, tx: &mut Tx) {
-    let event = Event::Copied { now: s.clock(), secs: f64::from(s.knobs().get(&SHOW)) };
+    let event = Event::Copied {
+        now: s.clock(),
+        secs: f64::from(s.knobs().get(&SHOW)),
+    };
     for Effect::WakeAt(due) in s.copied_state_mut().step(&key.into(), event) {
         tx.wake_at(due);
     }
@@ -196,18 +232,35 @@ pub fn glyph<S: TimelineHost>(s: &S, key: &str, size: f32, color: rune::Color) -
 }
 
 /// [`glyph`] with `copy` as the resting icon.
-pub fn glyph_of<S: TimelineHost>(s: &S, key: &str, size: f32, color: rune::Color, copy: &'static rune::Icon) -> El {
+pub fn glyph_of<S: TimelineHost>(
+    s: &S,
+    key: &str,
+    size: f32,
+    color: rune::Color,
+    copy: &'static rune::Icon,
+) -> El {
     if is_copied(s, key) {
-        icon(&ic::CHECK, size).key("tick").color(color).transition(grow(s.knobs()))
+        icon(&ic::CHECK, size)
+            .key("tick")
+            .color(color)
+            .transition(grow(s.knobs()))
     } else {
-        icon(copy, size).key("copy-glyph").color(color).transition(Transition::none())
+        icon(copy, size)
+            .key("copy-glyph")
+            .color(color)
+            .transition(Transition::none())
     }
 }
 
 fn grow(k: &Knobs) -> Transition {
     let enter = Spring::new(k.get(&GROW).max(0.01), 0.0);
-    Transition::asymmetric(Transition::scale(k.get(&FROM)).combined(Transition::opacity()).allow_small_scale(), Transition::none())
-        .springs(SpringPair::new(enter, Spring::NONE))
+    Transition::asymmetric(
+        Transition::scale(k.get(&FROM))
+            .combined(Transition::opacity())
+            .allow_small_scale(),
+        Transition::none(),
+    )
+    .springs(SpringPair::new(enter, Spring::NONE))
 }
 
 /// Drops the ticks whose time is up, and wakes for the next.

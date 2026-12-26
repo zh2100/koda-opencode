@@ -35,8 +35,12 @@ pub(super) const GLIDE: Spring = Spring::new(0.26, 0.0);
 /// A fold opening or shutting: pops out of layout immediately on collapse so sibling blocks glide
 /// on `GLIDE` without a held phantom box.
 pub(super) fn fold() -> rune::Transition {
-    let mut t = rune::Transition::reveal(rune::Edge::Top).springs(rune::SpringPair::new(GLIDE, Spring::new(0.22, 0.0)));
-    let wipe = Some(rune::Reveal { edge: rune::Edge::Top, feather: 10.0 });
+    let mut t = rune::Transition::reveal(rune::Edge::Top)
+        .springs(rune::SpringPair::new(GLIDE, Spring::new(0.22, 0.0)));
+    let wipe = Some(rune::Reveal {
+        edge: rune::Edge::Top,
+        feather: 10.0,
+    });
     (t.insertion.reveal, t.removal.reveal) = (wipe, wipe);
     t.combined(rune::Transition::opacity())
 }
@@ -47,10 +51,19 @@ pub(super) fn list(s: &App, p: &Pal, lead: Option<El>) -> El {
     let st = sec::state(s);
     let nav_order = s.nav_order();
     let show_hints = crate::tab_hints::shown(s);
-    let mut items = col().key("sidebar-sections-items").w_full().mt(-REACH).on_layout_tx(|s: &mut App, r: [f32; 4], tx: &mut Tx| {
-        tx.live_only();
-        s.kernel.slots.untracked(&LIVE).rects.borrow_mut().insert("content".into(), r);
-    });
+    let mut items = col()
+        .key("sidebar-sections-items")
+        .w_full()
+        .mt(-REACH)
+        .on_layout_tx(|s: &mut App, r: [f32; 4], tx: &mut Tx| {
+            tx.live_only();
+            s.kernel
+                .slots
+                .untracked(&LIVE)
+                .rects
+                .borrow_mut()
+                .insert("content".into(), r);
+        });
     // What the last entry left below its own ground: a row's slot reaches `REACH` past it.
     let mut below: Option<f32> = None;
     for (n, entry) in laid.entries.iter().enumerate() {
@@ -65,7 +78,8 @@ pub(super) fn list(s: &App, p: &Pal, lead: Option<El>) -> El {
                 // 12 pt over a header, less what stands above it already; none over the first.
                 let above = below.map_or(REACH, |b| HEAD_ABOVE - b);
                 let carried_sec = st.drag.carried_section(&section.id);
-                let landing_sec = !st.drag.is_gesture() && section.members.first().is_some_and(|u| st.drag.landing(u));
+                let landing_sec = !st.drag.is_gesture()
+                    && section.members.first().is_some_and(|u| st.drag.landing(u));
                 let raised_sec = carried_sec.is_some() || landing_sec;
                 let created = st.naming.is_created(&section.id);
                 let mut block = col()
@@ -78,19 +92,32 @@ pub(super) fn list(s: &App, p: &Pal, lead: Option<El>) -> El {
                     .child(header::header(s, p, section, tabs));
                 below = Some(0.0);
                 if !section.collapsed {
-                    let rows = tabs.iter().filter_map(|&i| s.tabs.get(i).map(|t| row::tab_row(s, p, t, i, &nav_order, show_hints, created)));
+                    let rows = tabs.iter().filter_map(|&i| {
+                        s.tabs
+                            .get(i)
+                            .map(|t| row::tab_row(s, p, t, i, &nav_order, show_hints, created))
+                    });
                     let group = col()
                         .key(format!("sec-rows-{}", section.id))
                         .w_full()
                         .pt(REACH)
                         .children(rows)
                         .motion(GLIDE)
-                        .transition(if created { rune::Transition::none() } else { fold() });
+                        .transition(if created {
+                            rune::Transition::none()
+                        } else {
+                            fold()
+                        });
                     block = block.child(group);
                     below = Some(REACH);
                 }
                 block = match carried_sec {
-                    Some(dy) => block.radius(6.0).elevate(p.floating).raise().offset(0.0, dy).offset_motion(rune::Anim::INSTANT),
+                    Some(dy) => block
+                        .radius(6.0)
+                        .elevate(p.floating)
+                        .raise()
+                        .offset(0.0, dy)
+                        .offset_motion(rune::Anim::INSTANT),
                     None => {
                         let b = block.offset(0.0, st.drag.block_shift(&section.id));
                         if raised_sec { b.raise() } else { b }
@@ -169,6 +196,17 @@ pub(super) fn list(s: &App, p: &Pal, lead: Option<El>) -> El {
         .on_scroll_offset(move |at| scroll_pos.set(at));
     let scroll = session_view::scroller::scroller(sec::SCROLL_KEY)
         .bar(session_view::scroller::Bar::Hidden)
-        .build::<App>(p, viewport, col().key("gutter").w_full().pl(GUTTER).child(content));
-    col().key("sidebar-sections-list").w_full().grow(1.0).shrink().min_h(0.0).child(scroll).children(picked.then(|| bar::bar(s, p)))
+        .build::<App>(
+            p,
+            viewport,
+            col().key("gutter").w_full().pl(GUTTER).child(content),
+        );
+    col()
+        .key("sidebar-sections-list")
+        .w_full()
+        .grow(1.0)
+        .shrink()
+        .min_h(0.0)
+        .child(scroll)
+        .children(picked.then(|| bar::bar(s, p)))
 }

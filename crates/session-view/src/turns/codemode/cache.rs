@@ -35,10 +35,16 @@ thread_local! {
 const KEPT: usize = 4096;
 
 pub(in crate::turns) fn flatten(
-    id: &str, status: &ToolStatus, metadata: &Value, files: &[Attachment],
-    script_diffs: bool, execute_block: bool,
+    id: &str,
+    status: &ToolStatus,
+    metadata: &Value,
+    files: &[Attachment],
+    script_diffs: bool,
+    execute_block: bool,
 ) -> Parts {
-    if execute_block || *status == ToolStatus::Pending { return None; }
+    if execute_block || *status == ToolStatus::Pending {
+        return None;
+    }
     let mut h = rustc_hash::FxHasher::default();
     std::mem::discriminant(status).hash(&mut h);
     hash_json(metadata, &mut h);
@@ -53,8 +59,9 @@ pub(in crate::turns) fn flatten(
         {
             return part.parts.clone();
         }
-        let parts = super::flatten_execute_parts(id, status, metadata, files, script_diffs, execute_block)
-            .map(|parts| parts.into_iter().map(Rc::new).collect::<Rc<[_]>>());
+        let parts =
+            super::flatten_execute_parts(id, status, metadata, files, script_diffs, execute_block)
+                .map(|parts| parts.into_iter().map(Rc::new).collect::<Rc<[_]>>());
         if !cache.parts.contains_key(&key) {
             if cache.parts.len() >= KEPT
                 && let Some(old) = cache.order.pop_front()
@@ -63,7 +70,13 @@ pub(in crate::turns) fn flatten(
             }
             cache.order.push_back(key.clone());
         }
-        cache.parts.insert(key, Part { version, parts: parts.clone() });
+        cache.parts.insert(
+            key,
+            Part {
+                version,
+                parts: parts.clone(),
+            },
+        );
         parts
     })
 }
@@ -87,11 +100,16 @@ pub(crate) fn hash_json(value: &Value, h: &mut impl Hasher) {
         Value::String(v) => v.hash(h),
         Value::Array(v) => {
             v.len().hash(h);
-            for v in v { hash_json(v, h); }
+            for v in v {
+                hash_json(v, h);
+            }
         }
         Value::Object(v) => {
             v.len().hash(h);
-            for (key, v) in v { key.hash(h); hash_json(v, h); }
+            for (key, v) in v {
+                key.hash(h);
+                hash_json(v, h);
+            }
         }
     }
 }

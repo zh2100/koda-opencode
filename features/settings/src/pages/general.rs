@@ -1,5 +1,5 @@
-//! Settings › Preferences (`settings/general/general.tsx`): Interface layout, Language, Default
-//! environment, Auto-accept permissions, Show agent, Follow-up behavior, Submit question answers
+//! Settings › Preferences (`settings/general/general.tsx`): Language, Default environment,
+//! Auto-accept permissions, Show agent, Follow-up behavior, Submit question answers
 //! with, Pinch to zoom and Spellcheck, this app's own rows (Terminal placement, macOS Option-as-Meta, Windows shell
 //! prompt marks), and the sections plugins put on the page (`PluginSettingsSections page="general"`).
 
@@ -167,7 +167,7 @@ fn toggle_terminal_mark(s: &mut dyn SettingsHost, id: &'static str) {
     });
 }
 
-fn interface_rows<H: SettingsHost + PopupHost + 'static>(
+fn navigation_rows<H: SettingsHost + PopupHost + 'static>(
     s: &H,
     p: &Pal,
 ) -> Vec<(&'static str, El)> {
@@ -176,16 +176,7 @@ fn interface_rows<H: SettingsHost + PopupHost + 'static>(
         return super::sidebar_nav::rows(s, p);
     }
     if !st.navigation_prototype() {
-        let control = crate::interface_mode::control(s, p);
-        let row = setting_at(
-            p,
-            "settings-tab-layout",
-            t!("settings.general.row.interfaceMode.title"),
-            t!("settings.general.row.interfaceMode.description"),
-            control,
-            false,
-        );
-        return vec![("settings-tab-layout", row)];
+        return Vec::new();
     }
     let control = crate::navigation_mode::control(s, p);
     let mut rows = vec![(
@@ -238,7 +229,7 @@ pub fn view<H: SettingsHost + PopupHost + 'static>(s: &H, p: &Pal) -> El {
         .chord()
         .map_or_else(String::new, opencode_ui::keymap::base::sentence);
     let other_enter = key_words(st.question_submit.other());
-    let mut rows = interface_rows(s, p);
+    let mut rows = navigation_rows(s, p);
     rows.push((
         "settings-language",
         setting(

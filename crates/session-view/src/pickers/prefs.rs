@@ -29,13 +29,24 @@ pub struct ModelPrefs {
 }
 
 fn keys(v: &Value) -> Vec<String> {
-    v.as_array().into_iter().flatten()
-        .filter_map(|m| Some(format!("{}:{}", m["providerID"].as_str()?, m["modelID"].as_str()?)))
+    v.as_array()
+        .into_iter()
+        .flatten()
+        .filter_map(|m| {
+            Some(format!(
+                "{}:{}",
+                m["providerID"].as_str()?,
+                m["modelID"].as_str()?
+            ))
+        })
         .collect()
 }
 
 fn refs(keys: &[String]) -> Vec<Value> {
-    keys.iter().filter_map(|k| k.split_once(':')).map(|(p, m)| json!({ "providerID": p, "modelID": m })).collect()
+    keys.iter()
+        .filter_map(|k| k.split_once(':'))
+        .map(|(p, m)| json!({ "providerID": p, "modelID": m }))
+        .collect()
 }
 
 impl ModelPrefs {
@@ -43,16 +54,47 @@ impl ModelPrefs {
     pub fn from_json(v: &Value, write: Option<Write>) -> ModelPrefs {
         let mut recent = keys(&v["recent"]);
         recent.truncate(RECENT_LIMIT);
-        let user = v["user"].as_array().into_iter().flatten()
-            .filter_map(|m| Some((format!("{}:{}", m["providerID"].as_str()?, m["modelID"].as_str()?), m["visibility"].as_str()? == "show")))
+        let user = v["user"]
+            .as_array()
+            .into_iter()
+            .flatten()
+            .filter_map(|m| {
+                Some((
+                    format!("{}:{}", m["providerID"].as_str()?, m["modelID"].as_str()?),
+                    m["visibility"].as_str()? == "show",
+                ))
+            })
             .collect();
-        let speeds = v["speed"].as_object().into_iter().flatten()
-            .filter_map(|(k, speed)| Some((k.split_once('/').map(|(p, m)| format!("{p}:{m}"))?, speed.as_str()?.to_owned())))
+        let speeds = v["speed"]
+            .as_object()
+            .into_iter()
+            .flatten()
+            .filter_map(|(k, speed)| {
+                Some((
+                    k.split_once('/').map(|(p, m)| format!("{p}:{m}"))?,
+                    speed.as_str()?.to_owned(),
+                ))
+            })
             .collect();
-        let variants = v["variant"].as_object().into_iter().flatten()
-            .filter_map(|(k, variant)| Some((k.split_once('/').map(|(p, m)| format!("{p}:{m}"))?, variant.as_str()?.to_owned())))
+        let variants = v["variant"]
+            .as_object()
+            .into_iter()
+            .flatten()
+            .filter_map(|(k, variant)| {
+                Some((
+                    k.split_once('/').map(|(p, m)| format!("{p}:{m}"))?,
+                    variant.as_str()?.to_owned(),
+                ))
+            })
             .collect();
-        ModelPrefs { favorites: keys(&v["favorite"]), recent, user, speeds, variants, write }
+        ModelPrefs {
+            favorites: keys(&v["favorite"]),
+            recent,
+            user,
+            speeds,
+            variants,
+            write,
+        }
     }
 
     pub fn is_favorite(&self, key: &str) -> bool {
@@ -61,7 +103,10 @@ impl ModelPrefs {
 
     /// Whether Manage models showed (`Some(true)`) or hid the model; none when it never did.
     pub fn visibility(&self, key: &str) -> Option<bool> {
-        self.user.iter().find(|(k, _)| k == key).map(|(_, shown)| *shown)
+        self.user
+            .iter()
+            .find(|(k, _)| k == key)
+            .map(|(_, shown)| *shown)
     }
 
     /// Shows or hides models in the list, as Manage models' switches do.
@@ -114,7 +159,11 @@ impl ModelPrefs {
 
     /// Remembers the model `key`'s effort; "" is its default (`models.tsx` `setVariant`).
     pub fn set_variant(&mut self, key: &str, variant: &str) {
-        let variant = if variant.is_empty() { "default" } else { variant };
+        let variant = if variant.is_empty() {
+            "default"
+        } else {
+            variant
+        };
         if self.variants.get(key).is_some_and(|v| v == variant) {
             return;
         }
@@ -128,11 +177,25 @@ impl ModelPrefs {
             let (p, m) = k.split_once(':')?;
             Some(json!({ "providerID": p, "modelID": m, "visibility": if *shown { "show" } else { "hide" } }))
         }).collect();
-        let speed: serde_json::Map<String, Value> = self.speeds.iter()
-            .filter_map(|(k, speed)| Some((k.split_once(':').map(|(p, m)| format!("{p}/{m}"))?, json!(speed))))
+        let speed: serde_json::Map<String, Value> = self
+            .speeds
+            .iter()
+            .filter_map(|(k, speed)| {
+                Some((
+                    k.split_once(':').map(|(p, m)| format!("{p}/{m}"))?,
+                    json!(speed),
+                ))
+            })
             .collect();
-        let variant: serde_json::Map<String, Value> = self.variants.iter()
-            .filter_map(|(k, variant)| Some((k.split_once(':').map(|(p, m)| format!("{p}/{m}"))?, json!(variant))))
+        let variant: serde_json::Map<String, Value> = self
+            .variants
+            .iter()
+            .filter_map(|(k, variant)| {
+                Some((
+                    k.split_once(':').map(|(p, m)| format!("{p}/{m}"))?,
+                    json!(variant),
+                ))
+            })
             .collect();
         let body = json!({ "favorite": refs(&self.favorites), "recent": refs(&self.recent), "user": user, "speed": speed, "variant": variant }).to_string();
         write(body);

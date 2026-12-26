@@ -27,12 +27,12 @@ use rune::color::{hex, srgb_decode, srgb_encode};
 use rune::{Color, Easing, El, LoopSpec, TextStyle, el, text};
 
 use crate::TimelineHost;
-use crate::run_state::{LiveActivity, SessionRunState};
 use crate::knobs::{
-    WORKING_BAND, WORKING_DIRECTION, WORKING_INTENSITY, WORKING_PACE, WORKING_PAUSE, WORKING_PERIOD, WORKING_SOFTNESS, WORKING_SPEED, WORKING_UNIT,
-    secs,
+    WORKING_BAND, WORKING_DIRECTION, WORKING_INTENSITY, WORKING_PACE, WORKING_PAUSE,
+    WORKING_PERIOD, WORKING_SOFTNESS, WORKING_SPEED, WORKING_UNIT, secs,
 };
 use crate::palette::Pal;
+use crate::run_state::{LiveActivity, SessionRunState};
 use crate::style::UI;
 
 /// Explicit turn-end handoff state machine synchronizing `Working -> Copy` with the streaming
@@ -42,10 +42,18 @@ pub enum Handoff {
     #[default]
     Idle,
     /// Turn is actively running or Adaptive Drip is still draining buffered bytes.
-    Active { session: String, run_key: String, saw_reply: bool },
+    Active {
+        session: String,
+        run_key: String,
+        saw_reply: bool,
+    },
     /// Server & Drip finished; waiting for `El::on_growth_settled` (max 280 ms safety cap) so
     /// `Working -> Copy` runs on a completely still frame.
-    Settling { session: String, run_key: String, deadline: f64 },
+    Settling {
+        session: String,
+        run_key: String,
+        deadline: f64,
+    },
     /// Visual ink landed (or unpinned / Esc / Reduced Motion / tool-only bypassed settling).
     Settled { session: String, run_key: String },
 }
@@ -97,7 +105,11 @@ enum Hold {
     Steady,
     /// `session`'s call returned: `words` show until `until` on the app clock, unless the run
     /// moves on to something other than Working first.
-    Holding { session: String, words: &'static str, until: f64 },
+    Holding {
+        session: String,
+        words: &'static str,
+        until: f64,
+    },
 }
 
 /// What [`sync`] saw for the active session: the words its run reads as now (`raw`), and the
@@ -117,10 +129,29 @@ fn hold_step(hold: &Hold, seen: HoldSeen) -> (Hold, Option<&'static str>) {
     let held = [opencode_i18n::t!("session.timeline.status.waitingShell")];
     match (hold, seen.raw) {
         (_, None) => (Hold::Steady, None),
-        (Hold::Holding { session, words, until }, Some((id, now))) if session == id && now == working && seen.now < *until => (hold.clone(), Some(*words)),
-        (Hold::Steady, Some((id, now))) if now == working && seen.shown.is_some_and(|(at, was)| at == id && held.contains(&was)) => {
+        (
+            Hold::Holding {
+                session,
+                words,
+                until,
+            },
+            Some((id, now)),
+        ) if session == id && now == working && seen.now < *until => (hold.clone(), Some(*words)),
+        (Hold::Steady, Some((id, now)))
+            if now == working
+                && seen
+                    .shown
+                    .is_some_and(|(at, was)| at == id && held.contains(&was)) =>
+        {
             let words = seen.shown.map_or(working, |(_, was)| was);
-            (Hold::Holding { session: id.to_owned(), words, until: seen.now + HOLD }, Some(words))
+            (
+                Hold::Holding {
+                    session: id.to_owned(),
+                    words,
+                    until: seen.now + HOLD,
+                },
+                Some(words),
+            )
         }
         (_, Some((_, now))) => (Hold::Steady, Some(now)),
     }
@@ -136,7 +167,11 @@ enum Relabel {
     /// carries on from where it was ([`finish_pass`]) until it ends. `band` is the rest of that
     /// pass once the words changed again within it, set from where the band was then; `None`
     /// finishes the pass `old` was in over whatever words show.
-    Finishing { old: &'static str, at: f64, band: Option<Band> },
+    Finishing {
+        old: &'static str,
+        at: f64,
+        band: Option<Band>,
+    },
 }
 
 /// What a working session waits on the user for.
@@ -157,7 +192,9 @@ pub fn status<S: TimelineHost>(s: &S, session: &str, run: SessionRunState) -> &'
         return words_of(s, run);
     }
     match &s.working_state().hold {
-        Hold::Holding { session: at, words, .. } if at == session => words,
+        Hold::Holding {
+            session: at, words, ..
+        } if at == session => words,
         _ => words_of(s, run),
     }
 }
@@ -167,7 +204,12 @@ pub fn status<S: TimelineHost>(s: &S, session: &str, run: SessionRunState) -> &'
 fn words_of<S: TimelineHost>(s: &S, run: SessionRunState) -> &'static str {
     match run.activity() {
         Some(LiveActivity::Preparing(words)) => words,
-        activity => s.working_state().label.unwrap_or_else(|| activity.map_or(opencode_i18n::t!("session.timeline.status.working"), LiveActivity::words)),
+        activity => s.working_state().label.unwrap_or_else(|| {
+            activity.map_or(
+                opencode_i18n::t!("session.timeline.status.working"),
+                LiveActivity::words,
+            )
+        }),
     }
 }
 
@@ -183,7 +225,9 @@ pub fn thinking<S: TimelineHost>(s: &S, session: &str) -> bool {
         return false;
     }
     let revert = s.session_revert(session);
-    s.with_transcript(session, |t| crate::turns::ends_in_thought(&t.messages[..t.visible_len(revert)], &detail)) == Some(true)
+    s.with_transcript(session, |t| {
+        crate::turns::ends_in_thought(&t.messages[..t.visible_len(revert)], &detail)
+    }) == Some(true)
 }
 
 /// Trailing live reasoning parts of the active turn (`packages/session-ui/src/timeline-next/projection.ts`:
@@ -199,26 +243,47 @@ pub struct LiveThoughts<'a> {
 
 /// Collects the consecutive trailing reasoning parts at the end of `messages`, matching
 /// `turns::ends_in_thought` and official's `trailingThoughts`.
-pub fn live_thoughts<'a>(messages: &'a [opencode_kit::model::Message], detail: &crate::detail::Detail) -> Option<LiveThoughts<'a>> {
+pub fn live_thoughts<'a>(
+    messages: &'a [opencode_kit::model::Message],
+    detail: &crate::detail::Detail,
+) -> Option<LiveThoughts<'a>> {
     use opencode_kit::model::{Message, NoticeKind, Part};
     let mut found: Vec<(&'a str, usize, &'a str, bool)> = Vec::new();
     'walk: for m in messages.iter().rev() {
         let a = match m {
             Message::Assistant(a) => a,
-            Message::Notice(n) if n.kind == NoticeKind::Idle || crate::detail::notice_placement(n, detail) == crate::detail::Placement::Hidden => continue,
+            Message::Notice(n)
+                if n.kind == NoticeKind::Idle
+                    || crate::detail::notice_placement(n, detail)
+                        == crate::detail::Placement::Hidden =>
+            {
+                continue;
+            }
             _ => break,
         };
-        let mut ordinal = a.parts.iter().filter(|p| matches!(p, Part::Reasoning { .. })).count();
+        let mut ordinal = a
+            .parts
+            .iter()
+            .filter(|p| matches!(p, Part::Reasoning { .. }))
+            .count();
         for part in a.parts.iter().rev() {
             match part {
                 Part::Text { text } if text.trim().is_empty() => {}
-                Part::Reasoning { text, completed, .. } => {
+                Part::Reasoning {
+                    text, completed, ..
+                } => {
                     ordinal = ordinal.saturating_sub(1);
                     found.push((&a.id, ordinal, text.as_str(), completed.is_none()));
                 }
-                Part::Tool { name, input, status, metadata, .. }
-                    if crate::activity::rules::rule(name, input).hidden
-                        || (crate::activity::rules::stopped(status, metadata) && input.as_object().is_none_or(|o| o.is_empty())) => {}
+                Part::Tool {
+                    name,
+                    input,
+                    status,
+                    metadata,
+                    ..
+                } if crate::activity::rules::rule(name, input).hidden
+                    || (crate::activity::rules::stopped(status, metadata)
+                        && input.as_object().is_none_or(|o| o.is_empty())) => {}
                 _ => break 'walk,
             }
         }
@@ -234,7 +299,12 @@ pub fn live_thoughts<'a>(messages: &'a [opencode_kit::model::Message], detail: &
         .collect();
     let has_details = parts.iter().any(|p| !p.body.trim().is_empty());
     let heading = parts.iter().rev().find_map(|p| reasoning_heading(p.body));
-    Some(LiveThoughts { key: format!("r-{msg}-{idx}"), parts, heading, has_details })
+    Some(LiveThoughts {
+        key: format!("r-{msg}-{idx}"),
+        parts,
+        heading,
+        has_details,
+    })
 }
 
 impl Working {
@@ -249,7 +319,8 @@ impl Working {
     }
 
     pub fn label(&self) -> &'static str {
-        self.label.unwrap_or(opencode_i18n::t!("session.timeline.status.working"))
+        self.label
+            .unwrap_or(opencode_i18n::t!("session.timeline.status.working"))
     }
     /// When `session`'s run started, while the host counts it live; the sweep keeps its rhythm
     /// from then.
@@ -259,7 +330,11 @@ impl Working {
     /// Shows `label` from `now` on (app clock).
     pub fn relabel(&mut self, label: &'static str, now: f64) {
         if self.relabeled == Relabel::Steady {
-            self.relabeled = Relabel::Finishing { old: self.label(), at: now, band: None };
+            self.relabeled = Relabel::Finishing {
+                old: self.label(),
+                at: now,
+                band: None,
+            };
         }
         self.label = Some(label);
         self.poll_clock.set(now);
@@ -271,7 +346,9 @@ impl Working {
     }
     /// Last live activity seen for `session`, preserved across `Handoff::Settling`.
     pub fn settling_activity(&self, session: &str) -> Option<LiveActivity> {
-        self.last_activity.as_ref().and_then(|(s, a)| (s == session).then_some(*a))
+        self.last_activity
+            .as_ref()
+            .and_then(|(s, a)| (s == session).then_some(*a))
     }
 }
 
@@ -285,15 +362,23 @@ pub fn on_growth_settled<S: TimelineHost>(s: &mut S, tx: &mut rune::Tx) {
     let clock = s.clock();
     let w = s.working_state_mut();
     w.poll_clock.set(clock);
-    if let Handoff::Settling { session, run_key, .. } = std::mem::take(&mut w.handoff) {
+    if let Handoff::Settling {
+        session, run_key, ..
+    } = std::mem::take(&mut w.handoff)
+    {
         w.handoff = Handoff::Settled { session, run_key };
         w.transitions = w.transitions.wrapping_add(1);
-        tx.wake_after(std::time::Duration::from_secs_f64(f64::from(fade::FADE_OUT)));
+        tx.wake_after(std::time::Duration::from_secs_f64(f64::from(
+            fade::FADE_OUT,
+        )));
     }
 }
 
 /// Active turn's `(run_key, reply_id, has_prose)` for synchronizing `Handoff` in `working::sync`.
-fn active_turn_info<S: TimelineHost>(s: &S, session: &str) -> Option<(String, Option<String>, bool)> {
+fn active_turn_info<S: TimelineHost>(
+    s: &S,
+    session: &str,
+) -> Option<(String, Option<String>, bool)> {
     let revert = s.session_revert(session);
     s.with_transcript(session, |t| {
         let vis = &t.messages[..t.visible_len(revert)];
@@ -330,44 +415,95 @@ pub fn sync<S: TimelineHost>(s: &mut S, tx: &mut rune::Tx) -> bool {
     s.working_state().poll_clock.set(clock);
     let active_sid = s.active_session_id().map(str::to_owned);
     let turn_info = active_sid.as_deref().and_then(|id| active_turn_info(s, id));
-    let active_live = active_sid.as_deref().is_some_and(|id| s.is_session_live(id));
-    let active_draining = active_sid.as_deref().zip(turn_info.as_ref().and_then(|(_, r, _)| r.as_deref()))
+    let active_live = active_sid
+        .as_deref()
+        .is_some_and(|id| s.is_session_live(id));
+    let active_draining = active_sid
+        .as_deref()
+        .zip(turn_info.as_ref().and_then(|(_, r, _)| r.as_deref()))
         .is_some_and(|(id, mid)| s.line_hold().is_draining(id, mid));
     let active_has_prose = turn_info.as_ref().is_some_and(|(_, _, p)| *p);
-    let separate_thinking = s.timeline_detail().placement(crate::detail::Category::Thinking) == crate::detail::Placement::Separate;
-    let raw = s.active_session_id().filter(|id| s.is_session_live(id)).and_then(|id| {
-        let run = s.run_state(id);
-        // Where Thinking stands apart, `Block::Thought { live: true }` stands in for the status lane.
-        (!(separate_thinking && run.activity() == Some(LiveActivity::Thinking))).then(|| (id, words_of(s, run)))
-    });
+    let separate_thinking = s
+        .timeline_detail()
+        .placement(crate::detail::Category::Thinking)
+        == crate::detail::Placement::Separate;
+    let raw = s
+        .active_session_id()
+        .filter(|id| s.is_session_live(id))
+        .and_then(|id| {
+            let run = s.run_state(id);
+            // Where Thinking stands apart, `Block::Thought { live: true }` stands in for the status lane.
+            (!(separate_thinking && run.activity() == Some(LiveActivity::Thinking)))
+                .then(|| (id, words_of(s, run)))
+        });
     let w = s.working_state();
-    let (mut hold, mut held) = hold_step(&w.hold, HoldSeen { raw, shown: w.shown.as_ref().map(|(id, x)| (id.as_str(), *x)), now: clock });
+    let (mut hold, mut held) = hold_step(
+        &w.hold,
+        HoldSeen {
+            raw,
+            shown: w.shown.as_ref().map(|(id, x)| (id.as_str(), *x)),
+            now: clock,
+        },
+    );
     // Clear "Waiting for shell" hold immediately once prose streams or the run stops.
-    if active_has_prose && matches!(hold, Hold::Holding { .. }) && raw.is_some_and(|(_, w)| w == opencode_i18n::t!("session.timeline.status.working")) {
+    if active_has_prose
+        && matches!(hold, Hold::Holding { .. })
+        && raw.is_some_and(|(_, w)| w == opencode_i18n::t!("session.timeline.status.working"))
+    {
         hold = Hold::Steady;
         held = raw.map(|(_, w)| w);
     }
     let next_handoff = match (&w.handoff, active_sid.as_deref(), turn_info.as_ref()) {
         (_, Some(sid), Some((rk, _, has_prose))) if active_live || active_draining => {
-            Handoff::Active { session: sid.to_owned(), run_key: rk.clone(), saw_reply: *has_prose }
+            Handoff::Active {
+                session: sid.to_owned(),
+                run_key: rk.clone(),
+                saw_reply: *has_prose,
+            }
         }
-        (Handoff::Active { session, run_key, saw_reply }, Some(sid), Some((rk, _, has_prose)))
-            if session == sid && run_key == rk =>
-        {
+        (
+            Handoff::Active {
+                session,
+                run_key,
+                saw_reply,
+            },
+            Some(sid),
+            Some((rk, _, has_prose)),
+        ) if session == sid && run_key == rk => {
             let pinned = s.ends().at_end(sid);
             let stopped = s.is_session_stopped(sid);
             let reduced = s.reduced_motion();
             if (*saw_reply || *has_prose) && pinned && !stopped && !reduced {
-                Handoff::Settling { session: sid.to_owned(), run_key: rk.clone(), deadline: clock + SETTLE_CAP }
+                Handoff::Settling {
+                    session: sid.to_owned(),
+                    run_key: rk.clone(),
+                    deadline: clock + SETTLE_CAP,
+                }
             } else {
-                Handoff::Settled { session: sid.to_owned(), run_key: rk.clone() }
+                Handoff::Settled {
+                    session: sid.to_owned(),
+                    run_key: rk.clone(),
+                }
             }
         }
-        (Handoff::Settling { session, run_key, deadline }, Some(sid), Some((rk, _, _)))
-            if session == sid && run_key == rk =>
-        {
-            if clock >= *deadline || !s.ends().at_end(sid) || s.is_session_stopped(sid) || s.reduced_motion() {
-                Handoff::Settled { session: sid.to_owned(), run_key: rk.clone() }
+        (
+            Handoff::Settling {
+                session,
+                run_key,
+                deadline,
+            },
+            Some(sid),
+            Some((rk, _, _)),
+        ) if session == sid && run_key == rk => {
+            if clock >= *deadline
+                || !s.ends().at_end(sid)
+                || s.is_session_stopped(sid)
+                || s.reduced_motion()
+            {
+                Handoff::Settled {
+                    session: sid.to_owned(),
+                    run_key: rk.clone(),
+                }
             } else {
                 w.handoff.clone()
             }
@@ -388,7 +524,9 @@ pub fn sync<S: TimelineHost>(s: &mut S, tx: &mut rune::Tx) -> bool {
         && pass_end(s, w).is_none_or(|end| clock < end)
         && w.since.keys().all(|id| s.is_session_live(id));
     if quiet {
-        s.for_each_tracked_session(|id| quiet &= w.since.contains_key(id) || !s.is_session_live(id));
+        s.for_each_tracked_session(|id| {
+            quiet &= w.since.contains_key(id) || !s.is_session_live(id)
+        });
     }
     if quiet {
         arm(s, clock, tx);
@@ -397,11 +535,16 @@ pub fn sync<S: TimelineHost>(s: &mut S, tx: &mut rune::Tx) -> bool {
     // New words on the same run: the pass under way carries on from where it was rather than
     // the sweep starting afresh (`Relabel::Finishing`), so its light never jumps.
     let relabel = match (&w.shown, words) {
-        (Some((a, old)), Some((b, new))) if a == b && old != &new => Some(relabeled(s, w, b, old, new, clock)),
+        (Some((a, old)), Some((b, new))) if a == b && old != &new => {
+            Some(relabeled(s, w, b, old, new, clock))
+        }
         _ => None,
     };
     let shown = words.map(|(id, words)| (id.to_owned(), words));
-    let live_activity = active_sid.as_deref().filter(|id| s.is_session_live(id)).and_then(|id| s.run_state(id).activity());
+    let live_activity = active_sid
+        .as_deref()
+        .filter(|id| s.is_session_live(id))
+        .and_then(|id| s.run_state(id).activity());
     let mut working = std::mem::take(s.working_state_mut());
     let handoff_changed = working.handoff != next_handoff;
     let hold_changed = working.hold != hold;
@@ -413,7 +556,8 @@ pub fn sync<S: TimelineHost>(s: &mut S, tx: &mut rune::Tx) -> bool {
         _ => working.last_activity.clone(),
     };
     let activity_changed = working.last_activity != next_activity;
-    let mut active_changed = words_changed || hold_changed || handoff_changed || fades_settled || activity_changed;
+    let mut active_changed =
+        words_changed || hold_changed || handoff_changed || fades_settled || activity_changed;
     let mut changed = words_changed || hold_changed || handoff_changed || fades_settled;
     working.last_activity = next_activity;
     working.shown = shown;
@@ -422,18 +566,26 @@ pub fn sync<S: TimelineHost>(s: &mut S, tx: &mut rune::Tx) -> bool {
     // Advance fades in background when a turn settles while scrolled offscreen so scrolling back
     // never replays a stale Working -> Copy transition.
     if handoff_changed
-        && let Handoff::Settled { ref session, ref run_key } = working.handoff
+        && let Handoff::Settled {
+            ref session,
+            ref run_key,
+        } = working.handoff
         && !s.ends().at_end(session)
     {
         let tk = format!("{session}\u{0}{run_key}");
         working.fades.working.show(&tk, false, clock, true);
-        working.fades.footer.show(&tk, active_has_prose, clock, true);
+        working
+            .fades
+            .footer
+            .show(&tk, active_has_prose, clock, true);
     }
     if let Some(next) = relabel {
         active_changed |= working.relabeled != next;
         working.relabeled = next;
     }
-    let prev_active_since = active_sid.as_deref().and_then(|id| working.since.get(id).copied());
+    let prev_active_since = active_sid
+        .as_deref()
+        .and_then(|id| working.since.get(id).copied());
     let runs = working.since.len();
     working.since.retain(|id, _| s.is_session_live(id));
     changed |= working.since.len() != runs;
@@ -446,14 +598,20 @@ pub fn sync<S: TimelineHost>(s: &mut S, tx: &mut rune::Tx) -> bool {
     if pass_end(s, &working).is_some_and(|end| clock >= end) {
         // The new words' passes run from the end of the one they interrupted, where the
         // band is out of sight: a row that mounts again picks up the same rhythm.
-        if let (Some(id), Some(end)) = (s.active_session_id(), pass_end(s, &working).filter(|end| end.is_finite())) {
+        if let (Some(id), Some(end)) = (
+            s.active_session_id(),
+            pass_end(s, &working).filter(|end| end.is_finite()),
+        ) {
             working.since.insert(id.to_owned(), end);
         }
         working.relabeled = Relabel::Steady;
         active_changed = true;
         changed = true;
     }
-    active_changed |= active_sid.as_deref().and_then(|id| working.since.get(id).copied()) != prev_active_since;
+    active_changed |= active_sid
+        .as_deref()
+        .and_then(|id| working.since.get(id).copied())
+        != prev_active_since;
     working.poll_clock.set(clock);
     if active_changed {
         working.transitions = working.transitions.wrapping_add(1);
@@ -471,8 +629,15 @@ pub fn sync<S: TimelineHost>(s: &mut S, tx: &mut rune::Tx) -> bool {
 /// When the pass a new label interrupted ends, on the app clock, while one is finishing:
 /// at once (`NEG_INFINITY`) when the active session has no run to count it from.
 fn pass_end<S: TimelineHost>(s: &S, w: &Working) -> Option<f64> {
-    let Relabel::Finishing { old, at, .. } = w.relabeled else { return None };
-    let Some(since) = s.active_session_id().and_then(|id| w.since.get(id).copied()) else { return Some(f64::NEG_INFINITY) };
+    let Relabel::Finishing { old, at, .. } = w.relabeled else {
+        return None;
+    };
+    let Some(since) = s
+        .active_session_id()
+        .and_then(|id| w.since.get(id).copied())
+    else {
+        return Some(f64::NEG_INFINITY);
+    };
     let period = band_of(s, old).period;
     Some(since + (((at - since) / period).floor() + 1.0) * period)
 }
@@ -481,12 +646,40 @@ fn pass_end<S: TimelineHost>(s: &S, w: &Working) -> Option<f64> {
 /// steady sweep starts finishing its pass over the new words. One already finishing (the words
 /// changed twice in a pass, as Working between two shell calls does) carries on from where its
 /// band is now, so a wider label never throws it sideways.
-fn relabeled<S: TimelineHost>(s: &S, w: &Working, session: &str, old: &'static str, new: &str, clock: f64) -> Relabel {
-    let Relabel::Finishing { old: first, at, band } = w.relabeled else { return Relabel::Finishing { old, at: clock, band: None } };
-    let Some(since) = w.since.get(session).copied() else { return w.relabeled };
+fn relabeled<S: TimelineHost>(
+    s: &S,
+    w: &Working,
+    session: &str,
+    old: &'static str,
+    new: &str,
+    clock: f64,
+) -> Relabel {
+    let Relabel::Finishing {
+        old: first,
+        at,
+        band,
+    } = w.relabeled
+    else {
+        return Relabel::Finishing {
+            old,
+            at: clock,
+            band: None,
+        };
+    };
+    let Some(since) = w.since.get(session).copied() else {
+        return w.relabeled;
+    };
     let was = band_of(s, first);
     let now = finishing(was, band, width(old), since, at);
-    Relabel::Finishing { old: first, at, band: Some(finish_pass(now, width(new), pass_phase(clock, since, was.period))) }
+    Relabel::Finishing {
+        old: first,
+        at,
+        band: Some(finish_pass(
+            now,
+            width(new),
+            pass_phase(clock, since, was.period),
+        )),
+    }
 }
 
 /// The rest of the pass `was` was on when its words changed `at`, over words `w` wide (or the
@@ -512,7 +705,10 @@ fn arm<S: TimelineHost>(s: &S, clock: f64, tx: &mut rune::Tx) {
         Handoff::Settling { deadline, .. } => Some(deadline),
         _ => None,
     };
-    let due = [w.fades.leaving_until(), pass_end(s, w), hold, settle].into_iter().flatten().fold(f64::INFINITY, f64::min);
+    let due = [w.fades.leaving_until(), pass_end(s, w), hold, settle]
+        .into_iter()
+        .flatten()
+        .fold(f64::INFINITY, f64::min);
     if due.is_finite() {
         tx.wake_after(std::time::Duration::from_secs_f64((due - clock).max(0.0)));
     }
@@ -521,9 +717,20 @@ fn arm<S: TimelineHost>(s: &S, clock: f64, tx: &mut rune::Tx) {
 /// The label alone, as wide as its `words`, as Desktop's Working is. Hidden, it is drawn still:
 /// its loops would keep waking frames. On the active session's last lane (`morph`) new words
 /// take its one slot once the old are out ([`WordMorph`]), so it changes width only out of sight.
-pub fn row<S: TimelineHost>(s: &S, p: &Pal, session: &str, live: bool, words: &'static str, drum_key: Option<&str>) -> El {
+pub fn row<S: TimelineHost>(
+    s: &S,
+    p: &Pal,
+    session: &str,
+    live: bool,
+    words: &'static str,
+    drum_key: Option<&str>,
+) -> El {
     let Some(key) = drum_key else {
-        return rune::row().w(width(words)).h(LINE).center_y().child(label_str(s, p, session, live, true, words));
+        return rune::row()
+            .w(width(words))
+            .h(LINE)
+            .center_y()
+            .child(label_str(s, p, session, live, true, words));
     };
     // Only the live face sweeps: it keeps one node across new words, so the light carries on
     // over them. A face rolling out is a fresh node whose loops would only wait unseen.
@@ -562,22 +769,45 @@ pub fn width(label: &str) -> f32 {
 
 /// The label in its ink (Working's weak ink while `on`), with the sweep over it when `sweep`
 /// too, unless motion is reduced.
-fn label_str<S: TimelineHost>(s: &S, p: &Pal, session: &str, on: bool, sweep: bool, words: &str) -> El {
+fn label_str<S: TimelineHost>(
+    s: &S,
+    p: &Pal,
+    session: &str,
+    on: bool,
+    sweep: bool,
+    words: &str,
+) -> El {
     let (weak, strong) = colors(p);
     let ink = if on { weak } else { p.muted };
-    let base = rune::row().key("label").w_full().h(LINE).child(text(words.to_owned()).key("a").font(UI).color(ink));
+    let base = rune::row()
+        .key("label")
+        .w_full()
+        .h(LINE)
+        .child(text(words.to_owned()).key("a").font(UI).color(ink));
     if !on || !sweep || words.is_empty() || s.reduced_motion() {
         return base;
     }
     let clock = s.working_state().poll_clock();
-    let run = Run { since: s.working_state().since.get(session).copied().unwrap_or(clock), now: clock };
+    let run = Run {
+        since: s
+            .working_state()
+            .since
+            .get(session)
+            .copied()
+            .unwrap_or(clock),
+        now: clock,
+    };
     let lit = weak.mix(strong, s.knobs().get(&WORKING_INTENSITY));
     let w = width(words);
     let mut b = band_of(s, words);
     // The sweep's finishing pass is the active session's (`sync`): another session drawn
     // beside it keeps its own rhythm. The pass carries on over the words the slot shows now,
     // never the words it showed before.
-    let relabeled = if s.active_session_id() == Some(session) { s.working_state().relabeled } else { Relabel::Steady };
+    let relabeled = if s.active_session_id() == Some(session) {
+        s.working_state().relabeled
+    } else {
+        Relabel::Steady
+    };
     if let Relabel::Finishing { old, at, band } = relabeled {
         let was = band_of(s, old);
         if ((clock - run.since) / was.period).floor() == ((at - run.since) / was.period).floor() {
@@ -600,7 +830,17 @@ pub fn shimmer<S: TimelineHost>(s: &S, p: &Pal, words: &str, font: TextStyle) ->
     }
     let lit = weak.mix(strong, s.knobs().get(&WORKING_INTENSITY));
     let w = rune::text::measure(words, &[], font, None).0;
-    sweep(Run { since: 0.0, now: 0.0 }, words, font, base, lit, band(s, w))
+    sweep(
+        Run {
+            since: 0.0,
+            now: 0.0,
+        },
+        words,
+        font,
+        base,
+        lit,
+        band(s, w),
+    )
 }
 
 /// Where a run is: when it started and the app clock now.
@@ -641,7 +881,15 @@ pub fn band<S: TimelineHost>(s: &S, w: f32) -> Band {
 /// pass ends) goes through here, so they agree.
 fn band_of<S: TimelineHost>(s: &S, words: &str) -> Band {
     let waiting = words == opencode_i18n::t!("session.timeline.status.waitingShell");
-    band_for(s, width(words), if waiting { WAITING_SPEED } else { s.knobs().get(&WORKING_SPEED) })
+    band_for(
+        s,
+        width(words),
+        if waiting {
+            WAITING_SPEED
+        } else {
+            s.knobs().get(&WORKING_SPEED)
+        },
+    )
 }
 
 /// "Waiting for shell"'s sweep speed, in points a second.
@@ -649,15 +897,34 @@ const WAITING_SPEED: f32 = 190.0;
 
 fn band_for<S: TimelineHost>(s: &S, w: f32, speed: f32) -> Band {
     let k = s.knobs();
-    let width = (if k.get(&WORKING_UNIT) > 0.5 { w * k.get(&WORKING_BAND) / 100.0 } else { k.get(&WORKING_BAND) }).max(4.0);
+    let width = (if k.get(&WORKING_UNIT) > 0.5 {
+        w * k.get(&WORKING_BAND) / 100.0
+    } else {
+        k.get(&WORKING_BAND)
+    })
+    .max(4.0);
     let span = w + width;
-    let pass = if k.get(&WORKING_PACE) > 0.5 { f64::from(span / speed.max(20.0)) } else { secs(k, &WORKING_PERIOD) };
+    let pass = if k.get(&WORKING_PACE) > 0.5 {
+        f64::from(span / speed.max(20.0))
+    } else {
+        secs(k, &WORKING_PERIOD)
+    };
     let period = pass + secs(k, &WORKING_PAUSE);
     let soft = k.get(&WORKING_SOFTNESS) * width / 2.0;
     let x0 = -width;
     let x1 = x0 + span * (period / pass) as f32;
-    let (x0, x1) = if k.get(&WORKING_DIRECTION) > 0.5 { (w - x0 - width, w - x1 - width) } else { (x0, x1) };
-    Band { width, soft, x0, x1, period }
+    let (x0, x1) = if k.get(&WORKING_DIRECTION) > 0.5 {
+        (w - x0 - width, w - x1 - width)
+    } else {
+        (x0, x1)
+    };
+    Band {
+        width,
+        soft,
+        x0,
+        x1,
+        period,
+    }
 }
 
 /// The rest of a pass a new label `w` wide interrupted `at` of the way through: the band
@@ -668,24 +935,53 @@ fn finish_pass(was: Band, w: f32, at: f32) -> Band {
     let here = was.x0 + at * (was.x1 - was.x0);
     let speed = was.x1 - was.x0;
     let left = (1.0 - at).max(1e-3);
-    let slope = if speed >= 0.0 { speed.max((w - here) / left) } else { speed.min((-was.width - here) / left) };
-    Band { x0: here - at * slope, x1: here + (1.0 - at) * slope, ..was }
+    let slope = if speed >= 0.0 {
+        speed.max((w - here) / left)
+    } else {
+        speed.min((-was.width - here) / left)
+    };
+    Band {
+        x0: here - at * slope,
+        x1: here + (1.0 - at) * slope,
+        ..was
+    }
 }
 
 /// A soft-edged window of the lit `words` sliding over the weak label: the window travels, and
 /// the lit copy inside it slides back so it stays on the label.
 fn sweep(run: Run, words: &str, font: TextStyle, base: El, lit: Color, b: Band) -> El {
-    rune::row().child(base).child(sheen(run, words, font, lit, b))
+    rune::row()
+        .child(base)
+        .child(sheen(run, words, font, lit, b))
 }
 
 /// The sweep's window over a label laid out at its parent's start.
 fn sheen(run: Run, words: &str, font: TextStyle, lit: Color, b: Band) -> El {
     let w = b.width;
     let delay = run.delay(b.period);
-    let spec = |a: f32, c: f32| LoopSpec { delay, ..LoopSpec::slide(b.period, [a, 0.0], [c, 0.0]).easing(Easing::LINEAR) };
-    let copy = el().key("lit").absolute(0.0, 0.0).w(w).h_full().looping(spec(-b.x0 / w, -b.x1 / w))
-        .child(text(words.to_owned()).font(font).color(lit).absolute(0.0, 0.0));
-    el().key("sheen").absolute(0.0, 0.0).w(w).h_full().clip_fade(b.soft, 0.0, b.soft, 0.0).looping(spec(b.x0 / w, b.x1 / w)).child(copy)
+    let spec = |a: f32, c: f32| LoopSpec {
+        delay,
+        ..LoopSpec::slide(b.period, [a, 0.0], [c, 0.0]).easing(Easing::LINEAR)
+    };
+    let copy = el()
+        .key("lit")
+        .absolute(0.0, 0.0)
+        .w(w)
+        .h_full()
+        .looping(spec(-b.x0 / w, -b.x1 / w))
+        .child(
+            text(words.to_owned())
+                .font(font)
+                .color(lit)
+                .absolute(0.0, 0.0),
+        );
+    el().key("sheen")
+        .absolute(0.0, 0.0)
+        .w(w)
+        .h_full()
+        .clip_fade(b.soft, 0.0, b.soft, 0.0)
+        .looping(spec(b.x0 / w, b.x1 / w))
+        .child(copy)
 }
 
 /// Desktop's `--text-weak` and `--text-strong` (white at 42.2% and 93.6% on dark), each solved
@@ -695,12 +991,20 @@ pub fn colors(p: &Pal) -> (Color, Color) {
         return (p.muted, p.text);
     }
     if !p.dark {
-        return (hex("#8f8f8f").unwrap_or(p.muted), hex("#171717").unwrap_or(p.text));
+        return (
+            hex("#8f8f8f").unwrap_or(p.muted),
+            hex("#171717").unwrap_or(p.text),
+        );
     }
     let bg = p.bg_base;
     let over = |a: f32| {
         let c = |b: f32| srgb_decode(srgb_encode(b) + (1.0 - srgb_encode(b)) * a);
-        Color { r: c(bg.r), g: c(bg.g), b: c(bg.b), a: 1.0 }
+        Color {
+            r: c(bg.r),
+            g: c(bg.g),
+            b: c(bg.b),
+            a: 1.0,
+        }
     };
     (over(0.422), over(0.936))
 }

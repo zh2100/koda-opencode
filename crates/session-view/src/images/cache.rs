@@ -50,16 +50,27 @@ pub(crate) fn display_scale() -> f32 {
 /// Target device pixel side matching `rune_image::ImageCache::load_scaled`.
 pub(crate) fn target_px(size_pt: f32, scale: f32) -> u32 {
     let raw = size_pt * scale;
-    if !raw.is_finite() || raw <= 1.0 { 1 } else { raw.ceil().clamp(1.0, 8192.0) as u32 }
+    if !raw.is_finite() || raw <= 1.0 {
+        1
+    } else {
+        raw.ceil().clamp(1.0, 8192.0) as u32
+    }
 }
 
 /// The image's upright header dimensions without decoding its pixels.
 pub(crate) fn dimensions(bytes: &[u8]) -> Option<[u32; 2]> {
     use image::ImageDecoder;
     use image::metadata::Orientation::{Rotate90, Rotate90FlipH, Rotate270, Rotate270FlipH};
-    let mut decoder = image::ImageReader::new(std::io::Cursor::new(bytes)).with_guessed_format().ok()?.into_decoder().ok()?;
+    let mut decoder = image::ImageReader::new(std::io::Cursor::new(bytes))
+        .with_guessed_format()
+        .ok()?
+        .into_decoder()
+        .ok()?;
     let (w, h) = decoder.dimensions();
-    let turned = matches!(decoder.orientation(), Ok(Rotate90 | Rotate270 | Rotate90FlipH | Rotate270FlipH));
+    let turned = matches!(
+        decoder.orientation(),
+        Ok(Rotate90 | Rotate270 | Rotate90FlipH | Rotate270FlipH)
+    );
     (w > 0 && h > 0).then_some(if turned { [h, w] } else { [w, h] })
 }
 
@@ -75,10 +86,14 @@ pub(crate) fn scaled_weight(size: Option<[u32; 2]>, max_px: u32) -> usize {
     let (nw, nh) = if max_px == 0 || longest <= max_px {
         (w as usize, h as usize)
     } else if w >= h {
-        let nh = ((f64::from(h) * f64::from(max_px)) / f64::from(w)).round().clamp(1.0, f64::from(max_px)) as usize;
+        let nh = ((f64::from(h) * f64::from(max_px)) / f64::from(w))
+            .round()
+            .clamp(1.0, f64::from(max_px)) as usize;
         (max_px as usize, nh)
     } else {
-        let nw = ((f64::from(w) * f64::from(max_px)) / f64::from(h)).round().clamp(1.0, f64::from(max_px)) as usize;
+        let nw = ((f64::from(w) * f64::from(max_px)) / f64::from(h))
+            .round()
+            .clamp(1.0, f64::from(max_px)) as usize;
         (nw, max_px as usize)
     };
     (nw.saturating_mul(nh).saturating_mul(16) / 3).max(4096)
@@ -88,7 +103,9 @@ pub(crate) fn scaled_weight(size: Option<[u32; 2]>, max_px: u32) -> usize {
 /// `dimensions()` returned `None`).
 pub(crate) fn live_weight(image: &Image, fallback: usize) -> usize {
     match image.size() {
-        Some([w, h]) if w > 0 && h > 0 => (w as usize).saturating_mul(h as usize).saturating_mul(16) / 3,
+        Some([w, h]) if w > 0 && h > 0 => {
+            (w as usize).saturating_mul(h as usize).saturating_mul(16) / 3
+        }
         _ => fallback,
     }
 }
@@ -104,22 +121,32 @@ pub(crate) fn is_svg_bytes(bytes: &[u8]) -> bool {
         None => return false,
     };
     trimmed.starts_with(b"<")
-        && (trimmed.get(..4).is_some_and(|s| s.eq_ignore_ascii_case(b"<svg"))
-            || trimmed.get(..5).is_some_and(|s| s.eq_ignore_ascii_case(b"<?xml"))
-            || trimmed.get(..9).is_some_and(|s| s.eq_ignore_ascii_case(b"<!doctype")))
+        && (trimmed
+            .get(..4)
+            .is_some_and(|s| s.eq_ignore_ascii_case(b"<svg"))
+            || trimmed
+                .get(..5)
+                .is_some_and(|s| s.eq_ignore_ascii_case(b"<?xml"))
+            || trimmed
+                .get(..9)
+                .is_some_and(|s| s.eq_ignore_ascii_case(b"<!doctype")))
 }
 
 /// Sniffs whether `bytes` is an animated PNG (APNG `acTL` chunk before `IDAT`), animated WebP
 /// (`ANIM` chunk), or GIF (so APNGs served as `image/png` keep animating in the timeline).
 fn is_animated_bytes(bytes: &[u8], mime: &str) -> bool {
-    if matches!(mime, "image/gif" | "image/apng") || bytes.starts_with(b"GIF87a") || bytes.starts_with(b"GIF89a") {
+    if matches!(mime, "image/gif" | "image/apng")
+        || bytes.starts_with(b"GIF87a")
+        || bytes.starts_with(b"GIF89a")
+    {
         return true;
     }
     // PNG: scan chunk headers before IDAT for `acTL`.
     if bytes.starts_with(b"\x89PNG\r\n\x1a\n") {
         let mut at = 8usize;
         while at + 12 <= bytes.len() {
-            let len = u32::from_be_bytes([bytes[at], bytes[at + 1], bytes[at + 2], bytes[at + 3]]) as usize;
+            let len = u32::from_be_bytes([bytes[at], bytes[at + 1], bytes[at + 2], bytes[at + 3]])
+                as usize;
             let kind = &bytes[at + 4..at + 8];
             if kind == b"acTL" {
                 return true;
@@ -127,7 +154,9 @@ fn is_animated_bytes(bytes: &[u8], mime: &str) -> bool {
             if kind == b"IDAT" || kind == b"IEND" {
                 return false;
             }
-            let Some(next) = at.checked_add(12).and_then(|n| n.checked_add(len)) else { break };
+            let Some(next) = at.checked_add(12).and_then(|n| n.checked_add(len)) else {
+                break;
+            };
             at = next;
         }
         return false;
@@ -165,16 +194,32 @@ pub(crate) fn load_thumb(
     let is_anim = !is_svg
         && is_animated_bytes(&bytes, mime)
         && size.is_some_and(|[w, h]| u64::from(w) * u64::from(h) <= MAX_INLINE_ANIM_PIXELS);
-    let image = if is_svg || is_anim { cache.load(bytes) } else { cache.load_scaled(bytes, max_pt, scale) };
+    let image = if is_svg || is_anim {
+        cache.load(bytes)
+    } else {
+        cache.load_scaled(bytes, max_pt, scale)
+    };
     (image, max_px)
 }
 
 /// Unified per-ref entry state inside `MediaStore`.
 pub(crate) enum RefSlot {
     /// Encoded bytes kept without decoded CPU pixels; re-decodes without refetching.
-    Held { bytes: Arc<[u8]>, size: Option<[u32; 2]>, last_used: u64 },
+    Held {
+        bytes: Arc<[u8]>,
+        size: Option<[u32; 2]>,
+        last_used: u64,
+    },
     /// Decoded thumbnail pixels + encoded bytes (kept intact so lightbox/copy/drag always work).
-    Decoded { image: Image, bytes: Arc<[u8]>, size: Option<[u32; 2]>, max_px: u32, weight: usize, last_used: u64, last_frame: u64 },
+    Decoded {
+        image: Image,
+        bytes: Arc<[u8]>,
+        size: Option<[u32; 2]>,
+        max_px: u32,
+        weight: usize,
+        last_used: u64,
+        last_frame: u64,
+    },
 }
 
 impl RefSlot {
@@ -214,10 +259,21 @@ impl RefSlot {
     pub(crate) fn demote(&mut self) -> usize {
         match self {
             RefSlot::Held { .. } => 0,
-            RefSlot::Decoded { image, bytes, size, weight, last_used, .. } => {
+            RefSlot::Decoded {
+                image,
+                bytes,
+                size,
+                weight,
+                last_used,
+                ..
+            } => {
                 let freed = live_weight(image, *weight);
                 let sz = (*size).or_else(|| image.size());
-                *self = RefSlot::Held { bytes: bytes.clone(), size: sz, last_used: *last_used };
+                *self = RefSlot::Held {
+                    bytes: bytes.clone(),
+                    size: sz,
+                    last_used: *last_used,
+                };
                 freed
             }
         }
@@ -232,9 +288,14 @@ type FetchQueue = (Mutex<Vec<String>>, Condvar);
 enum FetcherState {
     #[default]
     Unset,
-    Ready { fetch: Fetch },
+    Ready {
+        fetch: Fetch,
+    },
     #[cfg(not(target_arch = "wasm32"))]
-    Running { fetch: Fetch, queue: Arc<FetchQueue> },
+    Running {
+        fetch: Fetch,
+        queue: Arc<FetchQueue>,
+    },
 }
 
 enum FetcherEvent {
@@ -247,7 +308,9 @@ fn step_fetcher(state: FetcherState, event: FetcherEvent) -> FetcherState {
     match (state, event) {
         (_, FetcherEvent::SetFetch(fetch)) => FetcherState::Ready { fetch },
         #[cfg(not(target_arch = "wasm32"))]
-        (FetcherState::Ready { fetch }, FetcherEvent::Start(queue)) => FetcherState::Running { fetch, queue },
+        (FetcherState::Ready { fetch }, FetcherEvent::Start(queue)) => {
+            FetcherState::Running { fetch, queue }
+        }
         #[cfg(not(target_arch = "wasm32"))]
         (state, FetcherEvent::Start(_)) => state,
     }
@@ -299,7 +362,10 @@ impl Media {
                     Ok(bytes) => Fetched::Ready(bytes.into()),
                     Err(e) => Fetched::Failed(e),
                 };
-                state.lock().unwrap_or_else(|e| e.into_inner()).insert(hash, result);
+                state
+                    .lock()
+                    .unwrap_or_else(|e| e.into_inner())
+                    .insert(hash, result);
                 landed.store(true, Ordering::Release);
                 wake();
             })
@@ -315,19 +381,30 @@ impl Media {
                 } else {
                     let q = Arc::new((Mutex::new(Vec::new()), Condvar::new()));
                     let wake = waker.cloned().unwrap_or_else(|| Arc::new(|| {}));
-                    spawn_fetcher(Arc::downgrade(&q), self.state.clone(), self.landed.clone(), fetch, wake);
+                    spawn_fetcher(
+                        Arc::downgrade(&q),
+                        self.state.clone(),
+                        self.landed.clone(),
+                        fetch,
+                        wake,
+                    );
                     *f = step_fetcher(std::mem::take(&mut *f), FetcherEvent::Start(q.clone()));
                     q
                 }
             };
-            q.0.lock().unwrap_or_else(|e| e.into_inner()).push(hash.to_owned());
+            q.0.lock()
+                .unwrap_or_else(|e| e.into_inner())
+                .push(hash.to_owned());
             q.1.notify_one();
             Fetched::Loading
         }
     }
 
     pub(super) fn forget(&self, hash: &str) {
-        self.state.lock().unwrap_or_else(|e| e.into_inner()).remove(hash);
+        self.state
+            .lock()
+            .unwrap_or_else(|e| e.into_inner())
+            .remove(hash);
     }
 
     /// Drops fetched-but-unconsumed `Fetched::Ready` bytes that never entered `refs` (for example
@@ -348,30 +425,36 @@ fn spawn_fetcher(
     fetch: Fetch,
     wake: Waker,
 ) {
-    if let Err(e) = std::thread::Builder::new().name("opencode-media".into()).spawn(move || {
-        loop {
-            let Some(q) = queue.upgrade() else { return };
-            let next = {
-                let mut stack = q.0.lock().unwrap_or_else(|e| e.into_inner());
-                if stack.is_empty() {
-                    stack = match q.1.wait_timeout(stack, std::time::Duration::from_secs(1)) {
-                        Ok((g, _)) => g,
-                        Err(e) => e.into_inner().0,
-                    };
-                }
-                stack.pop()
-            };
-            drop(q);
-            let Some(hash) = next else { continue };
-            let result = match fetch(&hash) {
-                Ok(bytes) => Fetched::Ready(bytes.into()),
-                Err(e) => Fetched::Failed(e),
-            };
-            state.lock().unwrap_or_else(|e| e.into_inner()).insert(hash, result);
-            landed.store(true, Ordering::Release);
-            wake();
-        }
-    }) {
+    if let Err(e) = std::thread::Builder::new()
+        .name("opencode-media".into())
+        .spawn(move || {
+            loop {
+                let Some(q) = queue.upgrade() else { return };
+                let next = {
+                    let mut stack = q.0.lock().unwrap_or_else(|e| e.into_inner());
+                    if stack.is_empty() {
+                        stack = match q.1.wait_timeout(stack, std::time::Duration::from_secs(1)) {
+                            Ok((g, _)) => g,
+                            Err(e) => e.into_inner().0,
+                        };
+                    }
+                    stack.pop()
+                };
+                drop(q);
+                let Some(hash) = next else { continue };
+                let result = match fetch(&hash) {
+                    Ok(bytes) => Fetched::Ready(bytes.into()),
+                    Err(e) => Fetched::Failed(e),
+                };
+                state
+                    .lock()
+                    .unwrap_or_else(|e| e.into_inner())
+                    .insert(hash, result);
+                landed.store(true, Ordering::Release);
+                wake();
+            }
+        })
+    {
         panic!("spawn media thread: {e}");
     }
 }
@@ -398,26 +481,44 @@ pub(crate) fn evict_pixels(
     pin: Pin<'_>,
     cur_frame: Option<u64>,
 ) -> Vec<(String, Arc<[u8]>)> {
-    let mut total: usize = images.values().map(super::InlineEntry::weight).sum::<usize>()
+    let mut total: usize = images
+        .values()
+        .map(super::InlineEntry::weight)
+        .sum::<usize>()
         + refs.values().map(RefSlot::pixel_weight).sum::<usize>();
     if total <= budget {
         return Vec::new();
     }
-    enum Victim { Inline((usize, usize)), Ref(String) }
+    enum Victim {
+        Inline((usize, usize)),
+        Ref(String),
+    }
     let mut demoted = Vec::new();
     while total > budget {
         let oldest_inline = images
             .iter()
-            .filter(|(k, e)| !matches!(pin, Pin::Inline(pk) if pk == **k) && cur_frame != Some(e.last_frame))
+            .filter(|(k, e)| {
+                !matches!(pin, Pin::Inline(pk) if pk == **k) && cur_frame != Some(e.last_frame)
+            })
             .min_by_key(|(_, e)| e.last_used)
             .map(|(&k, e)| (k, e.last_used));
         let oldest_ref = refs
             .iter()
-            .filter(|(k, s)| s.pixel_weight() > 0 && !matches!(pin, Pin::Ref(pr) if pr == k.as_str()) && cur_frame != Some(s.last_frame()))
+            .filter(|(k, s)| {
+                s.pixel_weight() > 0
+                    && !matches!(pin, Pin::Ref(pr) if pr == k.as_str())
+                    && cur_frame != Some(s.last_frame())
+            })
             .min_by_key(|(_, s)| s.last_used())
             .map(|(k, s)| (k.clone(), s.last_used()));
         let victim = match (oldest_inline, oldest_ref) {
-            (Some((k, ti)), Some((r, tr))) => if ti <= tr { Victim::Inline(k) } else { Victim::Ref(r) },
+            (Some((k, ti)), Some((r, tr))) => {
+                if ti <= tr {
+                    Victim::Inline(k)
+                } else {
+                    Victim::Ref(r)
+                }
+            }
             (Some((k, _)), None) => Victim::Inline(k),
             (None, Some((r, _))) => Victim::Ref(r),
             (None, None) => break,

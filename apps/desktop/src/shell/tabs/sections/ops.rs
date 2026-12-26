@@ -267,11 +267,9 @@ pub fn archive(s: &mut App, uids: &[String], tx: &mut Tx) {
     }
 }
 
-/// Delete each session, once confirmed: they and their subagents leave the list at once and one
-/// toast offers them all back; the deletes go only when it does (`session_menu::delete`).
-pub fn delete(s: &mut App, uids: &[String]) {
+/// Delete each session immediately, including its subagents.
+pub fn delete(s: &mut App, uids: &[String], tx: &mut Tx) {
     clear_selection(s);
-    let mut gone = Vec::new();
     for (server, id) in sessions_of(s, uids) {
         let hidden = crate::servers::runtime::with_server(s, &server, |s| {
             let mut tree = vec![id.clone()];
@@ -287,13 +285,8 @@ pub fn delete(s: &mut App, uids: &[String]) {
             s.session_search.invalidate();
             hidden
         });
-        gone.push((server, id, hidden.unwrap_or_default()));
+        crate::session_menu::send_delete(s, server, id, hidden.unwrap_or_default(), tx);
     }
-    if gone.is_empty() {
-        return;
-    }
-    let n = gone.len();
-    crate::undo::offer(s, &t!("rune.undo.sessionsDeleted", count = n), crate::undo::Undoable::DeletedMany(gone));
 }
 
 /// Opens `uid` when it isn't already the active visible page (including leaving Settings when

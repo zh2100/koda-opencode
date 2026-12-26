@@ -43,7 +43,11 @@ pub struct Fold {
 pub fn viewport<S: TimelineHost>(s: &S, session: &str) -> f32 {
     let v = s
         .fold_user_messages()
-        .then(|| rune::memo::layout_with(&format!("scroll-{session}"), |r| r[2].min(crate::style::content_w() + crate::style::sides())))
+        .then(|| {
+            rune::memo::layout_with(&format!("scroll-{session}"), |r| {
+                r[2].min(crate::style::content_w() + crate::style::sides())
+            })
+        })
         .flatten()
         .unwrap_or(crate::style::content_w() + crate::style::sides());
     VIEWPORT_W.set(v);
@@ -91,7 +95,13 @@ pub fn text_width(viewport: f32, quotes: bool) -> f32 {
 /// The size of prompt `text` wrapped at `width`, laid out as the bubble draws it: a long word
 /// with no spaces (a link) breaks inside itself.
 pub fn measure(text: &str, width: f32) -> (f32, f32) {
-    rune::text::measure_with(text, &[], crate::style::bubble_font(true), Some(width.max(1.0)), rune::text::RichLayoutOptions::new().wrap_anywhere())
+    rune::text::measure_with(
+        text,
+        &[],
+        crate::style::bubble_font(true),
+        Some(width.max(1.0)),
+        rune::text::RichLayoutOptions::new().wrap_anywhere(),
+    )
 }
 
 /// How many lines `text` lays out to at `width`: its hard line breaks at least, and its wrapped
@@ -108,7 +118,15 @@ pub fn lines(text: &str, width: f32) -> usize {
 
 /// A prompt's words, folded with the toggle under them when they run past [`OVER`] lines.
 /// `quotes`: the bubble holds quote cards.
-pub fn view<S: TimelineHost>(s: &S, p: &Pal, id: &str, shown: &str, words: El, fold: Fold, quotes: bool) -> Vec<El> {
+pub fn view<S: TimelineHost>(
+    s: &S,
+    p: &Pal,
+    id: &str,
+    shown: &str,
+    words: El,
+    fold: Fold,
+    quotes: bool,
+) -> Vec<El> {
     if !s.fold_user_messages() || lines(shown, text_width(fold.viewport, quotes)) <= OVER {
         return vec![words];
     }
@@ -121,15 +139,26 @@ pub fn view<S: TimelineHost>(s: &S, p: &Pal, id: &str, shown: &str, words: El, f
     let closing = !open && crate::disclosure::is_shutting(s, &fold_key);
     let mut clip = col().key("fold").child(words);
     if closing {
-        clip = clip.max_h(SHOW as f32 * crate::style::bubble_font(true).line_px()).clip_soft(0.0);
+        clip = clip
+            .max_h(SHOW as f32 * crate::style::bubble_font(true).line_px())
+            .clip_soft(0.0);
     } else if !open {
-        clip = clip.max_h(SHOW as f32 * crate::style::bubble_font(true).line_px()).clip_fade(0.0, 0.0, 0.0, FADE);
+        clip = clip
+            .max_h(SHOW as f32 * crate::style::bubble_font(true).line_px())
+            .clip_fade(0.0, 0.0, 0.0, FADE);
     }
     vec![clip, toggle::<S>(p, id, open, fold.past)]
 }
 
 fn toggle<S: TimelineHost>(p: &Pal, id: &str, open: bool, past: bool) -> El {
-    let (id, label) = (id.to_owned(), if open { opencode_i18n::t!("ui.message.showLess") } else { opencode_i18n::t!("ui.message.readMore") });
+    let (id, label) = (
+        id.to_owned(),
+        if open {
+            opencode_i18n::t!("ui.message.showLess")
+        } else {
+            opencode_i18n::t!("ui.message.readMore")
+        },
+    );
     row()
         .key("fold-toggle")
         .role("button")
@@ -149,7 +178,12 @@ fn toggle<S: TimelineHost>(p: &Pal, id: &str, open: bool, past: bool) -> El {
         .instant_changes()
         .on_press_tx(move |s: &mut S, tx: &mut Tx| flip(s, &id, past, tx))
         .child(text(label).font(UI_MED).color(p.muted).group_color(p.text))
-        .child(icon(&ic::CHEVRON_DOWN, 16.0).color(p.icon_muted).rotate(if open { std::f32::consts::PI } else { 0.0 }).rotate_motion(rune::Anim::INSTANT))
+        .child(
+            icon(&ic::CHEVRON_DOWN, 16.0)
+                .color(p.icon_muted)
+                .rotate(if open { std::f32::consts::PI } else { 0.0 })
+                .rotate_motion(rune::Anim::INSTANT),
+        )
 }
 
 /// Opens or closes prompt `id`'s fold on the fold's spring (`Timeline disclosures`); what holds
@@ -159,7 +193,11 @@ fn toggle<S: TimelineHost>(p: &Pal, id: &str, open: bool, past: bool) -> El {
 pub fn flip<S: TimelineHost>(s: &mut S, id: &str, past: bool, tx: &mut Tx) {
     let k = key(id);
     let row = format!("u-{id}");
-    let header = if s.expanded().contains(&k) && past { format!("{row}/fold-toggle") } else { row.clone() };
+    let header = if s.expanded().contains(&k) && past {
+        format!("{row}/fold-toggle")
+    } else {
+        row.clone()
+    };
     let opening = crate::disclosure::press_fold(s, tx, &k, &row, &header, 0.0);
     if opening {
         // Opening at the timeline's end holds the prompt's top too: its start stays where the

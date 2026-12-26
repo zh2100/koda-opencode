@@ -23,7 +23,8 @@ fn located<'n>(body: &str, src_at: usize, nodes: &'n [Node]) -> Vec<(&'n Node, u
     fn walk<'n>(body: &str, starts: &[usize], nodes: &'n [Node], out: &mut Vec<(&'n Node, usize)>) {
         for n in nodes {
             let words = &n.part.text;
-            if WORDS.contains(&n.part.name.as_str()) && !words.is_empty()
+            if WORDS.contains(&n.part.name.as_str())
+                && !words.is_empty()
                 && let Some(&at) = starts.get(n.line - 1)
             {
                 let end = body[at..].find('\n').map_or(body.len(), |i| at + i);
@@ -35,7 +36,10 @@ fn located<'n>(body: &str, src_at: usize, nodes: &'n [Node]) -> Vec<(&'n Node, u
             walk(body, starts, &n.kids, out);
         }
     }
-    let starts: Vec<usize> = super::line_starts(&body[src_at..]).into_iter().map(|i| i + src_at).collect();
+    let starts: Vec<usize> = super::line_starts(&body[src_at..])
+        .into_iter()
+        .map(|i| i + src_at)
+        .collect();
     let mut out = Vec::new();
     walk(body, &starts, nodes, &mut out);
     out
@@ -49,7 +53,9 @@ fn words_from(line: &str, name: &str) -> usize {
     }
     let rest = &line[at..];
     let lead = rest.len() - rest.trim_start().len();
-    if rest.trim_start().starts_with('{') && let Some(i) = rest.find('}') {
+    if rest.trim_start().starts_with('{')
+        && let Some(i) = rest.find('}')
+    {
         return at + i + 1;
     }
     at + lead
@@ -57,7 +63,10 @@ fn words_from(line: &str, name: &str) -> usize {
 
 /// The words an outline shows through the resolver, in order: `(offset in body, words)`.
 pub fn pieces<'a>(body: &'a str, src_at: usize, nodes: &[Node]) -> Vec<(usize, &'a str)> {
-    located(body, src_at, nodes).into_iter().map(|(n, at)| (at, &body[at..at + n.part.text.len()])).collect()
+    located(body, src_at, nodes)
+        .into_iter()
+        .map(|(n, at)| (at, &body[at..at + n.part.text.len()]))
+        .collect()
 }
 
 /// Matches of `query` in one part's words, as they draw.
@@ -67,7 +76,9 @@ pub(super) fn find(words: &str, query: &str) -> Vec<Vec<Range<usize>>> {
 
 /// Words that need Markdown to draw as written; the rest draw as plain text, which is cheaper.
 fn rich(words: &str) -> bool {
-    words.contains(['`', '*', '_', '[', '<', '&', '\\', '~']) || words.contains("://") || words.contains("www.")
+    words.contains(['`', '*', '_', '[', '<', '&', '\\', '~'])
+        || words.contains("://")
+        || words.contains("www.")
 }
 
 /// A Find match in an outline: `(index in the row, source ranges in the reply, active)`.
@@ -86,13 +97,23 @@ struct Resolver<'a, S> {
 impl<S> Resolver<'_, S> {
     /// The matches inside the words at `src`, moved to start from them.
     fn marks_for(&self, src: &str) -> Vec<Mark> {
-        let Some(&(_, len, at)) = self.spans.iter().find(|(ptr, len, _)| *ptr == src.as_ptr() && *len == src.len()) else {
+        let Some(&(_, len, at)) = self
+            .spans
+            .iter()
+            .find(|(ptr, len, _)| *ptr == src.as_ptr() && *len == src.len())
+        else {
             return Vec::new();
         };
         self.marks
             .iter()
             .filter(|(_, m, _)| m.iter().all(|r| r.start >= at && r.end <= at + len))
-            .map(|(i, m, on)| (*i, m.iter().map(|r| r.start - at..r.end - at).collect(), *on))
+            .map(|(i, m, on)| {
+                (
+                    *i,
+                    m.iter().map(|r| r.start - at..r.end - at).collect(),
+                    *on,
+                )
+            })
             .collect()
     }
 }
@@ -102,20 +123,70 @@ impl<S: TimelineHost> PartsResolver for Resolver<'_, S> {
         let p = self.p;
         let marks = self.marks_for(src);
         if rich(src) {
-            let marks: Vec<_> = marks.into_iter().map(|(i, m, on)| (m, markdown_mark(p, i, on))).collect();
-            return col().w_full().child(markdown_styled::<S, _>(p, src, self.fade, false, markdown_style(p, color, self.width).body_font(font), marks, Vec::new(), None, &[], None, None));
+            let marks: Vec<_> = marks
+                .into_iter()
+                .map(|(i, m, on)| (m, markdown_mark(p, i, on)))
+                .collect();
+            return col().w_full().child(markdown_styled::<S, _>(
+                p,
+                src,
+                self.fade,
+                false,
+                markdown_style(p, color, self.width).body_font(font),
+                marks,
+                Vec::new(),
+                None,
+                &[],
+                None,
+                None,
+            ));
         }
-        let hl = marks.into_iter().filter_map(|(i, m, on)| Some(text_mark(p, m.first()?.clone(), i, on)));
-        readable(p, text(src.to_owned()).font(font).color(color).wrap().reveal(self.fade).text_highlights(hl))
+        let hl = marks
+            .into_iter()
+            .filter_map(|(i, m, on)| Some(text_mark(p, m.first()?.clone(), i, on)));
+        readable(
+            p,
+            text(src.to_owned())
+                .font(font)
+                .color(color)
+                .wrap()
+                .reveal(self.fade)
+                .text_highlights(hl),
+        )
     }
 }
 
 /// The outline `nodes` (from `src`, its first line at `src_at`) `width` points wide.
-pub(super) fn outline<S: TimelineHost>(p: &Pal, src: &str, src_at: usize, nodes: &[Node], width: f32, fade: f32, marks: Vec<Mark>) -> El {
-    let spans = located(src, src_at, nodes).into_iter().map(|(n, at)| (n.part.text.as_ptr(), n.part.text.len(), at)).collect();
-    let r = Resolver::<S> { p, fade, width, spans, marks, host: PhantomData };
+pub(super) fn outline<S: TimelineHost>(
+    p: &Pal,
+    src: &str,
+    src_at: usize,
+    nodes: &[Node],
+    width: f32,
+    fade: f32,
+    marks: Vec<Mark>,
+) -> El {
+    let spans = located(src, src_at, nodes)
+        .into_iter()
+        .map(|(n, at)| (n.part.text.as_ptr(), n.part.text.len(), at))
+        .collect();
+    let r = Resolver::<S> {
+        p,
+        fade,
+        width,
+        spans,
+        marks,
+        host: PhantomData,
+    };
     let plain = rune_parts::to_plain(nodes);
-    col().w_full().selection_group(false)
-        .selection_copy(move |sel| sel.texts().iter().all(|t| t.is_whole()).then(|| plain.clone()))
+    col()
+        .w_full()
+        .selection_group(false)
+        .selection_copy(move |sel| {
+            sel.texts()
+                .iter()
+                .all(|t| t.is_whole())
+                .then(|| plain.clone())
+        })
         .child(draw(nodes, width, &super::theme(p), &r))
 }

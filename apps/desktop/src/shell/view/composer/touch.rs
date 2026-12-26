@@ -57,7 +57,6 @@ pub(in crate::shell::view) fn bar(s: &App, p: &Pal) -> Option<El> {
             .child(text(t!("ui.promptInput.exitShell")).font(LABEL).color(p.muted)));
     } else {
         for (key, label, item, symbol) in [
-            ("attach", t!("ui.promptInput.add"), Item::Attach, None),
             ("commands", t!("ui.promptInput.commands"), Item::Commands, Some("/")),
             ("context", t!("ui.promptInput.context"), Item::Context, Some("@")),
             ("shell", t!("ui.promptInput.shell"), Item::Shell, Some("!")),

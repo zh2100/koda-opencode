@@ -116,13 +116,24 @@ pub(super) fn controls(s: &App, p: &Pal) -> El {
         .gap(8.0)
         .center_y()
         .radius(6.0)
-        .fill(if st.filter.focused { p.layer2 } else { p.layer1 })
+        .fill(if st.filter.focused {
+            p.layer2
+        } else {
+            p.layer1
+        })
         .hover(p.layer2)
         .child(icon(&ic::MAGNIFYING_GLASS, 16.0).color(p.icon_muted))
         .child(input);
     if !st.filter.text.is_empty() {
         field = field.child(
-            super::super::home::projects::icon_button(p, "tab-groups-filter-clear", t!("common.clear"), &ic::CLOSE, false).on_press_tx(|s: &mut App, tx: &mut Tx| {
+            super::super::home::projects::icon_button(
+                p,
+                "tab-groups-filter-clear",
+                t!("common.clear"),
+                &ic::CLOSE,
+                false,
+            )
+            .on_press_tx(|s: &mut App, tx: &mut Tx| {
                 tx.instant();
                 let filter = &mut s.kernel.slots.get_mut(&tg::TAB_GROUPS).filter;
                 *filter = rune::TextEdit::new("");
@@ -132,10 +143,24 @@ pub(super) fn controls(s: &App, p: &Pal) -> El {
         );
     }
     let open = s.popup.open_at(MENU_TRIGGER);
-    let menu = super::super::home::projects::icon_button(p, MENU_TRIGGER, t!("tabs.groups.menu"), &ic::OUTLINE_SLIDERS, open)
-        .menu_button(MENU_TRIGGER, open_grouping_menu);
-    let menu = if open { menu } else { menu.help(t!("tabs.groups.menu")) };
-    row().key("tab-groups-controls").w_full().my(10.0).child(field.child(menu))
+    let menu = super::super::home::projects::icon_button(
+        p,
+        MENU_TRIGGER,
+        t!("tabs.groups.menu"),
+        &ic::OUTLINE_SLIDERS,
+        open,
+    )
+    .menu_button(MENU_TRIGGER, open_grouping_menu);
+    let menu = if open {
+        menu
+    } else {
+        menu.help(t!("tabs.groups.menu"))
+    };
+    row()
+        .key("tab-groups-controls")
+        .w_full()
+        .my(10.0)
+        .child(field.child(menu))
 }
 
 fn open_grouping_menu(s: &mut App, tx: &mut Tx) {
@@ -146,50 +171,80 @@ fn open_grouping_menu(s: &mut App, tx: &mut Tx) {
         Mode::Project => t!("tabs.groups.mode.project"),
     };
     let mut menu = Mode::ALL.into_iter().fold(
-        Menu::new(t!("tabs.groups.menu")).min_width(168.0).gap(4.0).group(t!("tabs.groups.groupBy")),
+        Menu::new(t!("tabs.groups.menu"))
+            .min_width(168.0)
+            .gap(4.0)
+            .group(t!("tabs.groups.groupBy")),
         |m, x| m.item(Item::new(format!("mode:{}", x.name()), label(x)).checked(x == mode)),
     );
     if tg::effective_mode(s) == Mode::None {
-        menu = menu.separator().item(Item::new("new", t!("tabs.groups.new")).icon(&ic::PLUS));
+        menu = menu
+            .separator()
+            .item(Item::new("new", t!("tabs.groups.new")).icon(&ic::PLUS));
     }
     tx.instant();
-    popup::open_drawn(s, menu, MENU_TRIGGER.to_owned(), tx, |s: &mut App, picked, tx| {
-        tx.instant();
-        match picked {
-            Some("new") => tg::create(s, None),
-            Some(id) => {
-                if let Some(m) = id.strip_prefix("mode:").map(|m| Mode::parse(Some(m))) {
-                    tg::set_mode(s, m);
+    popup::open_drawn(
+        s,
+        menu,
+        MENU_TRIGGER.to_owned(),
+        tx,
+        |s: &mut App, picked, tx| {
+            tx.instant();
+            match picked {
+                Some("new") => tg::create(s, None),
+                Some(id) => {
+                    if let Some(m) = id.strip_prefix("mode:").map(|m| Mode::parse(Some(m))) {
+                        tg::set_mode(s, m);
+                    }
                 }
+                None => {}
             }
-            None => {}
-        }
-    });
+        },
+    );
 }
 
 /// Grouped side tabs list; falls back to the plain `tab_strip` when ungrouped and unfiltered.
 pub(super) fn list(s: &App, p: &Pal) -> El {
     let items = tg::metas(s);
     let Some(groups) = tg::groups(s, &items) else {
-        return crate::view::tab_strip::tab_strip(s, p, "tabs", TabOrientation::Vertical, None, None);
+        return crate::view::tab_strip::tab_strip(
+            s,
+            p,
+            "tabs",
+            TabOrientation::Vertical,
+            None,
+            None,
+        );
     };
     // Share the exact visible-order helper with `App::nav_order()` without recomputing `metas`
     // and `groups` a second time.
     let shortcuts = tg::visible_uids_from(s, &groups);
     let show_hints = crate::tab_hints::shown(s);
     let st = tg::state(s);
-    let mut sections = col()
-        .key("tab-groups")
-        .w_full()
-        .on_layout_tx(|s: &mut App, r: [f32; 4], tx: &mut Tx| {
-            tx.live_only();
-            s.kernel.slots.untracked(&tg::LAYOUT).rects.borrow_mut().insert("list".into(), r);
-            s.strip_laid_out(r);
-        });
+    let mut sections =
+        col()
+            .key("tab-groups")
+            .w_full()
+            .on_layout_tx(|s: &mut App, r: [f32; 4], tx: &mut Tx| {
+                tx.live_only();
+                s.kernel
+                    .slots
+                    .untracked(&tg::LAYOUT)
+                    .rects
+                    .borrow_mut()
+                    .insert("list".into(), r);
+                s.strip_laid_out(r);
+            });
     for (n, g) in groups.iter().enumerate() {
         sections = sections.child(section(s, p, g, n == 0, &shortcuts, show_hints));
     }
-    if let Some(drag::Indicator::Line { visual_y, indented, color, .. }) = st.drag.indicator() {
+    if let Some(drag::Indicator::Line {
+        visual_y,
+        indented,
+        color,
+        ..
+    }) = st.drag.indicator()
+    {
         let line_color = color.map_or(p.interactive, |c| tint(c, p.dark).rail);
         let inset = if *indented { 16.0 } else { 0.0 };
         sections = sections.child(
@@ -216,7 +271,12 @@ fn section(s: &App, p: &Pal, g: &Group, first: bool, nav_order: &[String], show_
         .gap(2.0)
         .on_layout_tx(move |s: &mut App, r: [f32; 4], tx: &mut Tx| {
             tx.live_only();
-            s.kernel.slots.untracked(&tg::LAYOUT).rects.borrow_mut().insert(layout_key.clone(), r);
+            s.kernel
+                .slots
+                .untracked(&tg::LAYOUT)
+                .rects
+                .borrow_mut()
+                .insert(layout_key.clone(), r);
         });
     if grouped {
         c = c.role("group").label(g.name.clone());
@@ -231,7 +291,11 @@ fn section(s: &App, p: &Pal, g: &Group, first: bool, nav_order: &[String], show_
         let mut rows = col()
             .key(format!("tg-rows-{key}"))
             .role("tablist")
-            .label(if grouped { g.name.clone() } else { t!("settings.general.row.interfaceMode.side").to_owned() })
+            .label(if grouped {
+                g.name.clone()
+            } else {
+                t!("settings.general.row.interfaceMode.side").to_owned()
+            })
             .w_full()
             .gap(2.0);
         for &idx in &g.visible {
@@ -255,7 +319,11 @@ fn section(s: &App, p: &Pal, g: &Group, first: bool, nav_order: &[String], show_
     }
     let drag_st = &tg::state(s).drag;
     if let Some(dy) = drag_st.dragging_group(&key) {
-        return c.raise().opacity(0.9).offset(0.0, dy).offset_motion(rune::Anim::INSTANT);
+        return c
+            .raise()
+            .opacity(0.9)
+            .offset(0.0, dy)
+            .offset_motion(rune::Anim::INSTANT);
     }
     let shift = drag_st.group_shift(&key);
     if shift != 0.0 {
@@ -276,7 +344,14 @@ fn header(s: &App, p: &Pal, g: &Group) -> El {
             .shrink()
             .min_w(0.0)
             .color(ink.fg)
-            .placeholder(if g.default_name.is_empty() { t!("tabs.groups.name.placeholder").to_owned() } else { g.default_name.clone() }, p.faint)
+            .placeholder(
+                if g.default_name.is_empty() {
+                    t!("tabs.groups.name.placeholder").to_owned()
+                } else {
+                    g.default_name.clone()
+                },
+                p.faint,
+            )
             .caret(ink.fg, p.selection)
             .selection_style(p.field_selection)
             .on_edit(|s: &mut App| {
@@ -295,14 +370,42 @@ fn header(s: &App, p: &Pal, g: &Group) -> El {
                 tx.blur();
                 true
             }),
-        None => text(g.name.clone()).font(CHIP).color(ink.fg).shrink().truncate().dir(rune::Direction::Auto),
+        None => text(g.name.clone())
+            .font(CHIP)
+            .color(ink.fg)
+            .shrink()
+            .truncate()
+            .dir(rune::Direction::Auto),
     };
-    let chip = row().key("chip").h(20.0).px(7.5).radius(5.0).fill(ink.bg).border(1.0, ink.border).center_y().shrink().min_w(0.0).child(label_el);
+    let chip = row()
+        .key("chip")
+        .h(20.0)
+        .px(7.5)
+        .radius(5.0)
+        .fill(ink.bg)
+        .border(1.0, ink.border)
+        .center_y()
+        .shrink()
+        .min_w(0.0)
+        .child(label_el);
     let count = g.all.len();
     let collapsed = g.collapsed;
-    let chevron = icon(&ic::CHEVRON_DOWN, 16.0).key("chevron").color(p.icon_muted).rotate(if collapsed { -std::f32::consts::FRAC_PI_2 } else { 0.0 }).mirror_in_rtl();
-    let (press_key, drag_key, layout_key) = (g.key.clone(), g.key.clone(), format!("header:{}", g.key));
-    let a11y_label = if collapsed && count > 0 { format!("{} ({count})", g.name) } else { g.name.clone() };
+    let chevron = icon(&ic::CHEVRON_DOWN, 16.0)
+        .key("chevron")
+        .color(p.icon_muted)
+        .rotate(if collapsed {
+            -std::f32::consts::FRAC_PI_2
+        } else {
+            0.0
+        })
+        .mirror_in_rtl();
+    let (press_key, drag_key, layout_key) =
+        (g.key.clone(), g.key.clone(), format!("header:{}", g.key));
+    let a11y_label = if collapsed && count > 0 {
+        format!("{} ({count})", g.name)
+    } else {
+        g.name.clone()
+    };
     let mut toggle = row()
         .key("toggle")
         .role("button")
@@ -320,14 +423,31 @@ fn header(s: &App, p: &Pal, g: &Group) -> El {
         .on_drag(move |s: &mut App, d: &mut Drag, tx: &mut Tx| header_drag(s, &drag_key, d, tx))
         .child(chip);
     if collapsed && count > 0 {
-        toggle = toggle.child(text(count.to_string()).key("count").font(COUNT).color(p.faint));
+        toggle = toggle.child(
+            text(count.to_string())
+                .key("count")
+                .font(COUNT)
+                .color(p.faint),
+        );
     }
-    toggle = toggle.child(spacer()).child(if collapsed { chevron } else { chevron.group_opacity(0.0, 1.0) });
+    toggle = toggle.child(spacer()).child(if collapsed {
+        chevron
+    } else {
+        chevron.group_opacity(0.0, 1.0)
+    });
     let menu_key = format!("tg-menu-{}", g.key);
     let open = s.popup.open_at(&menu_key);
     let (trigger_key, group_key, ctx_key) = (menu_key.clone(), g.key.clone(), g.key.clone());
-    let dots = super::super::home::projects::icon_button(p, &menu_key, t!("common.moreOptions"), &ic::OUTLINE_DOTS, open)
-        .menu_button(menu_key.clone(), move |s: &mut App, tx: &mut Tx| open_group_menu(s, &group_key, trigger_key.clone().into(), tx));
+    let dots = super::super::home::projects::icon_button(
+        p,
+        &menu_key,
+        t!("common.moreOptions"),
+        &ic::OUTLINE_DOTS,
+        open,
+    )
+    .menu_button(menu_key.clone(), move |s: &mut App, tx: &mut Tx| {
+        open_group_menu(s, &group_key, trigger_key.clone().into(), tx)
+    });
     let joining = st.drag.join_group_key() == Some(g.key.as_str());
     let mut head = row()
         .key(format!("tg-head-{}", g.key))
@@ -340,11 +460,22 @@ fn header(s: &App, p: &Pal, g: &Group) -> El {
         .hover_group()
         .on_layout_tx(move |s: &mut App, r: [f32; 4], tx: &mut Tx| {
             tx.live_only();
-            s.kernel.slots.untracked(&tg::LAYOUT).rects.borrow_mut().insert(layout_key.clone(), r);
+            s.kernel
+                .slots
+                .untracked(&tg::LAYOUT)
+                .rects
+                .borrow_mut()
+                .insert(layout_key.clone(), r);
         })
-        .on_secondary_press(move |s: &mut App, press: rune::PointerPress, tx: &mut Tx| open_group_menu(s, &ctx_key, press.into(), tx))
+        .on_secondary_press(move |s: &mut App, press: rune::PointerPress, tx: &mut Tx| {
+            open_group_menu(s, &ctx_key, press.into(), tx)
+        })
         .child(toggle)
-        .child(if open { dots } else { session_view::style::hover_reveal(dots) });
+        .child(if open {
+            dots
+        } else {
+            session_view::style::hover_reveal(dots)
+        });
     if joining {
         head = head.fill(ink.bg).box_shadow(Pal::ring_in(ink.rail));
     }
@@ -355,7 +486,15 @@ fn header(s: &App, p: &Pal, g: &Group) -> El {
     head
 }
 
-fn tab_row(s: &App, p: &Pal, g: &Group, t: &crate::tabs::Tab, tab_index: usize, nav_order: &[String], show_hints: bool) -> El {
+fn tab_row(
+    s: &App,
+    p: &Pal,
+    g: &Group,
+    t: &crate::tabs::Tab,
+    tab_index: usize,
+    nav_order: &[String],
+    show_hints: bool,
+) -> El {
     let uid = t.uid();
     let tkey = tg::tab_key(t);
     let draft = t.is_draft();
@@ -364,21 +503,68 @@ fn tab_row(s: &App, p: &Pal, g: &Group, t: &crate::tabs::Tab, tab_index: usize, 
     let marked = s.kernel.slots.get(&crate::session_menu::MENUS).on.as_ref() == Some(&target);
     let active = !s.settings_open() && s.current_tab().as_deref() == Some(uid.as_str());
     let mark = crate::view::tab_strip::status(s, t);
-    let shortcut = nav_order.iter().position(|u| u == &uid).filter(|&i| i < 9).map(|i| i + 1);
+    let shortcut = nav_order
+        .iter()
+        .position(|u| u == &uid)
+        .filter(|&i| i < 9)
+        .map(|i| i + 1);
     let avatar = match (draft, shortcut) {
         (true, Some(n)) => crate::view::tab_strip::draft_avatar(p, active, n, show_hints),
-        (true, None) => icon(&crate::view::tab_strip::DRAFT_PENCIL, 16.0).color(if active { p.icon } else { p.icon_muted }),
-        (false, _) => crate::icons::tab_badge(s, p, face.project, &project_or_dir(face.project, face.dir), shortcut, show_hints),
+        (true, None) => icon(&crate::view::tab_strip::DRAFT_PENCIL, 16.0).color(if active {
+            p.icon
+        } else {
+            p.icon_muted
+        }),
+        (false, _) => crate::icons::tab_badge(
+            s,
+            p,
+            face.project,
+            &project_or_dir(face.project, face.dir),
+            shortcut,
+            show_hints,
+        ),
     };
     let title_el = match crate::session_menu_view::field(s, p, &target, UI_MED) {
         Some(field) => field,
-        None => text(face.title.clone()).font(UI).color(if active || mark.is_some() { p.text } else { p.muted }).grow(1.0).shrink().min_w(0.0).truncate_fade().dir(rune::Direction::Auto),
+        None => text(face.title.clone())
+            .font(UI)
+            .color(if active || mark.is_some() {
+                p.text
+            } else {
+                p.muted
+            })
+            .grow(1.0)
+            .shrink()
+            .min_w(0.0)
+            .truncate_fade()
+            .dir(rune::Direction::Auto),
     };
     let status_el = match mark {
-        Some(TabItemStatus::Busy) => Some(session_view::style::tab_busy_glyph(crate::palette::kit(p), 14.0)),
-        Some(TabItemStatus::Attention) => Some(el().key("attention").size(7.0, 7.0).radius(3.5).fill(p.warning).a11y_hidden()),
-        Some(TabItemStatus::Unread) if !active => Some(el().key("unread").size(7.0, 7.0).radius(3.5).fill(p.accent).a11y_hidden()),
-        Some(TabItemStatus::Failed) if !active => Some(el().key("failed").size(7.0, 7.0).radius(3.5).fill(p.danger).a11y_hidden()),
+        Some(TabItemStatus::Busy) => Some(session_view::style::tab_busy_glyph(
+            crate::palette::kit(p),
+            14.0,
+        )),
+        Some(TabItemStatus::Attention) => Some(
+            el().key("attention")
+                .size(7.0, 7.0)
+                .radius(3.5)
+                .fill(p.warning)
+                .a11y_hidden(),
+        ),
+        Some(TabItemStatus::Unread) if !active => Some(
+            el().key("unread")
+                .size(7.0, 7.0)
+                .radius(3.5)
+                .fill(p.accent)
+                .a11y_hidden(),
+        ),
+        Some(TabItemStatus::Failed) if !active => Some(
+            el().key("failed")
+                .size(7.0, 7.0)
+                .radius(3.5)
+                .fill(p.danger)
+                .a11y_hidden(),
+        ),
         _ => None,
     };
     let close_uid = uid.clone();
@@ -443,14 +629,29 @@ fn tab_row(s: &App, p: &Pal, g: &Group, t: &crate::tabs::Tab, tab_index: usize, 
         .center_y()
         .radius(6.0)
         .focus_inset(p)
-        .fill(if active || dragging.is_some() { p.pressed } else if marked { p.hover } else { Color::TRANSPARENT })
-        .hover(if active || dragging.is_some() || marked { Color::TRANSPARENT } else { p.hover })
+        .fill(if active || dragging.is_some() {
+            p.pressed
+        } else if marked {
+            p.hover
+        } else {
+            Color::TRANSPARENT
+        })
+        .hover(if active || dragging.is_some() || marked {
+            Color::TRANSPARENT
+        } else {
+            p.hover
+        })
         .hover_group()
         .hover_motion(INSTANT, INSTANT)
         .matched(format!("{}-{uid}", crate::view::tab_strip::MATCHED))
         .on_layout_tx(move |s: &mut App, r: [f32; 4], tx: &mut Tx| {
             tx.live_only();
-            s.kernel.slots.untracked(&tg::LAYOUT).rects.borrow_mut().insert(layout_key.clone(), r);
+            s.kernel
+                .slots
+                .untracked(&tg::LAYOUT)
+                .rects
+                .borrow_mut()
+                .insert(layout_key.clone(), r);
         })
         .on_press_tx(move |s: &mut App, tx: &mut Tx| tg::tab_press(s, &press_uid, tx))
         .closable_tab(move |s: &mut App, tx: &mut Tx| s.close_tab(&middle_uid, tx))
@@ -465,7 +666,16 @@ fn tab_row(s: &App, p: &Pal, g: &Group, t: &crate::tabs::Tab, tab_index: usize, 
             s.preview_hover_at(&hover_uid, &hover_anchor, inside, tx);
         })
         .on_drag(move |s: &mut App, d: &mut Drag, tx: &mut Tx| {
-            tab_drag(s, &drag_tkey, &drag_uid, tab_index, drag_gk.clone(), drag_mid.clone(), d, tx);
+            tab_drag(
+                s,
+                &drag_tkey,
+                &drag_uid,
+                tab_index,
+                drag_gk.clone(),
+                drag_mid.clone(),
+                d,
+                tx,
+            );
         })
         .child(el().size(16.0, 16.0).center().child(avatar))
         .child(title_el)
@@ -481,7 +691,11 @@ fn tab_row(s: &App, p: &Pal, g: &Group, t: &crate::tabs::Tab, tab_index: usize, 
             Some(drag::LaneShift::Out) => -16.0,
             None => 0.0,
         };
-        slot = slot.raise().opacity(0.92).offset(dx, dy).offset_motion(rune::Anim::INSTANT);
+        slot = slot
+            .raise()
+            .opacity(0.92)
+            .offset(dx, dy)
+            .offset_motion(rune::Anim::INSTANT);
     } else {
         let shift = drag_st.tab_shift(&tkey);
         if shift != 0.0 {
@@ -493,10 +707,21 @@ fn tab_row(s: &App, p: &Pal, g: &Group, t: &crate::tabs::Tab, tab_index: usize, 
 
 fn open_group_menu(s: &mut App, key: &str, at: rune::PopupAnchor, tx: &mut Tx) {
     let items = tg::metas(s);
-    let Some(g) = tg::groups(s, &items).into_iter().flatten().find(|g| g.key == key) else { return };
-    let colors = tg::model::AUTO_COLORS.into_iter().fold(Menu::new(t!("tabs.groups.color")), |m, c| {
-        m.item(Item::new(format!("color:{}", c.name()), color_label(c)).checked(c == g.color))
-    });
+    let Some(g) = tg::groups(s, &items)
+        .into_iter()
+        .flatten()
+        .find(|g| g.key == key)
+    else {
+        return;
+    };
+    let colors =
+        tg::model::AUTO_COLORS
+            .into_iter()
+            .fold(Menu::new(t!("tabs.groups.color")), |m, c| {
+                m.item(
+                    Item::new(format!("color:{}", c.name()), color_label(c)).checked(c == g.color),
+                )
+            });
     let mut menu = Menu::new(g.name.clone())
         .min_width(192.0)
         .item(Item::new("rename", t!("common.rename")))
@@ -511,11 +736,22 @@ fn open_group_menu(s: &mut App, key: &str, at: rune::PopupAnchor, tx: &mut Tx) {
         menu = menu.item(Item::new("close", t!("tabs.groups.closeGroup")));
     }
     tx.instant();
-    let (key, name, manual) = (g.key.clone(), g.name.clone(), g.manual_id().map(str::to_owned));
+    let (key, name, manual) = (
+        g.key.clone(),
+        g.name.clone(),
+        g.manual_id().map(str::to_owned),
+    );
     popup::open(s, menu, at, tx, move |s: &mut App, picked, tx| {
         tx.instant();
         match picked {
-            Some("rename") => tg::rename_step(s, RenameEvent::Start { group: &key, name: &name }, tx),
+            Some("rename") => tg::rename_step(
+                s,
+                RenameEvent::Start {
+                    group: &key,
+                    name: &name,
+                },
+                tx,
+            ),
             Some("ungroup") => {
                 if let Some(id) = &manual {
                     tg::ungroup(s, id);
@@ -523,7 +759,10 @@ fn open_group_menu(s: &mut App, key: &str, at: rune::PopupAnchor, tx: &mut Tx) {
             }
             Some("close") => tg::close(s, &key, tx),
             Some(id) => {
-                if let Some(c) = id.strip_prefix("color:").and_then(|c| tg::model::Color::parse(Some(c))) {
+                if let Some(c) = id
+                    .strip_prefix("color:")
+                    .and_then(|c| tg::model::Color::parse(Some(c)))
+                {
                     tg::recolor(s, &key, c);
                 }
             }
@@ -546,11 +785,25 @@ fn drag_move(s: &App, d: &Drag, now: f64) -> drag::Event {
     } else {
         (None, current_list_top(s))
     };
-    drag::Event::Move { x: pt[0], y: pt[1], dx: d.dx, dy: d.dy, list_top, geometry, now }
+    drag::Event::Move {
+        x: pt[0],
+        y: pt[1],
+        dx: d.dx,
+        dy: d.dy,
+        list_top,
+        geometry,
+        now,
+    }
 }
 
 fn current_list_top(s: &App) -> Option<f32> {
-    s.kernel.slots.untracked(&tg::LAYOUT).rects.borrow().get("list").map(|r| r[1])
+    s.kernel
+        .slots
+        .untracked(&tg::LAYOUT)
+        .rects
+        .borrow()
+        .get("list")
+        .map(|r| r[1])
 }
 
 fn header_drag(s: &mut App, key: &str, d: &mut Drag, tx: &mut Tx) {
@@ -560,7 +813,9 @@ fn header_drag(s: &mut App, key: &str, d: &mut Drag, tx: &mut Tx) {
     let now = *s.clock;
     let event = match d.phase {
         Phase::Down => drag::Event::Down {
-            source: drag::Source::Group { group_key: key.to_owned() },
+            source: drag::Source::Group {
+                group_key: key.to_owned(),
+            },
             touch: session_view::style::touch_controls(),
             list_top: current_list_top(s),
         },
@@ -583,7 +838,10 @@ fn tab_drag(
     tx: &mut Tx,
 ) {
     // Mouse-down selects tabs immediately on desktop (`ours.md` §5.8), before any drag starts.
-    if d.phase == Phase::Down && !session_view::style::touch_controls() && s.current_tab().as_deref() != Some(uid) {
+    if d.phase == Phase::Down
+        && !session_view::style::touch_controls()
+        && s.current_tab().as_deref() != Some(uid)
+    {
         s.select_tab(uid, tx);
     }
     if tg::handle_tab_tear(s, uid, tab_index, d, tx) {
@@ -595,7 +853,11 @@ fn tab_drag(
     let now = *s.clock;
     let event = match d.phase {
         Phase::Down => drag::Event::Down {
-            source: drag::Source::Tab { tab_key: tkey.to_owned(), group_key, manual_id },
+            source: drag::Source::Tab {
+                tab_key: tkey.to_owned(),
+                group_key,
+                manual_id,
+            },
             touch: session_view::style::touch_controls(),
             list_top: current_list_top(s),
         },
@@ -608,7 +870,9 @@ fn tab_drag(
 
 fn measure_geometry(s: &App) -> Option<drag::Geometry> {
     let items = tg::metas(s);
-    let Some(groups) = tg::groups(s, &items) else { return None };
+    let Some(groups) = tg::groups(s, &items) else {
+        return None;
+    };
     let rects = s.kernel.slots.untracked(&tg::LAYOUT).rects.borrow();
     let list_rect = rects.get("list").copied()?;
     let top = list_rect[1];
@@ -630,14 +894,16 @@ fn measure_geometry(s: &App) -> Option<drag::Geometry> {
                 for &i in &g.visible {
                     let tk = &items[i].key;
                     if let Some(tr) = rects.get(&format!("tab:{tk}")) {
-                        blocks.push(drag::Block::Tab { key: tk.clone(), top: tr[1] - top, bottom: tr[1] - top + tr[3] });
+                        blocks.push(drag::Block::Tab {
+                            key: tk.clone(),
+                            top: tr[1] - top,
+                            bottom: tr[1] - top + tr[3],
+                        });
                     }
                 }
             }
         }
-        if grouped
-            && let Some(hr) = rects.get(&format!("header:{}", g.key))
-        {
+        if grouped && let Some(hr) = rects.get(&format!("header:{}", g.key)) {
             rows.push(drag::StripRow::Header {
                 group_key: g.key.clone(),
                 manual_id: mid.clone(),

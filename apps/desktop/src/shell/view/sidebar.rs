@@ -4,6 +4,7 @@ use rune_knobs::{Group, Knob};
 
 use super::*;
 use crate::layout_state::{PeekEvent, SidebarPeekState};
+use crate::popup::{self, Item, Menu};
 use opencode_i18n::t;
 
 mod auto_sections;
@@ -146,8 +147,8 @@ fn project_rail(s: &App, p: &Pal) -> El {
         .min_h(0.0)
         .items_center()
         .gap(8.0);
-    let used_projects = s.used_projects();
-    if used_projects.is_empty() {
+    let projects_list = s.organized_projects();
+    if projects_list.is_empty() {
         projects = projects.child(
             row()
                 .key("project-rail-empty")
@@ -158,25 +159,40 @@ fn project_rail(s: &App, p: &Pal) -> El {
                 .child(text("K").font(TextStyle::new(15.0, 650.0).lh(20.0)).color(p.text)),
         );
     }
-    for project in used_projects {
+    for project in projects_list {
         let active = selected_dir.as_deref().is_some_and(|dir| opencode_servers::home::same_directory_key(dir) == opencode_servers::home::same_directory_key(&project.directory));
         let name = project.name.clone();
         let directory = project.directory.clone();
+        let project_id = project.id.clone();
+        let project_key = format!("rail-project-{}", project.id);
+        let menu_open = s.popup.open_at(&project_key);
+        let pinned = s.project_is_pinned(&project.id);
         let mut item = row()
-            .key(format!("rail-project-{}", project.id))
+            .key(project_key.clone())
             .role("button")
             .label(name.clone())
             .size(40.0, 40.0)
             .radius(10.0)
             .center()
             .focus_inset(p)
+            .help(name.clone())
             .hover(p.hover)
             .press(p.pressed)
             .child(crate::shell::chrome::icons::badge(s, p, Some(project), &name));
         if active {
             item = item.fill(p.pressed);
         }
-        projects = projects.child(item.on_press_tx(move |s: &mut App, tx: &mut Tx| s.open_project_dir(&directory, false, tx)));
+        let click_id = project_id.clone();
+        let click_directory = directory.clone();
+        let menu_id = project_id.clone();
+        let menu_directory = directory.clone();
+        let menu_key = project_key.clone();
+        let item = item
+            .on_press_tx(move |s: &mut App, tx: &mut Tx| s.select_project(&click_id, &click_directory, tx))
+            .on_secondary_press(move |s: &mut App, _: rune::PointerPress, tx: &mut Tx| {
+                open_project_rail_menu(s, &menu_id, &menu_directory, pinned, menu_key.clone(), tx);
+            });
+        projects = projects.child(if menu_open { item.fill(p.pressed) } else { item });
     }
     let open_project = button("rail-open-project", t!("home.project.add").to_string(), &ic::PLUS, false)
         .on_press_tx(|s: &mut App, tx: &mut Tx| s.open_project_dialog(tx));
@@ -206,6 +222,23 @@ fn project_rail(s: &App, p: &Pal) -> El {
         .child(project_region)
         .child(button("rail-settings", t!("sidebar.settings").to_string(), &ic::SETTINGS_GEAR, settings).on_press_tx(|s: &mut App, tx: &mut Tx| s.toggle_settings(tx)))
         .child(help)
+}
+
+fn open_project_rail_menu(s: &mut App, id: &str, dir: &str, pinned: bool, anchor: String, tx: &mut Tx) {
+    let menu = Menu::new(t!("home.projects"))
+        .min_width(160.0)
+        .item(Item::new("pin", if pinned { t!("sidebar.recent.unpin") } else { t!("sidebar.recent.pin") }))
+        .item(Item::new("edit", t!("common.edit")))
+        .item(Item::new("delete", t!("common.delete")));
+    let id = id.to_owned();
+    let dir = dir.to_owned();
+    tx.instant();
+    popup::open_drawn(s, menu, anchor, tx, move |s: &mut App, picked, tx| match picked {
+        Some("pin") => s.toggle_project_pin(&id, tx),
+        Some("edit") => s.edit_project(&dir, tx),
+        Some("delete") => s.hide_project(&id, tx),
+        _ => {}
+    });
 }
 
 /// The docked sidebar: its aside's width moves the panel's edge while its contents keep their
@@ -323,6 +356,7 @@ pub(super) fn region_inputs(s: &App, p: &Pal) -> impl std::hash::Hash {
             crate::servers::runtime::sidecar_stamp(),
             crate::plugin_host::server_sources::version(),
             crate::projects::home::store_version(),
+            s.kernel.slots.version(&crate::projects::HOME_STATE),
             opencode_kit::model::project_sandboxes_version(),
         ),
         // Native gutters are measured after layout, outside Tracked state. A list must
@@ -341,10 +375,9 @@ fn contents_region(s: &App, p: &Pal, top: f32, peek_shown: bool) -> El {
 }
 
 /// What the sidebar holds, `w` wide from `top` down: the header line where the traffic lights
-/// share it, Home, Search sessions and New session, then the tabs (or the inbox).
+/// share it, Search sessions and New session, then the tabs (or the inbox).
 fn contents(s: &App, p: &Pal, top: f32, peek_shown: bool, inputs: impl std::hash::Hash) -> El {
     let chrome = chrome();
-    let home = s.route == Route::Home && !s.settings_open();
     let new = || action_row(p, "new", &ic::EDIT, t!("command.session.new"), crate::keymap::Bind::TabNew.keycaps(), false)
         .matched(super::titlebar::NAV_NEW).matched_crop().motion(GLIDE)
         .on_press_tx(|s: &mut App, tx: &mut Tx| s.new_session(tx))
@@ -378,10 +411,10 @@ fn contents(s: &App, p: &Pal, top: f32, peek_shown: bool, inputs: impl std::hash
                 .window_drag()
                 // The lights' end, less the sidebar's start padding.
                 .child(el().key("lights").w((chrome.lights_end - INSET_START).max(0.0)).h(28.0))
-                // Linux has no titlebar row with side tabs, so its app menu leads this header
-                // (official `titlebar.tsx`'s `linux()` branch, opencode#65912): its glyph sits 2
+                // Linux has no titlebar row with side tabs, so the brand mark leads this header
+                // (official `titlebar.tsx`'s `linux()` branch, opencode#65912): it sits 2
                 // further into its slot than the sidebar's icons sit into their rows (`-ms-0.5`).
-                .children(cfg!(target_os = "linux").then(|| crate::app_menu::button(s, p).ml(-2.0)))
+                .children(cfg!(target_os = "linux").then(|| crate::app_menu::brand().ml(-2.0)))
                 .child(spacer())
                 .children(header_in_row.then(|| {
                     row()
@@ -405,7 +438,7 @@ fn contents(s: &App, p: &Pal, top: f32, peek_shown: bool, inputs: impl std::hash
                 .children(header_slots_iter.take().unwrap_or_default())
         }))
         .children((s.nav_surface() != crate::tabs::actions::NavSurface::NewNavSessions).then(|| {
-            col().key("actions").w_full().gap(3.0).children(actions(s, p, home, new))
+            col().key("actions").w_full().gap(3.0).children(actions(s, p, new))
         }))
         .children({
             let sections = crate::plugin_host::sidebar_section_slots(s, p);
@@ -432,17 +465,8 @@ fn contents(s: &App, p: &Pal, top: f32, peek_shown: bool, inputs: impl std::hash
         .child(body)
 }
 
-/// Home, Search sessions and New session; Customize trades Home for Settings at the end;
-/// Consolidated lists New session, Sessions and Settings (`titlebar.tsx`, #64668).
-fn actions(s: &App, p: &Pal, home: bool, new: impl Fn() -> El) -> Vec<El> {
-    let home_row = || {
-        let (label, glyph) = pinned_area::home_label(s);
-        action_row(p, "home", glyph, label, crate::keymap::Bind::Home.keycaps(), home)
-            .matched(super::titlebar::NAV_HOME).matched_crop().motion(GLIDE)
-            .on_press_tx(|s: &mut App, tx: &mut Tx| {
-                s.toggle_home(tx);
-            })
-    };
+/// Search sessions and New session; Customize and Consolidated also include their utility actions.
+fn actions(s: &App, p: &Pal, new: impl Fn() -> El) -> Vec<El> {
     let search = || {
         action_row(p, "search", &ic::MAGNIFYING_GLASS, t!("command.session.search"), crate::keymap::Bind::SessionSearch.keycaps(), false)
             .matched(super::titlebar::NAV_SEARCH).matched_crop().motion(GLIDE)
@@ -462,10 +486,9 @@ fn actions(s: &App, p: &Pal, home: bool, new: impl Fn() -> El) -> Vec<El> {
             .matched(super::titlebar::NAV_AUTOMATIONS).matched_crop().motion(GLIDE)
             .on_press_tx(|s: &mut App, tx: &mut Tx| crate::automations::toggle(s, tx))
     };
-    let mut out = Vec::with_capacity(4);
+    let mut out = Vec::with_capacity(3);
     if s.settings.navigation_prototype() {
         out.push(new());
-        out.push(home_row());
         out.push(automations());
         out.push(settings());
     } else if s.project_navigation() {
@@ -474,7 +497,6 @@ fn actions(s: &App, p: &Pal, home: bool, new: impl Fn() -> El) -> Vec<El> {
         out.push(automations());
         out.push(settings());
     } else {
-        out.push(home_row());
         out.push(search());
         out.push(automations());
         out.push(new());

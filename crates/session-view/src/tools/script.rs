@@ -76,7 +76,10 @@ pub fn changes<S: TimelineHost>(
             };
             let drawn = super::cached(s, p, cx, &[probe], || {
                 let metadata = payload(file);
-                let call = Call { metadata: &metadata, ..probe };
+                let call = Call {
+                    metadata: &metadata,
+                    ..probe
+                };
                 super::files::group(s, p, cx, &[call])
             });
             col().key(format!("change-{id}")).w_full().child(drawn)
@@ -88,7 +91,10 @@ pub fn changes<S: TimelineHost>(
         has_above = true;
         if let Some((script_id, text)) = output_after.get(&id).filter(|(_, t)| !t.is_empty()) {
             // `margin-top: calc(var(--timeline-gap-m) - var(--execute-line-trim))` (20 - 2 = 18 pt, `timeline-next.css:80`, `opencode#67434`).
-            out = out.child(super::execute::output_row(s, p, cx.session, script_id, text, true).mt(crate::timeline::rhythm::M - 2.0));
+            out = out.child(
+                super::execute::output_row(s, p, cx.session, script_id, text, true)
+                    .mt(crate::timeline::rhythm::M - 2.0),
+            );
         }
     }
     out

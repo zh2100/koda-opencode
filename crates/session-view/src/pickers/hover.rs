@@ -31,7 +31,11 @@ use machine::{Effect, Event, Onto, Point, Rect, State, Timer};
 enum Wait {
     #[default]
     Idle,
-    Due { kind: Timer, attempt: Attempt, at: f64 },
+    Due {
+        kind: Timer,
+        attempt: Attempt,
+        at: f64,
+    },
 }
 
 /// The pointer (Desktop's `pointer`): `Moved` in this frame's input, else `Still`. A row coming
@@ -75,7 +79,10 @@ pub struct Hover {
 
 impl Hover {
     pub(super) fn option(&self) -> Option<usize> {
-        match self.state { State::Keyed { option, .. } => option, _ => None }
+        match self.state {
+            State::Keyed { option, .. } => option,
+            _ => None,
+        }
     }
     /// As the list opens: the highlight is the keys' until the pointer moves.
     pub fn fresh() -> Hover {
@@ -89,11 +96,16 @@ impl Hover {
 
     /// The flyout's option under the pointer.
     pub fn lit(&self) -> Option<&str> {
-        self.lit.as_ref().filter(|(model, _)| self.flyout_model() == Some(model)).map(|(_, option)| option.as_str())
+        self.lit
+            .as_ref()
+            .filter(|(model, _)| self.flyout_model() == Some(model))
+            .map(|(_, option)| option.as_str())
     }
 
     fn timer_due(&mut self, now: f64, tx: &mut Tx) -> Option<(Timer, Attempt)> {
-        let Wait::Due { kind, attempt, at } = self.wait else { return None };
+        let Wait::Due { kind, attempt, at } = self.wait else {
+            return None;
+        };
         if now + 1e-6 < at {
             tx.wake_at(at);
             return None;
@@ -111,14 +123,32 @@ pub fn in_triangle(apex: Point, flyout: Rect, p: Point) -> bool {
 /// What the pointer at `at` is over, as Desktop's `relatedTarget` and `event.target` say: the
 /// flyout, a model row (`[data-slot="search-list-row"]`) rather than a header or the list's
 /// padding, or anything else. `then` hears it after the handler.
-fn onto<S: PickerHost>(s: &S, at: Point, tx: &mut Tx, then: impl FnOnce(&mut S, Onto, &mut Tx) + 'static) {
-    if s.pickers().hover.flyout.is_some_and(|f| at[0] >= f[0] && at[0] <= f[0] + f[2] && at[1] >= f[1] && at[1] <= f[1] + f[3]) {
-        return tx.element_at_in("effort-flyout", at[0], at[1], move |s: &mut S, _, tx: &mut Tx| then(s, Onto::Flyout, tx));
+fn onto<S: PickerHost>(
+    s: &S,
+    at: Point,
+    tx: &mut Tx,
+    then: impl FnOnce(&mut S, Onto, &mut Tx) + 'static,
+) {
+    if s.pickers().hover.flyout.is_some_and(|f| {
+        at[0] >= f[0] && at[0] <= f[0] + f[2] && at[1] >= f[1] && at[1] <= f[1] + f[3]
+    }) {
+        return tx.element_at_in(
+            "effort-flyout",
+            at[0],
+            at[1],
+            move |s: &mut S, _, tx: &mut Tx| then(s, Onto::Flyout, tx),
+        );
     }
-    tx.element_at_in("picker-scroll", at[0], at[1], move |s: &mut S, picked, tx: &mut Tx| {
-        let row = picked.is_some_and(|p| p.path().split('/').any(|seg| seg.starts_with("option-")));
-        then(s, if row { Onto::Row } else { Onto::Outside }, tx)
-    });
+    tx.element_at_in(
+        "picker-scroll",
+        at[0],
+        at[1],
+        move |s: &mut S, picked, tx: &mut Tx| {
+            let row =
+                picked.is_some_and(|p| p.path().split('/').any(|seg| seg.starts_with("option-")));
+            then(s, if row { Onto::Row } else { Onto::Outside }, tx)
+        },
+    );
 }
 
 /// The model list's pointer, wheel and keys, for any [`PickerHost`].
@@ -134,7 +164,11 @@ pub trait ModelHover: PickerHost + Sized + 'static {
                     crate::popover::jump_highlight();
                     self.pickers_mut().point(id);
                 }
-                Effect::Schedule { kind, attempt, delay } => {
+                Effect::Schedule {
+                    kind,
+                    attempt,
+                    delay,
+                } => {
                     let at = tx.clock() + delay;
                     self.pickers_mut().hover.wait = Wait::Due { kind, attempt, at };
                     tx.wake_at(at);
@@ -156,7 +190,15 @@ pub trait ModelHover: PickerHost + Sized + 'static {
         h.row_at = Some(at);
         let flyout = h.flyout;
         let active = self.picker_active();
-        self.flyout_event(Event::RowMoved { id: key, active: active.as_deref(), point: at, flyout }, tx);
+        self.flyout_event(
+            Event::RowMoved {
+                id: key,
+                active: active.as_deref(),
+                point: at,
+                flyout,
+            },
+            tx,
+        );
     }
 
     /// The pointer came onto (`inside`) or left the model row `key`. Onto it under a still
@@ -170,7 +212,12 @@ pub trait ModelHover: PickerHost + Sized + 'static {
             if let Pointer::Still(point) = pointer
                 && machine::follows_pointer(&self.pickers().hover.state)
             {
-                self.flyout_event(Event::Scrolled { target: Some((key, point)) }, tx);
+                self.flyout_event(
+                    Event::Scrolled {
+                        target: Some((key, point)),
+                    },
+                    tx,
+                );
             }
             return;
         }
@@ -180,12 +227,28 @@ pub trait ModelHover: PickerHost + Sized + 'static {
             // on to the next row is that row's.
             State::Opening { id, .. } if id == key => {
                 let flyout = self.pickers().hover.flyout;
-                self.flyout_event(Event::RowLeft { onto: Onto::Outside, point, flyout }, tx);
+                self.flyout_event(
+                    Event::RowLeft {
+                        onto: Onto::Outside,
+                        point,
+                        flyout,
+                    },
+                    tx,
+                );
             }
-            State::Open { .. } | State::Aiming { .. } => onto(self, point, tx, move |s: &mut Self, onto, tx: &mut Tx| {
-                let flyout = s.pickers().hover.flyout;
-                s.flyout_event(Event::RowLeft { onto, point, flyout }, tx);
-            }),
+            State::Open { .. } | State::Aiming { .. } => {
+                onto(self, point, tx, move |s: &mut Self, onto, tx: &mut Tx| {
+                    let flyout = s.pickers().hover.flyout;
+                    s.flyout_event(
+                        Event::RowLeft {
+                            onto,
+                            point,
+                            flyout,
+                        },
+                        tx,
+                    );
+                })
+            }
             _ => {}
         }
     }
@@ -237,7 +300,12 @@ pub trait ModelHover: PickerHost + Sized + 'static {
             return self.flyout_event(Event::Dismissed, tx);
         }
         let point = self.pickers().hover.pointer.point().unwrap_or_default();
-        self.flyout_event(Event::Scrolled { target: Some((key, point)) }, tx);
+        self.flyout_event(
+            Event::Scrolled {
+                target: Some((key, point)),
+            },
+            tx,
+        );
     }
 }
 
@@ -261,7 +329,9 @@ pub fn poll<S: PickerHost + 'static>(s: &mut S, now: f64, tx: &mut Tx) -> bool {
     let rows = hasher.finish();
     let revealed = s.pickers().hover.revealed.clone();
     let fresh = revealed.as_ref().is_none_or(|(q, _)| *q != query);
-    let changed = revealed.as_ref().is_some_and(|(q, r)| *q == query && *r != rows);
+    let changed = revealed
+        .as_ref()
+        .is_some_and(|(q, r)| *q == query && *r != rows);
     if fresh {
         // A new query starts from its first row at the top, the flyout beside it
         // (`search-list.tsx:132-140`, `select-dialog.tsx:689-692`); so does the dialog opening.
@@ -274,7 +344,9 @@ pub fn poll<S: PickerHost + 'static>(s: &mut S, now: f64, tx: &mut Tx) -> bool {
         // it is (`search-list.tsx`: `pointed === key`, opencode#65649): the flyout's Unfavorite
         // moves its row to its group, and the list does not follow it.
         let active = s.picker_active();
-        let pointed = active.as_deref().is_some_and(|a| s.pickers().active.pointed(a));
+        let pointed = active
+            .as_deref()
+            .is_some_and(|a| s.pickers().active.pointed(a));
         match active.filter(|a| items.first().is_some_and(|i| i.key != *a)) {
             _ if pointed => {}
             Some(key) => tx.scroll_into_view_in("picker-scroll", format!("option-{key}")),
@@ -292,7 +364,9 @@ pub fn poll<S: PickerHost + 'static>(s: &mut S, now: f64, tx: &mut Tx) -> bool {
     {
         s.model_flyout_dismissed(tx);
     }
-    let Some((kind, attempt)) = s.pickers_mut().hover.timer_due(now, tx) else { return fresh || changed };
+    let Some((kind, attempt)) = s.pickers_mut().hover.timer_due(now, tx) else {
+        return fresh || changed;
+    };
     let point = s.pickers().hover.pointer.point();
     let event = match kind {
         Timer::Open => Event::OpenDue { attempt },
@@ -306,8 +380,12 @@ pub fn poll<S: PickerHost + 'static>(s: &mut S, now: f64, tx: &mut Tx) -> bool {
 /// The model list's row `key`: the pointer moving on it lights it and opens its efforts.
 pub fn row<S: PickerHost + 'static>(e: El, key: &str) -> El {
     let (moved, hovered) = (key.to_owned(), key.to_owned());
-    e.on_pointer_move_local(move |s: &mut S, p: PointerEvent, tx: &mut Tx| s.model_row_moved(&moved, [p.window_x, p.window_y], tx))
-        .on_hover_change(move |s: &mut S, inside, tx: &mut Tx| s.model_row_hovered(&hovered, inside, tx))
+    e.on_pointer_move_local(move |s: &mut S, p: PointerEvent, tx: &mut Tx| {
+        s.model_row_moved(&moved, [p.window_x, p.window_y], tx)
+    })
+    .on_hover_change(move |s: &mut S, inside, tx: &mut Tx| {
+        s.model_row_hovered(&hovered, inside, tx)
+    })
 }
 
 /// The model list's scroll: where it draws, and a wheel scroll lighting the rows it brings under
@@ -342,7 +420,9 @@ pub fn flyout<S: PickerHost + 'static>(e: El) -> El {
 /// One of the flyout's options: the pointer on it lights it.
 pub fn option_hovered<S: PickerHost>(s: &mut S, option: &str, inside: bool) {
     let h = &mut s.pickers_mut().hover;
-    let Some(model) = h.flyout_model().map(str::to_owned) else { return };
+    let Some(model) = h.flyout_model().map(str::to_owned) else {
+        return;
+    };
     if inside {
         h.lit = Some((model, option.to_owned()));
     } else if h.lit() == Some(option) {
@@ -353,5 +433,7 @@ pub fn option_hovered<S: PickerHost>(s: &mut S, option: &str, inside: bool) {
 /// The layer under the open list: the pointer leaving the rows, the flyout and the triangle
 /// closes the flyout.
 pub fn watch<S: PickerHost + 'static>(e: El) -> El {
-    e.on_pointer_move_local(|s: &mut S, p: PointerEvent, tx: &mut Tx| s.model_pointer_moved([p.window_x, p.window_y], tx))
+    e.on_pointer_move_local(|s: &mut S, p: PointerEvent, tx: &mut Tx| {
+        s.model_pointer_moved([p.window_x, p.window_y], tx)
+    })
 }

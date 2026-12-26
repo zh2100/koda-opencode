@@ -323,6 +323,7 @@ impl App {
             self.kernel.slots.version(&crate::session_menu::MENUS),
         )
             .hash(&mut h);
+        self.kernel.slots.version(&crate::projects::HOME_STATE).hash(&mut h);
         self.kernel.slots.version(&crate::tabs::pins::PINS).hash(&mut h);
         self.kernel.slots.get(&crate::restore::RESTORE).inbox_server_cutoffs.hash(&mut h);
         crate::servers::runtime::active(self).hash(&mut h);

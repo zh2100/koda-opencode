@@ -8,8 +8,7 @@
 use opencode_ui::focus::FocusExt;
 use std::collections::HashMap;
 
-use rune::{Color, El, Key, KeyEvent, Tx, col, el, icon, row, spacer, text};
-use rune_theme_opencode::icons as ic;
+use rune::{Color, El, Key, KeyEvent, Tx, col, el, row, spacer, text};
 use session_view::composer::mode::{self, Effect, Event, Mode};
 
 use opencode_kit::client::{Prompt, Write};
@@ -359,46 +358,6 @@ impl App {
             self.exit_shell();
         }
     }
-}
-
-/// The + button at the start of the toolbar: `icon-button-v2` ghost-muted at size large
-/// (`editor.tsx:977-987`, `icon-button.css:36-39,115-142`), pressed with its icon in
-/// `icon-icon-base` while the menu is open. Shell mode fades it out with the pickers
-/// ([`shell_hidden`]). The pickers start 4 after it (`ms-1`): the toolbar's 2 pt gap and its
-/// own 2.
-pub fn trigger(s: &App, p: &Pal) -> El {
-    let open = s.kernel.slots.get(&ADD_MENU).open();
-    let mut b = el()
-        .key("add")
-        .role("button")
-        .label_static(t!("ui.promptInput.add"))
-        .expanded(open)
-        .size(28.0, 28.0)
-        .mr(2.0)
-        .radius(6.0)
-        .center()
-        .focus_inset(p)
-        .hover_motion(session_view::style::INSTANT, session_view::style::INSTANT)
-        .child(icon(&ic::PLUS, 16.0).color(if open { p.icon } else { p.icon_muted }))
-        .on_press_tx(|s: &mut App, tx: &mut Tx| {
-            if s.kernel.slots.get(&ADD_MENU).open() { s.close_add_menu(Close::Outside, tx) } else { s.open_add_menu(tx) }
-            crate::popover::motion::toggled(&s.diag.knobs, tx, s.kernel.slots.get(&ADD_MENU).open());
-        });
-    if crate::popup::PRESS_ON_DOWN {
-        b = b.press_on_down();
-    }
-    if open {
-        b = b.fill(p.pressed);
-    } else {
-        // Tooltip hides while menu is open (`editor.tsx:1011`).
-        b = b
-            .help(t!("ui.promptInput.add"))
-            .help_keys(crate::keymap::Bind::Attach.keycaps())
-            .help_above()
-            .hover(p.hover)
-            .press(p.pressed);
-    }
-    shell_hidden(s, b)
 }
 
 /// The + button and the pickers in shell mode: still in their places, faded out over 200 ms

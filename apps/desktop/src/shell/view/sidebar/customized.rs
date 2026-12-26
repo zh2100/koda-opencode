@@ -10,7 +10,7 @@ use std::collections::{HashMap, HashSet};
 
 use crate::popup::MenuButton as _;
 
-use super::grouping::{self as m, Grouping, Group, Kind, Row, Status, ViewState};
+use super::grouping::{self as m, Group, Grouping, Kind, Row, Status, ViewState};
 use super::rows::{HEADER, Lead, SessionRow, ghost_button, group_header, session_row};
 use super::*;
 use crate::view::tab_strip::Sections;
@@ -33,7 +33,11 @@ struct Item<'a> {
 /// The rows (`rows` memo, `sidebar-customized.tsx:178-286`): the open tabs in their order, then
 /// the server's root sessions (and its subagents, when shown) that no tab holds.
 fn gather(s: &App, show_subagents: bool) -> (Vec<Row>, Vec<Item<'_>>) {
-    let current = if s.settings_open() { None } else { s.current_tab() };
+    let current = if s.settings_open() {
+        None
+    } else {
+        s.current_tab()
+    };
     let here = crate::servers::runtime::active(s).clone();
     let mut rows = vec![];
     let mut items = vec![];
@@ -43,8 +47,14 @@ fn gather(s: &App, show_subagents: bool) -> (Vec<Row>, Vec<Item<'_>>) {
         }
         let uid = t.uid();
         let face = crate::view::tab_strip::face(s, t);
-        let session = (t.server == here && !t.is_draft()).then(|| s.session(&t.id)).flatten();
-        let key = if t.is_draft() { uid.clone() } else { super::state::key(t.server.as_str(), &t.id) };
+        let session = (t.server == here && !t.is_draft())
+            .then(|| s.session(&t.id))
+            .flatten();
+        let key = if t.is_draft() {
+            uid.clone()
+        } else {
+            super::state::key(t.server.as_str(), &t.id)
+        };
         rows.push(Row {
             key,
             server: t.server.as_str().to_owned(),
@@ -52,18 +62,31 @@ fn gather(s: &App, show_subagents: bool) -> (Vec<Row>, Vec<Item<'_>>) {
             open: true,
             active: current.as_deref() == Some(uid.as_str()),
             parent: None,
-            status: if t.is_draft() { Status::Idle } else { m::status_of(s.tab_status_of(t)) },
+            status: if t.is_draft() {
+                Status::Idle
+            } else {
+                m::status_of(s.tab_status_of(t))
+            },
             updated: session.map_or(0, |i| s.recent_page.active_ms(i)),
             created: session.map_or(0, |i| i.created),
             order,
         });
-        items.push(Item { tab: Some(order), server: t.server.clone(), session, project: face.project });
+        items.push(Item {
+            tab: Some(order),
+            server: t.server.clone(),
+            session,
+            project: face.project,
+        });
     }
     let open: HashSet<String> = rows.iter().map(|r| r.key.clone()).collect();
     if crate::servers::registry::is_hidden(s, &here) {
         return (rows, items);
     }
-    for info in s.sessions.iter().filter(|i| i.archived.is_none() && !crate::view::is_automation(&i.title)) {
+    for info in s
+        .sessions
+        .iter()
+        .filter(|i| i.archived.is_none() && !crate::view::is_automation(&i.title))
+    {
         if info.parent.is_some() && !show_subagents {
             continue;
         }
@@ -78,13 +101,21 @@ fn gather(s: &App, show_subagents: bool) -> (Vec<Row>, Vec<Item<'_>>) {
             project: project.map(|p| p.id.clone()),
             open: false,
             active: !s.settings_open() && *s.route == Route::here(info.id.clone()),
-            parent: info.parent.as_deref().map(|p| super::state::key(here.as_str(), p)),
+            parent: info
+                .parent
+                .as_deref()
+                .map(|p| super::state::key(here.as_str(), p)),
             status: m::status_of(s.tab_status(&info.id)),
             updated: s.recent_page.active_ms(info),
             created: info.created,
             order: 0,
         });
-        items.push(Item { tab: None, server: here.clone(), session: Some(info), project });
+        items.push(Item {
+            tab: None,
+            server: here.clone(),
+            session: Some(info),
+            project,
+        });
     }
     (rows, items)
 }
@@ -106,16 +137,28 @@ struct Plan<'g> {
 }
 
 fn active_recent(rows: &[Row], g: &Group) -> Option<usize> {
-    g.rows.iter().copied().find(|&i| rows[i].active && !rows[i].open)
+    g.rows
+        .iter()
+        .copied()
+        .find(|&i| rows[i].active && !rows[i].open)
 }
 
 fn leaf_plan<'g>(rows: &[Row], items: &[Item], g: &'g Group) -> Plan<'g> {
     Plan {
         key: g.key.clone(),
         header: (g.kind != Kind::All).then_some((g, false)),
-        tabs: g.rows.iter().filter(|&&i| rows[i].open && (!g.collapsed || rows[i].active)).filter_map(|&i| items[i].tab).collect(),
+        tabs: g
+            .rows
+            .iter()
+            .filter(|&&i| rows[i].open && (!g.collapsed || rows[i].active))
+            .filter_map(|&i| items[i].tab)
+            .collect(),
         hide_avatars: g.kind == Kind::Project,
-        footer: if g.collapsed { active_recent(rows, g).map(Footer::Row) } else { Some(Footer::Group(g)) },
+        footer: if g.collapsed {
+            active_recent(rows, g).map(Footer::Row)
+        } else {
+            Some(Footer::Group(g))
+        },
     }
 }
 
@@ -126,13 +169,31 @@ fn plans<'g>(rows: &[Row], items: &[Item], groups: &'g [Group]) -> Vec<Plan<'g>>
         .iter()
         .flat_map(|g| match &g.children {
             None => vec![leaf_plan(rows, items, g)],
-            Some(children) if !g.collapsed => std::iter::once(Plan { key: g.key.clone(), header: Some((g, true)), tabs: vec![], hide_avatars: false, footer: None }).chain(children.iter().map(|c| leaf_plan(rows, items, c))).collect(),
+            Some(children) if !g.collapsed => std::iter::once(Plan {
+                key: g.key.clone(),
+                header: Some((g, true)),
+                tabs: vec![],
+                hide_avatars: false,
+                footer: None,
+            })
+            .chain(children.iter().map(|c| leaf_plan(rows, items, c)))
+            .collect(),
             Some(children) => {
-                let active = children.iter().find(|c| c.rows.iter().any(|&i| rows[i].active));
+                let active = children
+                    .iter()
+                    .find(|c| c.rows.iter().any(|&i| rows[i].active));
                 vec![Plan {
                     key: g.key.clone(),
                     header: Some((g, true)),
-                    tabs: active.map(|c| c.rows.iter().filter(|&&i| rows[i].active && rows[i].open).filter_map(|&i| items[i].tab).collect()).unwrap_or_default(),
+                    tabs: active
+                        .map(|c| {
+                            c.rows
+                                .iter()
+                                .filter(|&&i| rows[i].active && rows[i].open)
+                                .filter_map(|&i| items[i].tab)
+                                .collect()
+                        })
+                        .unwrap_or_default(),
                     hide_avatars: false,
                     footer: active.and_then(|c| active_recent(rows, c)).map(Footer::Row),
                 }]
@@ -159,15 +220,35 @@ fn build_view(s: &App, server_count: usize) -> (Vec<Row>, Vec<Item<'_>>, Vec<Gro
     let st = &s.project_state.customize;
     // The server groupings only separate anything with a second server; the saved choice
     // returns with it.
-    let grouping = if server_count > 1 || !st.grouping.by_server() { st.grouping } else { Grouping::Project };
+    let grouping = if server_count > 1 || !st.grouping.by_server() {
+        st.grouping
+    } else {
+        Grouping::Project
+    };
     let (rows, items) = gather(s, st.show.subagents);
-    let groups = m::view(&rows, &ViewState { grouping, ordering: st.ordering, show: st.show, filters: &st.filters, collapsed: &st.collapsed });
+    let groups = m::view(
+        &rows,
+        &ViewState {
+            grouping,
+            ordering: st.ordering,
+            show: st.show,
+            filters: &st.filters,
+            collapsed: &st.collapsed,
+        },
+    );
     (rows, items, groups)
 }
 
 /// Row indices under a section's open tabs (their subagents), in rendered order.
-fn tab_child_indices(rows: &[Row], items: &[Item<'_>], by_key: &HashMap<&str, usize>, plan: &Plan) -> Vec<usize> {
-    let Some(Footer::Group(g)) = plan.footer else { return vec![] };
+fn tab_child_indices(
+    rows: &[Row],
+    items: &[Item<'_>],
+    by_key: &HashMap<&str, usize>,
+    plan: &Plan,
+) -> Vec<usize> {
+    let Some(Footer::Group(g)) = plan.footer else {
+        return vec![];
+    };
     g.rows
         .iter()
         .copied()
@@ -180,11 +261,36 @@ fn tab_child_indices(rows: &[Row], items: &[Item<'_>], by_key: &HashMap<&str, us
 
 /// Row indices in a group's footer (capped by `limit`, keeping each shown top-level row's
 /// subagents directly after it) plus whether a Show more button follows.
-fn footer_indices(s: &App, rows: &[Row], items: &[Item<'_>], by_key: &HashMap<&str, usize>, g: &Group) -> (Vec<usize>, usize, usize, bool) {
-    let footer: Vec<usize> = g.rows.iter().copied().filter(|&i| !rows[anchor(rows, by_key, i).0].open).collect();
-    let top: Vec<usize> = footer.iter().copied().filter(|&i| anchor(rows, by_key, i).0 == i).collect();
-    let step = if g.kind == Kind::All { STEP_UNGROUPED } else { STEP };
-    let limit = s.project_state.customize.limits.get(&g.key).copied().unwrap_or(step);
+fn footer_indices(
+    s: &App,
+    rows: &[Row],
+    items: &[Item<'_>],
+    by_key: &HashMap<&str, usize>,
+    g: &Group,
+) -> (Vec<usize>, usize, usize, bool) {
+    let footer: Vec<usize> = g
+        .rows
+        .iter()
+        .copied()
+        .filter(|&i| !rows[anchor(rows, by_key, i).0].open)
+        .collect();
+    let top: Vec<usize> = footer
+        .iter()
+        .copied()
+        .filter(|&i| anchor(rows, by_key, i).0 == i)
+        .collect();
+    let step = if g.kind == Kind::All {
+        STEP_UNGROUPED
+    } else {
+        STEP
+    };
+    let limit = s
+        .project_state
+        .customize
+        .limits
+        .get(&g.key)
+        .copied()
+        .unwrap_or(step);
     let shown: HashSet<usize> = top.iter().copied().take(limit).collect();
     let indices: Vec<usize> = footer
         .iter()
@@ -199,7 +305,11 @@ fn footer_indices(s: &App, rows: &[Row], items: &[Item<'_>], by_key: &HashMap<&s
 pub(crate) fn visible_uids(s: &App) -> Vec<String> {
     let servers = crate::servers::registry::visible(s);
     let (rows, items, groups) = build_view(s, servers.len());
-    let listed: Vec<usize> = groups.iter().flat_map(|g| g.children.iter().flatten().chain(std::iter::once(g))).flat_map(|g| g.rows.iter().copied()).collect();
+    let listed: Vec<usize> = groups
+        .iter()
+        .flat_map(|g| g.children.iter().flatten().chain(std::iter::once(g)))
+        .flat_map(|g| g.rows.iter().copied())
+        .collect();
     let by_key: HashMap<&str, usize> = listed.iter().map(|&i| (rows[i].key.as_str(), i)).collect();
     let plans = plans(&rows, &items, &groups);
     let mut out = Vec::new();
@@ -241,12 +351,31 @@ pub(crate) fn customized(s: &App, p: &Pal) -> El {
     let st = &s.project_state.customize;
     let servers = crate::servers::registry::visible(s);
     let (rows, items, groups) = build_view(s, servers.len());
-    let listed: Vec<usize> = groups.iter().flat_map(|g| g.children.iter().flatten().chain(std::iter::once(g))).flat_map(|g| g.rows.iter().copied()).collect();
+    let listed: Vec<usize> = groups
+        .iter()
+        .flat_map(|g| g.children.iter().flatten().chain(std::iter::once(g)))
+        .flat_map(|g| g.rows.iter().copied())
+        .collect();
     let by_key: HashMap<&str, usize> = listed.iter().map(|&i| (rows[i].key.as_str(), i)).collect();
-    let group_of: HashMap<usize, &Group> = groups.iter().flat_map(|g| g.children.iter().flatten().chain(std::iter::once(g))).flat_map(|g| g.rows.iter().map(move |&i| (i, g))).collect();
-    let ctx = Ctx { s, p, rows: &rows, items: &items, by_key: &by_key, group_of: &group_of };
+    let group_of: HashMap<usize, &Group> = groups
+        .iter()
+        .flat_map(|g| g.children.iter().flatten().chain(std::iter::once(g)))
+        .flat_map(|g| g.rows.iter().map(move |&i| (i, g)))
+        .collect();
+    let ctx = Ctx {
+        s,
+        p,
+        rows: &rows,
+        items: &items,
+        by_key: &by_key,
+        group_of: &group_of,
+    };
 
-    let mut list = col().key("customize-sections").w_full().pt(4.0).child(ctx.sections(&plans(&rows, &items, &groups)));
+    let mut list = col()
+        .key("customize-sections")
+        .w_full()
+        .pt(4.0)
+        .child(ctx.sections(&plans(&rows, &items, &groups)));
     let filtered = st.filters.count() > 0;
     if filtered && !listed.iter().any(|&i| !rows[i].active) {
         list = list.child(no_match(p));
@@ -255,28 +384,83 @@ pub(crate) fn customized(s: &App, p: &Pal) -> El {
     // Projects and servers to filter by, and the unread sessions Mark all as read clears.
     let mut projects: Vec<(String, String)> = vec![];
     for it in &items {
-        if let Some(proj) = it.project.filter(|proj| !projects.iter().any(|(id, _)| *id == proj.id)) {
+        if let Some(proj) = it
+            .project
+            .filter(|proj| !projects.iter().any(|(id, _)| *id == proj.id))
+        {
             projects.push((proj.id.clone(), proj.name.clone()));
         }
     }
-    let server_opts: Vec<(String, String)> = servers.iter().map(|e| (e.key().as_str().to_owned(), crate::servers::registry::label(&e.conn))).collect();
+    let server_opts: Vec<(String, String)> = servers
+        .iter()
+        .map(|e| {
+            (
+                e.key().as_str().to_owned(),
+                crate::servers::registry::label(&e.conn),
+            )
+        })
+        .collect();
     let here = crate::servers::runtime::active(s).clone();
-    let unread: Vec<String> = listed.iter().filter_map(|&i| items[i].session.filter(|ses| items[i].server == here && (ses.unread() || crate::session_menu::unread::manual(s, &here, &ses.id))).map(|ses| ses.id.clone())).collect();
+    let unread: Vec<String> = listed
+        .iter()
+        .filter_map(|&i| {
+            items[i]
+                .session
+                .filter(|ses| {
+                    items[i].server == here
+                        && (ses.unread() || crate::session_menu::unread::manual(s, &here, &ses.id))
+                })
+                .map(|ses| ses.id.clone())
+        })
+        .collect();
 
     let header = header(s, p, server_opts, projects, unread);
     let viewport = col().grow(1.0).shrink().min_h(0.0);
-    let scroll = session_view::scroller::scroller("customize-scroll").build::<App>(p, viewport, list);
-    col().key("customize").w_full().grow(1.0).shrink().min_h(0.0).child(header).child(scroll)
+    let scroll =
+        session_view::scroller::scroller("customize-scroll").build::<App>(p, viewport, list);
+    col()
+        .key("customize")
+        .w_full()
+        .grow(1.0)
+        .shrink()
+        .min_h(0.0)
+        .child(header)
+        .child(scroll)
 }
 
 /// The Sessions header (`sidebar-customized.tsx:675-697`): its label, View options and New session.
-fn header(s: &App, p: &Pal, servers: Vec<(String, String)>, projects: Vec<(String, String)>, unread: Vec<String>) -> El {
+fn header(
+    s: &App,
+    p: &Pal,
+    servers: Vec<(String, String)>,
+    projects: Vec<(String, String)>,
+    unread: Vec<String>,
+) -> El {
     let open = s.popup.open_at(super::menu::TRIGGER);
-    let options = super::super::home::projects::icon_button(p, super::menu::TRIGGER, t!("sidebar.view.options"), &ic::OUTLINE_SLIDERS, open).menu_button(super::menu::TRIGGER, move |s: &mut App, tx: &mut Tx| {
-        let o = super::menu::Options { servers: servers.clone(), projects: projects.clone(), can_mark_read: !unread.is_empty(), unread: unread.clone() };
+    let options = super::super::home::projects::icon_button(
+        p,
+        super::menu::TRIGGER,
+        t!("sidebar.view.options"),
+        &ic::OUTLINE_SLIDERS,
+        open,
+    )
+    .menu_button(super::menu::TRIGGER, move |s: &mut App, tx: &mut Tx| {
+        let o = super::menu::Options {
+            servers: servers.clone(),
+            projects: projects.clone(),
+            can_mark_read: !unread.is_empty(),
+            unread: unread.clone(),
+        };
         super::menu::open(s, o, tx)
     });
-    let new = super::super::home::projects::icon_button(p, "customize-new", t!("command.session.new"), &ic::PLUS, false).on_press_tx(|s: &mut App, tx: &mut Tx| s.new_session(tx));
+    let new = super::super::home::projects::icon_button(
+        p,
+        "customize-new",
+        t!("command.session.new"),
+        &ic::PLUS,
+        false,
+    )
+    .on_press_tx(|s: &mut App, tx: &mut Tx| s.new_session(tx));
     row()
         .key("customize-header")
         .w_full()
@@ -285,7 +469,14 @@ fn header(s: &App, p: &Pal, servers: Vec<(String, String)>, projects: Vec<(Strin
         .pr(4.0)
         .gap(6.0)
         .center_y()
-        .child(text(t!("sidebar.view.sessions")).font(HEADER).color(p.muted).grow(1.0).shrink().truncate())
+        .child(
+            text(t!("sidebar.view.sessions"))
+                .font(HEADER)
+                .color(p.muted)
+                .grow(1.0)
+                .shrink()
+                .truncate(),
+        )
         .child(options)
         .child(new)
 }
@@ -298,12 +489,29 @@ fn no_match(p: &Pal) -> El {
         .px(8.0)
         .py(8.0)
         .gap(4.0)
-        .child(text(t!("sidebar.view.noMatch")).font(UI_SMALL).color(p.faint).shrink())
         .child(
-            row().key("reset").role("button").label(t!("sidebar.view.resetFilters")).focus_inset(p).hover_group().on_press_tx(|s: &mut App, tx: &mut Tx| {
-                tx.instant();
-                s.project_state.customize.filters = Default::default();
-            }).child(text(t!("sidebar.view.resetFilters")).font(UI_SMALL).color(p.faint).group_color(p.text)),
+            text(t!("sidebar.view.noMatch"))
+                .font(UI_SMALL)
+                .color(p.faint)
+                .shrink(),
+        )
+        .child(
+            row()
+                .key("reset")
+                .role("button")
+                .label(t!("sidebar.view.resetFilters"))
+                .focus_inset(p)
+                .hover_group()
+                .on_press_tx(|s: &mut App, tx: &mut Tx| {
+                    tx.instant();
+                    s.project_state.customize.filters = Default::default();
+                })
+                .child(
+                    text(t!("sidebar.view.resetFilters"))
+                        .font(UI_SMALL)
+                        .color(p.faint)
+                        .group_color(p.text),
+                ),
         )
 }
 
@@ -334,30 +542,72 @@ impl Ctx<'_, '_> {
         for (n, plan) in plans.iter().enumerate() {
             if let Some((g, section)) = plan.header {
                 // A leaf group's 28 pt row, or a section's 24 pt title 8 under what is above it.
-                let h = if !section { 28.0 } else if n == 0 { 24.0 } else { 32.0 };
-                parts.push((format!("head-{}", plan.key), indices.len(), self.header(g, section, n == 0), h));
+                let h = if !section {
+                    28.0
+                } else if n == 0 {
+                    24.0
+                } else {
+                    32.0
+                };
+                parts.push((
+                    format!("head-{}", plan.key),
+                    indices.len(),
+                    self.header(g, section, n == 0),
+                    h,
+                ));
             }
             bare.extend(plan.tabs.iter().map(|_| plan.hide_avatars));
             indices.extend(&plan.tabs);
             let (rows, h) = self.after(plan);
             if !rows.is_empty() {
-                parts.push((format!("foot-{}", plan.key), indices.len(), col().key(format!("cz-foot-{}", plan.key)).w_full().gap(3.0).children(rows), h));
+                parts.push((
+                    format!("foot-{}", plan.key),
+                    indices.len(),
+                    col()
+                        .key(format!("cz-foot-{}", plan.key))
+                        .w_full()
+                        .gap(3.0)
+                        .children(rows),
+                    h,
+                ));
             }
         }
         // No open tab: the headers and rows alone, as the list's rows.
         if indices.is_empty() {
-            return col().key("cz-rows").w_full().gap(3.0).children(parts.into_iter().map(|(_, _, row, _)| row));
+            return col()
+                .key("cz-rows")
+                .w_full()
+                .gap(3.0)
+                .children(parts.into_iter().map(|(_, _, row, _)| row));
         }
         let room: f32 = parts.iter().map(|(.., h)| h + 3.0).sum();
-        let h = rune::memo::layout_with("cz-tabs-list", |r| r[3]).unwrap_or(indices.len() as f32 * 31.0 + room + 16.0);
-        let breaks = parts.into_iter().map(|(key, at, row, h)| TabBreak::new(key, at, row, h)).collect();
-        col().key("cz-tabs-box").w_full().h(h).child(crate::view::tab_strip::grouped_strip(self.s, self.p, "cz-tabs", &indices, Sections { breaks, bare }))
+        let h = rune::memo::layout_with("cz-tabs-list", |r| r[3])
+            .unwrap_or(indices.len() as f32 * 31.0 + room + 16.0);
+        let breaks = parts
+            .into_iter()
+            .map(|(key, at, row, h)| TabBreak::new(key, at, row, h))
+            .collect();
+        col()
+            .key("cz-tabs-box")
+            .w_full()
+            .h(h)
+            .child(crate::view::tab_strip::grouped_strip(
+                self.s,
+                self.p,
+                "cz-tabs",
+                &indices,
+                Sections { breaks, bare },
+            ))
     }
 
     /// What stands after a section's tabs: the sessions under its open tabs (their subagents),
     /// then its footer, each row 28 high (Show more 24) and 3 apart; and their height together.
     fn after(&self, plan: &Plan) -> (Vec<El>, f32) {
-        let mut rows = if plan.tabs.is_empty() { vec![] } else { self.tab_children(plan) };
+        let mut rows = if plan.tabs.is_empty() {
+            vec![]
+        } else {
+            self.tab_children(plan)
+        };
         let mut more = false;
         match plan.footer {
             Some(Footer::Group(g)) => {
@@ -370,23 +620,57 @@ impl Ctx<'_, '_> {
             None => {}
         }
         let n = rows.len() as f32;
-        let h = if rows.is_empty() { 0.0 } else { n * 28.0 + (n - 1.0) * 3.0 - if more { 4.0 } else { 0.0 } };
+        let h = if rows.is_empty() {
+            0.0
+        } else {
+            n * 28.0 + (n - 1.0) * 3.0 - if more { 4.0 } else { 0.0 }
+        };
         (rows, h)
     }
     fn header(&self, g: &Group, section: bool, first: bool) -> El {
         let s = self.s;
-        let project = (g.kind == Kind::Project).then(|| self.items.iter().find_map(|it| it.project.filter(|p| p.id == g.id))).flatten();
+        let project = (g.kind == Kind::Project)
+            .then(|| {
+                self.items
+                    .iter()
+                    .find_map(|it| it.project.filter(|p| p.id == g.id))
+            })
+            .flatten();
         let (label, lead) = match (g.kind, project) {
-            (Kind::Server, _) => (crate::servers::registry::label_of(s, &opencode_kit::servers::ServerKey::new(&g.id)), Lead::Server),
+            (Kind::Server, _) => (
+                crate::servers::registry::label_of(
+                    s,
+                    &opencode_kit::servers::ServerKey::new(&g.id),
+                ),
+                Lead::Server,
+            ),
             (_, Some(proj)) => (proj.name.clone(), Lead::Project(proj)),
             _ => (t!("sidebar.view.other").to_owned(), Lead::Other),
         };
         // A group's server, or the first of its rows' servers, takes its new sessions.
         let new_session = project.map(|proj| {
-            let server = g.server.clone().or_else(|| g.rows.first().map(|&i| self.rows[i].server.clone())).unwrap_or_else(|| crate::servers::runtime::active(s).as_str().to_owned());
-            (proj.directory.clone(), opencode_kit::servers::ServerKey::new(&server))
+            let server = g
+                .server
+                .clone()
+                .or_else(|| g.rows.first().map(|&i| self.rows[i].server.clone()))
+                .unwrap_or_else(|| crate::servers::runtime::active(s).as_str().to_owned());
+            (
+                proj.directory.clone(),
+                opencode_kit::servers::ServerKey::new(&server),
+            )
         });
-        group_header(s, self.p, &g.key, label, lead, section, first, g.collapsed, g.open, new_session)
+        group_header(
+            s,
+            self.p,
+            &g.key,
+            label,
+            lead,
+            section,
+            first,
+            g.collapsed,
+            g.open,
+            new_session,
+        )
     }
 
     /// The sessions under each open tab in the section: its subagents (`tabFooter`), after them.
@@ -400,13 +684,26 @@ impl Ctx<'_, '_> {
     /// `GroupFooter`: the group's sessions no open tab anchors, its first `limit` top-level ones
     /// with their subagents, and Show more while there are more.
     fn footer(&self, g: &Group) -> (Vec<El>, Option<El>) {
-        let (indices, limit, step, has_more) = footer_indices(self.s, self.rows, self.items, self.by_key, g);
-        let out: Vec<El> = indices.into_iter().filter_map(|i| self.session(i, false)).collect();
+        let (indices, limit, step, has_more) =
+            footer_indices(self.s, self.rows, self.items, self.by_key, g);
+        let out: Vec<El> = indices
+            .into_iter()
+            .filter_map(|i| self.session(i, false))
+            .collect();
         let key = g.key.clone();
         let more = has_more.then(|| {
-            ghost_button(self.p, &format!("cz-more-{}", g.key), t!("sidebar.organize.showMore"), true).on_press_tx(move |s: &mut App, tx: &mut Tx| {
+            ghost_button(
+                self.p,
+                &format!("cz-more-{}", g.key),
+                t!("sidebar.organize.showMore"),
+                true,
+            )
+            .on_press_tx(move |s: &mut App, tx: &mut Tx| {
                 tx.instant();
-                s.project_state.customize.limits.insert(key.clone(), limit + step);
+                s.project_state
+                    .customize
+                    .limits
+                    .insert(key.clone(), limit + step);
             })
         });
         (out, more)
@@ -420,10 +717,32 @@ impl Ctx<'_, '_> {
         let group = self.group_of.get(&i).copied();
         let st = &self.s.project_state.customize;
         // A server's label where several mix: in one list, or a project spanning servers.
-        let label = (st.show.server_labels && group.is_none_or(|g| g.kind == Kind::All || g.spans_servers)).then(|| crate::servers::runtime::tag(&it.server)).flatten();
+        let label = (st.show.server_labels
+            && group.is_none_or(|g| g.kind == Kind::All || g.spans_servers))
+        .then(|| crate::servers::runtime::tag(&it.server))
+        .flatten();
         // Rows outside a project group carry their project's avatar; subagents follow their parent.
-        let project = it.project.filter(|_| group.is_none_or(|g| g.kind != Kind::Project) && row.parent.is_none());
-        let depth = if flat { 0 } else { anchor(self.rows, self.by_key, i).1 };
-        Some(session_row(self.s, self.p, format!("cz-row-{}", row.key), SessionRow { server: &it.server, session: info, active: row.active, open_tab: false, label, depth, project }))
+        let project = it
+            .project
+            .filter(|_| group.is_none_or(|g| g.kind != Kind::Project) && row.parent.is_none());
+        let depth = if flat {
+            0
+        } else {
+            anchor(self.rows, self.by_key, i).1
+        };
+        Some(session_row(
+            self.s,
+            self.p,
+            format!("cz-row-{}", row.key),
+            SessionRow {
+                server: &it.server,
+                session: info,
+                active: row.active,
+                open_tab: false,
+                label,
+                depth,
+                project,
+            },
+        ))
     }
 }

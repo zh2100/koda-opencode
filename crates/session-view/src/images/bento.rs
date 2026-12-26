@@ -17,7 +17,9 @@ pub type Tile = [f32; 4];
 pub fn tiles(sizes: &[(f32, f32)], width: f32) -> ((f32, f32), Vec<Tile>) {
     let aspect = |&(w, h): &(f32, f32)| (w / h.max(1.0)).clamp(0.4, 2.5);
     let aspects: Vec<f32> = sizes.iter().map(aspect).collect();
-    let b = Block { width: width.max(BASE) };
+    let b = Block {
+        width: width.max(BASE),
+    };
     match sizes {
         [] => ((0.0, 0.0), Vec::new()),
         [(w, h)] => ((*w, *h), vec![[0.0, 0.0, *w, *h]]),
@@ -36,7 +38,12 @@ pub fn tiles(sizes: &[(f32, f32)], width: f32) -> ((f32, f32), Vec<Tile>) {
 
 /// Row lengths for `n` images: threes, with a pair or two first so no row is left alone.
 fn rows(n: usize) -> Vec<(usize, usize)> {
-    let pairs = match n % 3 { _ if n <= 2 => 1, 0 => 0, 1 => 2, _ => 1 };
+    let pairs = match n % 3 {
+        _ if n <= 2 => 1,
+        0 => 0,
+        1 => 2,
+        _ => 1,
+    };
     let mut out = Vec::new();
     let mut at = 0;
     for _ in 0..pairs.min(n / 2) {
@@ -71,7 +78,11 @@ impl Block {
         let h = (room / sum).clamp(self.h(96.0), ceiling).round();
         let mut x = 0.0;
         for (i, a) in aspects.iter().enumerate() {
-            let w = if i + 1 == aspects.len() { self.width - x } else { (room * a / sum).round() };
+            let w = if i + 1 == aspects.len() {
+                self.width - x
+            } else {
+                (room * a / sum).round()
+            };
             out.push([x, y, w, h]);
             x += w + GAP;
         }
@@ -86,7 +97,14 @@ impl Block {
             let h = self.h(280.0).round();
             let big = (h * a[0]).clamp(width * 0.5, width * 0.62).round();
             let (x, w, half) = (big + GAP, width - big - GAP, ((h - GAP) / 2.0).round());
-            ((width, h), vec![[0.0, 0.0, big, h], [x, 0.0, w, half], [x, half + GAP, w, h - half - GAP]])
+            (
+                (width, h),
+                vec![
+                    [0.0, 0.0, big, h],
+                    [x, 0.0, w, half],
+                    [x, half + GAP, w, h - half - GAP],
+                ],
+            )
         } else {
             let top = (width / a[0]).clamp(self.h(150.0), self.h(220.0)).round();
             let mut tiles = vec![[0.0, 0.0, width, top]];

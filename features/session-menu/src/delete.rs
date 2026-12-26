@@ -1,12 +1,10 @@
 //! Delete: Desktop's confirmation (`session/delete-machine.ts`, `home/sessions/controller.tsx:
 //! 423-524`) stays, since once the server has deleted a session its copy is gone for good. Beyond
 //! Desktop, which sends the delete at once and waits with both buttons off, Delete in the dialog
-//! closes it and takes the session and its subagents off the list at once, and a toast offers it
-//! back for its 8 s: only when the toast goes is the delete sent (at once when the app quits).
-//! Undo puts the sessions back, nothing sent. Once sent, the server decides: they go with their
-//! tabs when it has deleted them, and come back with Desktop's failure toast if it refuses or
-//! hasn't answered in 15 s. Killed before the toast goes, nothing was sent: the session is still
-//! there next launch. The session is on its own server, whichever one the window works against
+//! closes it, takes the session and its subagents off the list at once, and sends the permanent
+//! server delete immediately. Once sent, the server decides: they go with their tabs when it has
+//! deleted them, and come back with Desktop's failure toast if it refuses or hasn't answered in
+//! 15 s. The session is on its own server, whichever one the window works against
 //! (`ProjectSessionRow`'s `ctx()`).
 
 use opencode_kit::client::Write;
@@ -50,8 +48,8 @@ pub enum Event {
 pub enum Effect {
     /// Take these sessions off `server`'s list (the data layer's hide).
     Hide(ServerKey, Vec<String>),
-    /// Offer `session` back; the delete is sent when the offer's toast goes.
-    Defer { server: ServerKey, session: String, hidden: Vec<SessionInfo> },
+    /// Send the permanent server delete immediately after hiding the sessions locally.
+    Send { server: ServerKey, session: String, hidden: Vec<SessionInfo> },
 }
 
 pub fn step(delete: &mut Delete, event: Event) -> Effects<Effect> {
@@ -66,7 +64,7 @@ pub fn step(delete: &mut Delete, event: Event) -> Effects<Effect> {
                 return Effects::none();
             }
             let hide = Effect::Hide(asked.server.clone(), tree.iter().map(|s| s.id.clone()).collect());
-            Effects::two(hide, Effect::Defer { server: asked.server, session: asked.session, hidden: tree })
+            Effects::two(hide, Effect::Send { server: asked.server, session: asked.session, hidden: tree })
         }
         (state, _) => {
             *delete = state;
@@ -89,7 +87,7 @@ struct Sending {
 pub struct Sent(Vec<Sending>);
 
 pub enum SentEvent {
-    /// The toast went: the delete of `session` on `server` goes now.
+    /// The delete of `session` on `server` was sent immediately.
     Sent { server: ServerKey, session: String, hidden: Vec<SessionInfo>, now: f64 },
     /// `server` answered the delete of `session`.
     Replied { session: String, server: ServerKey, ok: bool },
@@ -167,7 +165,7 @@ pub fn cancel_delete(host: &mut dyn SessionMenuHost, tx: &mut Tx) {
 }
 
 /// Delete: the session the confirmation asks about and its subagents leave its server's
-/// list, and the toast that offers them back sends the delete when it goes (`delete`).
+/// list, and the permanent delete is sent immediately (`delete`).
 pub fn delete_session(host: &mut dyn SessionMenuHost, tx: &mut Tx) {
     let Some(asked) = host.menus().asked().cloned() else {
         return;
@@ -232,14 +230,12 @@ fn dispatch(host: &mut dyn SessionMenuHost, event: Event, tx: &mut Tx) {
                     h.on_sessions_hidden(&server, &ids);
                 });
             }
-            Effect::Defer { server, session, hidden } => {
-                host.offer_delete_undo(opencode_i18n::t!("rune.undo.sessionDeleted"), server, session, hidden);
-            }
+            Effect::Send { server, session, hidden } => send_delete(host, server, session, hidden, tx),
         }
     }
 }
 
-/// The delete of `session` on `server` goes now: its undo toast went, or the app quits.
+/// Sends the delete of `session` on `server` and tracks the server reply.
 pub fn send_delete(host: &mut dyn SessionMenuHost, server: ServerKey, session: String, hidden: Vec<SessionInfo>, tx: &mut Tx) {
     let now = host.clock();
     sent_event(host, SentEvent::Sent { server: server.clone(), session: session.clone(), hidden, now }, "", tx);
@@ -248,11 +244,6 @@ pub fn send_delete(host: &mut dyn SessionMenuHost, server: ServerKey, session: S
     if host.stage_active() || !sent {
         sent_event(host, SentEvent::Replied { session, server, ok: sent }, "", tx);
     }
-}
-
-/// Undo on a delete's toast: its sessions are listed again, nothing sent.
-pub fn undelete(host: &mut dyn SessionMenuHost, server: &ServerKey, hidden: Vec<SessionInfo>) {
-    let _ = on_server(host, server, |h| unhide(h, server, hidden));
 }
 
 fn unhide(host: &mut dyn SessionMenuHost, server: &ServerKey, hidden: Vec<SessionInfo>) {

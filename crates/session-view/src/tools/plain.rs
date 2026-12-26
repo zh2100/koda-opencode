@@ -59,7 +59,13 @@ fn escape_len(s: &str) -> Option<usize> {
     let mut i = b.iter().take_while(|c| b"[]()#;?".contains(c)).count();
     let start = i;
     // Parameters: up to four digits, then `;` or `:` and up to four digits, repeated.
-    let digits = |from: usize| b[from..].iter().take(4).take_while(|c| c.is_ascii_digit()).count();
+    let digits = |from: usize| {
+        b[from..]
+            .iter()
+            .take(4)
+            .take_while(|c| c.is_ascii_digit())
+            .count()
+    };
     let n = digits(i);
     if n > 0 {
         i += n;
@@ -68,7 +74,10 @@ fn escape_len(s: &str) -> Option<usize> {
             i += digits(i);
         }
     }
-    let fin = |c: u8| c.is_ascii_digit() || matches!(c, b'A'..=b'P' | b'R'..=b'T' | b'Z' | b'c' | b'f'..=b'n' | b'q'..=b'u' | b'y' | b'=' | b'>' | b'<' | b'~');
+    let fin = |c: u8| {
+        c.is_ascii_digit()
+            || matches!(c, b'A'..=b'P' | b'R'..=b'T' | b'Z' | b'c' | b'f'..=b'n' | b'q'..=b'u' | b'y' | b'=' | b'>' | b'<' | b'~')
+    };
     if b.get(i).is_some_and(|&c| fin(c)) {
         return Some(lead + i + 1);
     }
@@ -149,16 +158,20 @@ fn url_stop(c: char) -> bool {
 fn trim_url_end(s: &str, scheme: usize) -> &str {
     let mut url = s;
     while url.len() > scheme {
-        let Some(last) = url.chars().next_back() else { break };
+        let Some(last) = url.chars().next_back() else {
+            break;
+        };
         let drop = match last {
             ',' | '.' | ';' | ':' | '!' | '?' => true,
             ')' => {
                 let body = &url[scheme..];
-                body.bytes().filter(|&b| b == b')').count() > body.bytes().filter(|&b| b == b'(').count()
+                body.bytes().filter(|&b| b == b')').count()
+                    > body.bytes().filter(|&b| b == b'(').count()
             }
             ']' => {
                 let body = &url[scheme..];
-                body.bytes().filter(|&b| b == b']').count() > body.bytes().filter(|&b| b == b'[').count()
+                body.bytes().filter(|&b| b == b']').count()
+                    > body.bytes().filter(|&b| b == b'[').count()
             }
             _ => false,
         };
@@ -178,7 +191,13 @@ pub fn urls(text: &str) -> Vec<Range<usize>> {
     let mut from = 0;
     while let Some(at) = text[from..].find("http").map(|i| from + i) {
         let tail = &text[at..];
-        let scheme = if tail.starts_with("https://") { 8 } else if tail.starts_with("http://") { 7 } else { 0 };
+        let scheme = if tail.starts_with("https://") {
+            8
+        } else if tail.starts_with("http://") {
+            7
+        } else {
+            0
+        };
         if scheme == 0 {
             from = at + 4;
             continue;
@@ -204,14 +223,22 @@ pub fn linked<S: TimelineHost>(p: &Pal, body: &str, font: rune::TextStyle, ink: 
     if ranges.is_empty() {
         return t;
     }
-    let spans: Vec<Span> = ranges.iter().map(|r| Span::new(r.start, r.end).underline(ink.alpha(0.4))).collect();
+    let spans: Vec<Span> = ranges
+        .iter()
+        .map(|r| Span::new(r.start, r.end).underline(ink.alpha(0.4)))
+        .collect();
     t = t.spans(spans);
     for r in &ranges {
         let url = &body[r.clone()];
-        t = t.link(Link::new(r.clone(), url).hover(LinkPaint::new().color(p.text).underline(p.text)).help(url));
+        t = t.link(
+            Link::new(r.clone(), url)
+                .hover(LinkPaint::new().color(p.text).underline(p.text))
+                .help(url),
+        );
     }
-    t.link_cursor(rune::Cursor::Default).on_link(|s: &mut S, url: &str, tx: &mut Tx| {
-        tx.instant();
-        s.open_link(url, tx);
-    })
+    t.link_cursor(rune::Cursor::Default)
+        .on_link(|s: &mut S, url: &str, tx: &mut Tx| {
+            tx.instant();
+            s.open_link(url, tx);
+        })
 }

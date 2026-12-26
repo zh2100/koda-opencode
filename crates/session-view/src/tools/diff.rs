@@ -41,10 +41,22 @@ impl Look {
     fn new(p: &Pal, fd: &FileDiff, plain_add: bool) -> Look {
         let font = CODE.lh(ROW);
         let ch = rune::text::measure("0", &[], font, None).0;
-        let most = fd.hunks.iter().map(|h| (h.old_start + h.old_count).max(h.new_start + h.new_count)).max().unwrap_or(1);
+        let most = fd
+            .hunks
+            .iter()
+            .map(|h| (h.old_start + h.old_count).max(h.new_start + h.new_count))
+            .max()
+            .unwrap_or(1);
         // Numbers sit 2ch in (room for the bar), right-aligned in at least 3ch; code starts 2ch on.
         let numbers = ch * (2.0 + most.to_string().len().max(3) as f32);
-        Look { p: *p, theme: syntax(p), font, ch, numbers, plain_add }
+        Look {
+            p: *p,
+            theme: syntax(p),
+            font,
+            ch,
+            numbers,
+            plain_add,
+        }
     }
 
     /// Line `li` of hunk `hi`, `highlights` its syntax colours from its line's start.
@@ -52,8 +64,18 @@ impl Look {
         let p = &self.p;
         let (fill, ink, bar, number) = match l.kind {
             LineKind::Added if self.plain_add => (None, p.faint, None, l.new),
-            LineKind::Added => (Some(p.diff.add_line), p.diff.add_bar, Some(p.diff.add_bar), l.new),
-            LineKind::Removed => (Some(p.diff.del_line), p.diff.del_bar, Some(p.diff.del_bar), l.old),
+            LineKind::Added => (
+                Some(p.diff.add_line),
+                p.diff.add_bar,
+                Some(p.diff.add_bar),
+                l.new,
+            ),
+            LineKind::Removed => (
+                Some(p.diff.del_line),
+                p.diff.del_bar,
+                Some(p.diff.del_bar),
+                l.old,
+            ),
             _ => (None, p.faint, None, l.new),
         };
         let mut spans = self.theme.spans(highlights, 0);
@@ -62,7 +84,11 @@ impl Look {
             LineKind::Removed => Some((p.diff.del_word, p.diff.del_word_text)),
             _ => None,
         } {
-            spans.extend(l.changes.iter().map(|r| Span::new(r.start, r.end).bg(word.0, 0.0).color(word.1)));
+            spans.extend(
+                l.changes
+                    .iter()
+                    .map(|r| Span::new(r.start, r.end).bg(word.0, 0.0).color(word.1)),
+            );
         }
         let (shown, spans) = expand_tabs(&l.text, spans);
         let (font, ch) = (self.font, self.ch);
@@ -72,11 +98,34 @@ impl Look {
             .min_h(ROW)
             .items_start()
             .child(
-                row().key("n").w(self.numbers).h(ROW).justify_end().center_y()
-                    .child(text(number.map(|n| n.to_string()).unwrap_or_default()).font(font).color(ink)),
+                row()
+                    .key("n")
+                    .w(self.numbers)
+                    .h(ROW)
+                    .justify_end()
+                    .center_y()
+                    .child(
+                        text(number.map(|n| n.to_string()).unwrap_or_default())
+                            .font(font)
+                            .color(ink),
+                    ),
             )
             // Changed words round at Pierre's 3 px (`[data-diff-span] { border-radius: 3px }`).
-            .child(readable(p, text(shown).font(font).color(p.syntax.parameter).spans(spans).span_radius(3.0).wrap_anywhere()).grow(1.0).min_w(0.0).pl(2.0 * ch).pr(ch));
+            .child(
+                readable(
+                    p,
+                    text(shown)
+                        .font(font)
+                        .color(p.syntax.parameter)
+                        .spans(spans)
+                        .span_radius(3.0)
+                        .wrap_anywhere(),
+                )
+                .grow(1.0)
+                .min_w(0.0)
+                .pl(2.0 * ch)
+                .pr(ch),
+            );
         // Pierre lights an unchanged line under the pointer (`lineHoverHighlight: "both"`); a
         // changed one it mixes toward its own fill, which leaves it as it is.
         line = match fill {
@@ -90,7 +139,10 @@ impl Look {
     }
 
     fn separator(&self, hi: usize) -> El {
-        el().key(format!("sep-{hi}")).w_full().h(ROW).fill(self.p.diff.separator)
+        el().key(format!("sep-{hi}"))
+            .w_full()
+            .h(ROW)
+            .fill(self.p.diff.separator)
     }
 }
 
@@ -100,8 +152,13 @@ pub fn view<S: 'static>(p: &Pal, fd: FileDiff, plain_add: bool) -> El {
     let look = Look::new(p, &fd, plain_add);
     let lang = language(&fd);
     // Code reads left to right in any window: numbers and bars at the left.
-    let out = col().key("diff").dir(rune::Direction::Ltr).w_full().fill(p.code_bg);
-    let rows = fd.hunks.iter().map(|h| h.lines.len()).sum::<usize>() + fd.hunks.len().saturating_sub(1);
+    let out = col()
+        .key("diff")
+        .dir(rune::Direction::Ltr)
+        .w_full()
+        .fill(p.code_bg);
+    let rows =
+        fd.hunks.iter().map(|h| h.lines.len()).sum::<usize>() + fd.hunks.len().saturating_sub(1);
     if rows > VIRTUAL {
         return virtual_view::<S>(look, lang, fd, out);
     }
@@ -112,7 +169,11 @@ pub fn view<S: 'static>(p: &Pal, fd: FileDiff, plain_add: bool) -> El {
         }
         let paint = HunkPaint::new(h, lang.as_deref());
         for (li, l) in h.lines.iter().enumerate() {
-            let side = if l.kind == LineKind::Removed { &paint.old } else { &paint.new };
+            let side = if l.kind == LineKind::Removed {
+                &paint.old
+            } else {
+                &paint.new
+            };
             let at = paint.at[li];
             out = out.child(look.line(l, hi, li, &side.within(at..at + l.text.len())));
         }
@@ -137,7 +198,11 @@ fn virtual_view<S: 'static>(look: Look, lang: Option<String>, fd: FileDiff, out:
         }
         items.extend((0..h.lines.len()).map(|li| Item::Line(hi, li)));
     }
-    let painted: Rc<[std::cell::OnceCell<Vec<Vec<Highlight>>>]> = fd.hunks.iter().map(|_| std::cell::OnceCell::new()).collect();
+    let painted: Rc<[std::cell::OnceCell<Vec<Vec<Highlight>>>]> = fd
+        .hunks
+        .iter()
+        .map(|_| std::cell::OnceCell::new())
+        .collect();
     let version = (fd.old_path.clone(), fd.new_path.clone(), items.len());
     let (fd, items) = (Rc::new(fd), Rc::new(items));
     let keys = items.clone();
@@ -146,23 +211,32 @@ fn virtual_view<S: 'static>(look: Look, lang: Option<String>, fd: FileDiff, out:
         Item::Separator(hi) => format!("sep-{hi}"),
     };
     out.growth(rune::GrowthSpec::default())
-        .virtual_rows(items.len(), ROW, move |_: &S, i| key(i).into(), move |_: &S, i| match items[i] {
-            Item::Separator(hi) => look.separator(hi),
-            Item::Line(hi, li) => {
-                let h = &fd.hunks[hi];
-                let lines = painted[hi].get_or_init(|| HunkPaint::new(h, lang.as_deref()).by_line(h));
-                look.line(&h.lines[li], hi, li, &lines[li])
-            }
-        })
+        .virtual_rows(
+            items.len(),
+            ROW,
+            move |_: &S, i| key(i).into(),
+            move |_: &S, i| match items[i] {
+                Item::Separator(hi) => look.separator(hi),
+                Item::Line(hi, li) => {
+                    let h = &fd.hunks[hi];
+                    let lines =
+                        painted[hi].get_or_init(|| HunkPaint::new(h, lang.as_deref()).by_line(h));
+                    look.line(&h.lines[li], hi, li, &lines[li])
+                }
+            },
+        )
         .virtual_rows_version(version)
 }
 
 /// The theme a file's code colours by: Desktop's `syntax-*` tokens in every theme, as Pierre's
 /// `OpenCodeTheme` paints them.
 pub(super) fn syntax(p: &Pal) -> SyntaxTheme {
-    p.syntax.syntax(SyntaxTheme::from_kit(crate::palette::kit(p)), p.diff_add, p.diff_del)
+    p.syntax.syntax(
+        SyntaxTheme::from_kit(crate::palette::kit(p)),
+        p.diff_add,
+        p.diff_del,
+    )
 }
-
 
 /// The highlighter's name for `fd`'s language, from its file name as Desktop's diffs pick it.
 fn language(fd: &FileDiff) -> Option<String> {
@@ -179,7 +253,12 @@ impl Side {
         self.0
             .iter()
             .filter(|(r, _)| r.end > range.start && r.start < range.end)
-            .map(|(r, paint)| (r.start.max(range.start) - range.start..r.end.min(range.end) - range.start, *paint))
+            .map(|(r, paint)| {
+                (
+                    r.start.max(range.start) - range.start..r.end.min(range.end) - range.start,
+                    *paint,
+                )
+            })
             .collect()
     }
 }
@@ -196,7 +275,11 @@ impl HunkPaint {
         let (mut old, mut new) = (String::new(), String::new());
         let mut at = Vec::with_capacity(h.lines.len());
         for l in &h.lines {
-            let side = if l.kind == LineKind::Removed { &mut old } else { &mut new };
+            let side = if l.kind == LineKind::Removed {
+                &mut old
+            } else {
+                &mut new
+            };
             at.push(side.len());
             side.push_str(&l.text);
             side.push('\n');
@@ -206,7 +289,11 @@ impl HunkPaint {
             }
         }
         let paint = |code: &str| Side(rune_kit::syntax::highlight(lang, code));
-        HunkPaint { old: paint(&old), new: paint(&new), at }
+        HunkPaint {
+            old: paint(&old),
+            new: paint(&new),
+            at,
+        }
     }
 
     /// Each of `h`'s lines' colours, from its own start, as [`Side::within`] cuts them: each
@@ -215,9 +302,12 @@ impl HunkPaint {
         let mut out = vec![Vec::new(); h.lines.len()];
         // The old side shows the removed lines; the new one the rest.
         for (side, removed) in [(&self.old, true), (&self.new, false)] {
-            let lines: Vec<usize> = (0..h.lines.len()).filter(|&li| (h.lines[li].kind == LineKind::Removed) == removed).collect();
+            let lines: Vec<usize> = (0..h.lines.len())
+                .filter(|&li| (h.lines[li].kind == LineKind::Removed) == removed)
+                .collect();
             for (r, paint) in side.0.iter() {
-                let first = lines.partition_point(|&li| self.at[li] + h.lines[li].text.len() <= r.start);
+                let first =
+                    lines.partition_point(|&li| self.at[li] + h.lines[li].text.len() <= r.start);
                 for &li in &lines[first..] {
                     let (at, end) = (self.at[li], self.at[li] + h.lines[li].text.len());
                     if at >= r.end && at > r.start {
@@ -239,7 +329,16 @@ pub(super) fn expand_tabs(line: &str, spans: Vec<Span>) -> (String, Vec<Span>) {
         return (line.to_owned(), spans);
     }
     let tabs: Vec<usize> = line.match_indices('\t').map(|(i, _)| i).collect();
-    let shift = |at: u32| at + (TAB.len() as u32 - 1) * tabs.iter().filter(|&&t| (t as u32) < at).count() as u32;
-    let spans = spans.into_iter().map(|s| Span { start: shift(s.start), end: shift(s.end), ..s }).collect();
+    let shift = |at: u32| {
+        at + (TAB.len() as u32 - 1) * tabs.iter().filter(|&&t| (t as u32) < at).count() as u32
+    };
+    let spans = spans
+        .into_iter()
+        .map(|s| Span {
+            start: shift(s.start),
+            end: shift(s.end),
+            ..s
+        })
+        .collect();
     (line.replace('\t', TAB), spans)
 }

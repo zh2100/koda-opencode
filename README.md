@@ -54,6 +54,8 @@ pwsh scripts/dev-fast.ps1    # Windows
 
 To scaffold a new Psychoscript JS plugin (`plugins/<id>/`) or decoupled Rust feature crate (`features/<id>/`), run `scripts/new-feature.sh` (or `pwsh scripts/new-feature.ps1`). See [docs/fast-builds.md](docs/fast-builds.md) for profiles, `sccache`, and fast linkers, and [`crates/opencode-plugin-spec/docs/writing-a-plugin.md`](crates/opencode-plugin-spec/docs/writing-a-plugin.md) for the plugin guide.
 
+完整的本地构建、Windows 安装包、CLI 捆绑、Web 构建和验收流程见 [`docs/koda-build.md`](docs/koda-build.md)。
+
 ### Other targets
 
 | Target | Command |

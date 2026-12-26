@@ -1,6 +1,6 @@
-//! The radio cards of Settings › General's layout and navigation rows (`interface-mode.tsx`'s
-//! `ModeSketch` and `ModeCheck`, `interface-mode.css`; one style for both since opencode#65800):
-//! a 120 pt card whose window shows only its navigation and fades into the card's name.
+//! The radio cards of Settings › General's navigation row (`interface-mode.tsx`'s `ModeSketch`
+//! and `ModeCheck`, `interface-mode.css`): a 120 pt card whose window shows only its navigation
+//! and fades into the card's name.
 
 use opencode_ui::palette::{Pal, kit};
 use rune::{Color, Direction, El, col, el, row, text};
@@ -21,7 +21,6 @@ const WINDOW_H: f32 = 56.0;
 pub(crate) enum Sketch {
     Top,
     Side,
-    Inbox,
     List,
 }
 
@@ -29,20 +28,7 @@ pub(crate) enum Sketch {
 enum Line {
     Heading,
     Session,
-    Approval,
-    Done,
-    Working,
 }
-
-/// Mirrors the inbox: a session that needs you, then finished work, then sessions still running.
-const INBOX_ROWS: [Line; 6] = [
-    Line::Heading,
-    Line::Approval,
-    Line::Done,
-    Line::Heading,
-    Line::Working,
-    Line::Working,
-];
 
 const LIST_ROWS: [Line; 6] = [
     Line::Heading,
@@ -228,13 +214,8 @@ fn window(p: &Pal, sketch: Sketch, checked: bool) -> El {
     };
     // `sketch-row[data-detail]`: a title and a shorter detail line beside the session's mark,
     // round where it is a status.
-    let detail = |line: Line, after_heading: bool| {
-        let (ink, radius) = match line {
-            Line::Approval => (accent(1.0), 2.0),
-            Line::Done => (accent(0.6), 2.0),
-            Line::Working => (accent(0.3), 2.0),
-            Line::Heading | Line::Session => (accent(0.6), 1.0),
-        };
+    let detail = |_line: Line, after_heading: bool| {
+        let (ink, radius) = (accent(0.6), 1.0);
         let bar = || el().h(2.0).fill(c.layer_04);
         row()
             .h(10.0)
@@ -269,11 +250,7 @@ fn window(p: &Pal, sketch: Sketch, checked: bool) -> El {
     let list = match sketch {
         Sketch::Side => (0..5).fold(list, |l, i| l.child(tab_row(i == 1))),
         _ => {
-            let rows = if sketch == Sketch::Inbox {
-                INBOX_ROWS
-            } else {
-                LIST_ROWS
-            };
+            let rows = LIST_ROWS;
             (0..rows.len()).fold(list, |l, i| {
                 l.child(match rows[i] {
                     Line::Heading => heading(i == 0),

@@ -48,7 +48,9 @@ enum Phase {
     Opening,
     Open,
     /// Flying back into its card; gone at `until` on the app clock.
-    Closing { until: f64 },
+    Closing {
+        until: f64,
+    },
 }
 
 struct Open {
@@ -114,7 +116,10 @@ impl Diagrams {
     /// The open diagram's id, when reply `body` has it: a row memo's version, so its card
     /// hides and comes back.
     pub fn hidden_in(&self, body: &str) -> Option<u64> {
-        self.open.as_ref().filter(|o| body.contains(&*o.seen.source)).map(|o| o.id)
+        self.open
+            .as_ref()
+            .filter(|o| body.contains(&*o.seen.source))
+            .map(|o| o.id)
     }
 
     /// Releases cached diagram snapshots; visible cards re-register on the next view pass.
@@ -127,15 +132,29 @@ impl Diagrams {
 /// Opens diagram `id` full size, from where the reply last laid it out. False when no card of
 /// it has been laid out.
 pub fn open<S: TimelineHost>(s: &mut S, id: u64, tx: &mut Tx) -> bool {
-    let Some(seen) = s.diagrams().seen.get(&id).cloned() else { return false };
+    let Some(seen) = s.diagrams().seen.get(&id).cloned() else {
+        return false;
+    };
     tx.instant();
-    s.diagrams_mut().open = Some(Open { id, seen, phase: Phase::Opening, zoom: 1.0, pan: [0.0, 0.0], gesture: Gesture::Idle });
+    s.diagrams_mut().open = Some(Open {
+        id,
+        seen,
+        phase: Phase::Opening,
+        zoom: 1.0,
+        pan: [0.0, 0.0],
+        gesture: Gesture::Idle,
+    });
     true
 }
 
 /// Opens the diagram whose source is `source` (the storybook's and motion gate's way in).
 pub fn open_source<S: TimelineHost>(s: &mut S, source: &str, tx: &mut Tx) -> bool {
-    let id = s.diagrams().seen.iter().find(|(_, v)| v.source.trim() == source.trim()).map(|(id, _)| *id);
+    let id = s
+        .diagrams()
+        .seen
+        .iter()
+        .find(|(_, v)| v.source.trim() == source.trim())
+        .map(|(id, _)| *id);
     id.is_some_and(|id| open(s, id, tx))
 }
 
@@ -152,8 +171,16 @@ pub fn close<S: TimelineHost>(s: &mut S, tx: &mut Tx) {
 fn close_later<S: TimelineHost>(s: &mut S) -> Option<f64> {
     let left = f64::from(lightbox::flight(s).duration) * 1.6;
     let until = s.clock() + left;
-    let seen_rect = s.diagrams().open.as_ref().and_then(|o| s.diagrams().seen.get(&o.id).map(|v| v.rect));
-    let o = s.diagrams_mut().open.as_mut().filter(|o| !matches!(o.phase, Phase::Closing { .. }))?;
+    let seen_rect = s
+        .diagrams()
+        .open
+        .as_ref()
+        .and_then(|o| s.diagrams().seen.get(&o.id).map(|v| v.rect));
+    let o = s
+        .diagrams_mut()
+        .open
+        .as_mut()
+        .filter(|o| !matches!(o.phase, Phase::Closing { .. }))?;
     if let Some(rect) = seen_rect {
         o.seen.rect = rect;
     }
@@ -164,7 +191,13 @@ fn close_later<S: TimelineHost>(s: &mut S) -> Option<f64> {
 
 /// Drops the diagram that has flown back, once it has landed.
 pub fn poll<S: TimelineHost>(s: &mut S, now: f64, tx: &mut Tx) -> bool {
-    let Some(Open { phase: Phase::Closing { until }, .. }) = &s.diagrams().open else { return false };
+    let Some(Open {
+        phase: Phase::Closing { until },
+        ..
+    }) = &s.diagrams().open
+    else {
+        return false;
+    };
     if now < *until {
         tx.wake_after(std::time::Duration::from_secs_f64(until - now));
         return false;
@@ -177,9 +210,12 @@ pub fn poll<S: TimelineHost>(s: &mut S, now: f64, tx: &mut Tx) -> bool {
 /// Space opens the diagram under the pointer; while one is open, Esc and Space close it and
 /// ⌘+, ⌘− and ⌘0 zoom it rather than the app.
 pub fn key<S: TimelineHost>(s: &mut S, ev: &KeyEvent, tx: &mut Tx) -> bool {
-    let space = matches!(&ev.key, Key::Text(t) if t == " ") && !(ev.mods.cmd || ev.mods.alt || ev.mods.ctrl);
+    let space = matches!(&ev.key, Key::Text(t) if t == " ")
+        && !(ev.mods.cmd || ev.mods.alt || ev.mods.ctrl);
     if s.diagrams().open.is_none() {
-        return space && tx.focused().is_none() && s.diagrams().hovered.is_some_and(|id| open(s, id, tx));
+        return space
+            && tx.focused().is_none()
+            && s.diagrams().hovered.is_some_and(|id| open(s, id, tx));
     }
     match &ev.key {
         Key::Escape => close(s, tx),
@@ -193,21 +229,42 @@ pub fn key<S: TimelineHost>(s: &mut S, ev: &KeyEvent, tx: &mut Tx) -> bool {
 }
 
 /// The reply's diagram card `card`, with its expand button; `style` draws it again full size.
-pub fn frame<S: TimelineHost>(p: &Pal, card: El, d: &DiagramFrame<'_>, style: &Rc<MarkdownStyle>) -> El {
+pub fn frame<S: TimelineHost>(
+    p: &Pal,
+    card: El,
+    d: &DiagramFrame<'_>,
+    style: &Rc<MarkdownStyle>,
+) -> El {
     let id = id_of(d.source);
     let hidden = SHOWN.get() == Some(id);
     // Too wide at its least scale, the card takes its drawing's width and the column scrolls
     // over it (`scroll_x` content is `max-content`, never narrower than the column); the expand
     // button stays pinned to the column's edge, not the card's.
-    let card = el().key("diagram-scroll").w_full().scroll_x().scroll_edge_fade(SCROLL_FADE).child(card);
-    let wrap = el().w_full().opacity(if hidden { 0.0 } else { 1.0 }).opacity_motion(INSTANT).child(card);
+    let card = el()
+        .key("diagram-scroll")
+        .w_full()
+        .scroll_x()
+        .scroll_edge_fade(SCROLL_FADE)
+        .child(card);
+    let wrap = el()
+        .w_full()
+        .opacity(if hidden { 0.0 } else { 1.0 })
+        .opacity_motion(INSTANT)
+        .child(card);
     if d.open {
         return wrap;
     }
     let (source, style) = (Rc::<str>::from(d.source), style.clone());
     wrap.hover_group_focus()
         .on_layout_tx(move |s: &mut S, rect, tx| {
-            s.diagrams_mut().seen.insert(id, Seen { rect, source: source.clone(), style: style.clone() });
+            s.diagrams_mut().seen.insert(
+                id,
+                Seen {
+                    rect,
+                    source: source.clone(),
+                    style: style.clone(),
+                },
+            );
             tx.live_only();
         })
         .on_hover_change(move |s: &mut S, on, tx| {

@@ -5,12 +5,11 @@
 //! once, 160 pt wide, 6 pt past the row's end with its first option level with the row
 //! (`placeFlyout`, `select-dialog-machine.ts:348-359`).
 
-use opencode_kit::model::capitalize;
 use rune::{Align, Color, El, Side, TextStyle, Transition, Tx, col, el, icon, row, text};
 use rune_theme_opencode::icons as ic;
 
 use super::hover::ModelHover;
-use super::{Kind, PickerHost};
+use super::{Kind, PickerHost, variant_label};
 use crate::palette::Pal;
 use crate::popover::{self as pop, MENU};
 use crate::style::UI;
@@ -43,8 +42,14 @@ impl<S: PickerHost + 'static> EffortFlyout for S {}
 /// across the row 2 pt above it, so the flyout's first option, 2 pt into it, lands level with
 /// the row.
 pub fn anchor<S: PickerHost>(s: &S, key: &str) -> Option<El> {
-    (s.pickers().hover.flyout_model() == Some(key) && s.pickers().open() == Some(Kind::Model)).then_some(())?;
-    Some(el().key("effort-anchor").pin(Some(0.0), Some(-MENU.inset), Some(0.0), None).h(0.0).transition(Transition::none()))
+    (s.pickers().hover.flyout_model() == Some(key) && s.pickers().open() == Some(Kind::Model))
+        .then_some(())?;
+    Some(
+        el().key("effort-anchor")
+            .pin(Some(0.0), Some(-MENU.inset), Some(0.0), None)
+            .h(0.0)
+            .transition(Transition::none()),
+    )
 }
 
 /// Element key of the keyboard-highlighted option inside `#effort-flyout` (`effort-default`,
@@ -52,19 +57,28 @@ pub fn anchor<S: PickerHost>(s: &S, key: &str) -> Option<El> {
 /// so VoiceOver and UI Automation announce flyout navigation while focus remains in the search box.
 pub fn active_option_key<S: PickerHost>(s: &S) -> Option<String> {
     let pk = s.pickers();
-    let flyout = pk.hover.flyout_model().filter(|_| pk.open() == Some(Kind::Model))?;
+    let flyout = pk
+        .hover
+        .flyout_model()
+        .filter(|_| pk.open() == Some(Kind::Model))?;
     let i = pk.hover.option()?;
     let model = pk.models.iter().find(|m| m.key == flyout)?;
     Some(match i {
         0 => "effort-default".to_owned(),
-        i => model.variants.get(i - 1).map_or_else(|| "effort-favorite".into(), |v| format!("effort-{v}")),
+        i => model
+            .variants
+            .get(i - 1)
+            .map_or_else(|| "effort-favorite".into(), |v| format!("effort-{v}")),
     })
 }
 
 /// The flyout, when one is open.
 pub fn view<S: PickerHost>(s: &S, p: &Pal) -> Option<El> {
     let pk = s.pickers();
-    let flyout = pk.hover.flyout_model().filter(|_| pk.open() == Some(Kind::Model))?;
+    let flyout = pk
+        .hover
+        .flyout_model()
+        .filter(|_| pk.open() == Some(Kind::Model))?;
     if !s.picker_items().iter().any(|it| it.key == flyout) {
         return None;
     }
@@ -74,32 +88,93 @@ pub fn view<S: PickerHost>(s: &S, p: &Pal) -> Option<El> {
     let now = s.model_effort(flyout).unwrap_or_default();
     let mut list = col().key("effort-options").w_full().py(MENU.inset);
     if let Some((label, reached)) = s.model_budget(flyout) {
-        list = list.child(text(label).font(UI).color(if reached { p.v2.danger.fg } else { p.muted }).padding(8.0)).child(separator(p, "budget-rule"));
+        list = list
+            .child(
+                text(label)
+                    .font(UI)
+                    .color(if reached { p.v2.danger.fg } else { p.muted })
+                    .padding(8.0),
+            )
+            .child(separator(p, "budget-rule"));
     }
     // A model without efforts still lists Default, its only option.
     for effort in std::iter::once(String::new()).chain(model.variants.iter().cloned()) {
-        let label = if effort.is_empty() { opencode_i18n::t!("common.default").to_owned() } else { capitalize(&effort) };
-        let id = format!("effort-{}", if effort.is_empty() { "default" } else { effort.as_str() });
+        let label = if effort.is_empty() {
+            opencode_i18n::t!("common.default").to_owned()
+        } else {
+            variant_label(&model.provider, &effort)
+        };
+        let id = format!(
+            "effort-{}",
+            if effort.is_empty() {
+                "default"
+            } else {
+                effort.as_str()
+            }
+        );
         let is_checked = effort == now;
         let check = icon(&ic::CHECK, pop::SLOT).color(p.icon);
-        let indicator = row().key("indicator").size(pop::SLOT, pop::SLOT).center().children(is_checked.then_some(check));
+        let indicator = row()
+            .key("indicator")
+            .size(pop::SLOT, pop::SLOT)
+            .center()
+            .children(is_checked.then_some(check));
         let key = flyout.to_owned();
-        list = list.child(item::<S>(p, lit, &id, "menuitemradio", Some(is_checked), &label, indicator, move |s: &mut S, tx: &mut Tx| s.choose_effort(&key, &effort, tx)));
+        list = list.child(item::<S>(
+            p,
+            lit,
+            &id,
+            "menuitemradio",
+            Some(is_checked),
+            &label,
+            indicator,
+            move |s: &mut S, tx: &mut Tx| s.choose_effort(&key, &effort, tx),
+        ));
     }
     list = list.child(separator(p, "effort-separator"));
-    let favorite = if pk.prefs.is_favorite(flyout) { opencode_i18n::t!("dialog.model.unfavorite") } else { opencode_i18n::t!("dialog.model.favorite") };
+    let favorite = if pk.prefs.is_favorite(flyout) {
+        opencode_i18n::t!("dialog.model.unfavorite")
+    } else {
+        opencode_i18n::t!("dialog.model.favorite")
+    };
     let key = flyout.to_owned();
     let fav_lit = lit == Some("effort-favorite");
-    list = list.child(item::<S>(p, lit, "effort-favorite", "menuitem", None, favorite, keycaps(p, fav_lit), move |s: &mut S, tx: &mut Tx| {
-        tx.instant();
-        // The row moves between Favorites and its group, so the flyout would be left beside nothing.
-        s.toggle_favorite(&key, true);
-        s.model_flyout_dismissed(tx);
-    }));
+    list = list.child(item::<S>(
+        p,
+        lit,
+        "effort-favorite",
+        "menuitem",
+        None,
+        favorite,
+        keycaps(p, fav_lit),
+        move |s: &mut S, tx: &mut Tx| {
+            tx.instant();
+            // The row moves between Favorites and its group, so the flyout would be left beside nothing.
+            s.toggle_favorite(&key, true);
+            s.model_flyout_dismissed(tx);
+        },
+    ));
     list = list.child(separator(p, "details-separator"));
-    list = list.child(details(p, &model.group, pk.limits.get(&model.key).copied().unwrap_or(0), &model.inputs, model.tools));
-    let menu = super::hover::flyout::<S>(pop::surface::<S>(p, MENU, "effort-flyout", opencode_i18n::t!("ui.promptInput.chooseVariant")).w(W).child(list));
-    let mut placed = menu.anchored("effort-anchor", Side::Right, Align::Start, GAP).anchored_round();
+    list = list.child(details(
+        p,
+        &model.group,
+        pk.limits.get(&model.key).copied().unwrap_or(0),
+        &model.inputs,
+        model.tools,
+    ));
+    let menu = super::hover::flyout::<S>(
+        pop::surface::<S>(
+            p,
+            MENU,
+            "effort-flyout",
+            opencode_i18n::t!("ui.promptInput.chooseVariant"),
+        )
+        .w(W)
+        .child(list),
+    );
+    let mut placed = menu
+        .anchored("effort-anchor", Side::Right, Align::Start, GAP)
+        .anchored_round();
     // Match Official `placeFlyout` (`select-dialog-machine.ts:554-572`): keep full 160 pt width
     // and slide inward over the dialog layer when neither side has room (instead of shrinking
     // `max_width` via `anchored_fit`).
@@ -117,14 +192,32 @@ fn slide_inward_dx() -> Option<f32> {
     let layer = rune::memo::layout("picker-model-scrim")?;
     let rtl = opencode_i18n::direction() == opencode_i18n::Direction::Rtl;
     let (l_left, l_right) = (layer[0], layer[0] + layer[2]);
-    let end = if rtl { row[0] - GAP - W } else { row[0] + row[2] + GAP };
-    let start = if rtl { row[0] + row[2] + GAP } else { row[0] - GAP - W };
+    let end = if rtl {
+        row[0] - GAP - W
+    } else {
+        row[0] + row[2] + GAP
+    };
+    let start = if rtl {
+        row[0] + row[2] + GAP
+    } else {
+        row[0] - GAP - W
+    };
     let fits = |x: f32| x >= l_left && x + W <= l_right;
     let over = end.clamp(l_left, (l_right - W).max(l_left));
-    let target_x = if fits(end) { end } else if fits(start) { start } else { over };
+    let target_x = if fits(end) {
+        end
+    } else if fits(start) {
+        start
+    } else {
+        over
+    };
     let margin = 8.0;
     let placed_x = if rtl {
-        if end < margin && start + W <= l_right - margin { start } else { end.max(margin) }
+        if end < margin && start + W <= l_right - margin {
+            start
+        } else {
+            end.max(margin)
+        }
     } else if end + W > l_right - margin && start >= margin {
         start
     } else {
@@ -148,7 +241,17 @@ fn item<S: PickerHost>(
 ) -> El {
     let option = id.to_owned();
     let lit = lit == Some(id);
-    let mut r = row().key(id.to_owned()).role(role).label(label.to_owned()).h(MENU.row_h).w_full().pl(MENU.pad_l).pr(MENU.pad_r).gap(8.0).center_y().radius(MENU.row_radius)
+    let mut r = row()
+        .key(id.to_owned())
+        .role(role)
+        .label(label.to_owned())
+        .h(MENU.row_h)
+        .w_full()
+        .pl(MENU.pad_l)
+        .pr(MENU.pad_r)
+        .gap(8.0)
+        .center_y()
+        .radius(MENU.row_radius)
         .fill(if lit { p.hover } else { Color::TRANSPARENT })
         .transition(Transition::none())
         .on_hover_change(move |s: &mut S, inside, tx: &mut Tx| {
@@ -156,47 +259,102 @@ fn item<S: PickerHost>(
             super::hover::option_hovered(s, &option, inside);
         })
         .on_press_tx(press)
-        .child(text(label.to_owned()).key("label").font(UI).color(p.text).grow(1.0).shrink().min_w(0.0).truncate())
+        .child(
+            text(label.to_owned())
+                .key("label")
+                .font(UI)
+                .color(p.text)
+                .grow(1.0)
+                .shrink()
+                .min_w(0.0)
+                .truncate(),
+        )
         .child(end);
     if let Some(c) = checked {
         r = r.checked(c);
     }
-    row().key(format!("{id}-inset")).w_full().px(MENU.inset).child(r)
+    row()
+        .key(format!("{id}-inset"))
+        .w_full()
+        .px(MENU.inset)
+        .child(r)
 }
 
 /// `menu-v2-separator`: 1 pt across the whole flyout, 2 pt above and below.
 fn separator(p: &Pal, key: &str) -> El {
-    el().key(key.to_owned()).w_full().h(1.0).my(MENU.inset).fill(p.border_muted)
+    el().key(key.to_owned())
+        .w_full()
+        .h(1.0)
+        .my(MENU.inset)
+        .fill(p.border_muted)
 }
 
 /// Favorite's shortcut as Compact Square keycap chips.
 fn keycaps(p: &Pal, lit: bool) -> El {
-    let tone = if lit { crate::keycap::Tone::Selected } else { crate::keycap::Tone::Row };
-    crate::keycap::chord(p, crate::keymap::Bind::Favorite.keycaps(), crate::keycap::Size::Sm, tone)
+    let tone = if lit {
+        crate::keycap::Tone::Selected
+    } else {
+        crate::keycap::Tone::Row
+    };
+    crate::keycap::chord(
+        p,
+        crate::keymap::Bind::Favorite.keycaps(),
+        crate::keycap::Size::Sm,
+        tone,
+    )
 }
 
 /// `ModelDetails` compact and standalone (`details.tsx:150-172`): its provider and context
 /// window, then what it reads and whether it calls tools, 12 pt in, 8 above and below.
 fn details(p: &Pal, provider: &str, context: u64, inputs: &[String], tools: bool) -> El {
-    let summary = opencode_i18n::t!("model.details.summary", provider = provider, context = compact(context));
-    let abilities: Vec<&str> = inputs.iter().map(|i| match i.as_str() {
-        "text" => opencode_i18n::t!("model.details.input.text"),
-        "image" => opencode_i18n::t!("model.details.input.image"),
-        "pdf" => opencode_i18n::t!("model.details.input.pdf"),
-        "audio" => opencode_i18n::t!("model.details.input.audio"),
-        _ => opencode_i18n::t!("model.details.input.video"),
-    }).chain(tools.then(|| opencode_i18n::t!("model.details.tools"))).collect();
+    let summary = opencode_i18n::t!(
+        "model.details.summary",
+        provider = provider,
+        context = compact(context)
+    );
+    let abilities: Vec<&str> = inputs
+        .iter()
+        .map(|i| match i.as_str() {
+            "text" => opencode_i18n::t!("model.details.input.text"),
+            "image" => opencode_i18n::t!("model.details.input.image"),
+            "pdf" => opencode_i18n::t!("model.details.input.pdf"),
+            "audio" => opencode_i18n::t!("model.details.input.audio"),
+            _ => opencode_i18n::t!("model.details.input.video"),
+        })
+        .chain(tools.then(|| opencode_i18n::t!("model.details.tools")))
+        .collect();
     // `select-dialog.css:229-231` (`padding: 2px` on `[data-scrollable]`) + `details.tsx:151` (`px-3 py-2`).
-    col().key("effort-details").w_full().px(12.0 + MENU.inset).py(8.0)
-        .child(text(summary).key("summary").font(STATS).color(p.muted).wrap())
-        .children((!abilities.is_empty()).then(|| text(abilities.join(", ")).key("abilities").font(STATS).color(p.muted).wrap()))
+    col()
+        .key("effort-details")
+        .w_full()
+        .px(12.0 + MENU.inset)
+        .py(8.0)
+        .child(
+            text(summary)
+                .key("summary")
+                .font(STATS)
+                .color(p.muted)
+                .wrap(),
+        )
+        .children((!abilities.is_empty()).then(|| {
+            text(abilities.join(", "))
+                .key("abilities")
+                .font(STATS)
+                .color(p.muted)
+                .wrap()
+        }))
 }
 
 /// A token count as `Intl.NumberFormat`'s compact notation with no fractions, truncated:
 /// 200K, 1M.
 fn compact(n: u64) -> String {
-    [(1_000_000_000_000, "T"), (1_000_000_000, "B"), (1_000_000, "M"), (1_000, "K")]
-        .into_iter()
-        .find(|(at, _)| n >= *at)
-        .map_or_else(|| n.to_string(), |(at, unit)| format!("{}{unit}", n / at))
+    [
+        (1_000_000_000_000, "T"),
+        (1_000_000_000, "B"),
+        (1_000_000, "M"),
+        (1_000, "K"),
+    ]
+    .into_iter()
+    .find(|(at, _)| n >= *at)
+    .map_or_else(|| n.to_string(), |(at, unit)| format!("{}{unit}", n / at))
 }

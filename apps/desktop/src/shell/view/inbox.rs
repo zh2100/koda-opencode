@@ -679,10 +679,12 @@ fn open_menu(s: &mut App, key: &str, archived: bool, at: rune::PointerPress, tx:
 /// opencode#65525): the open draft and every other draft tab still holding words, newest first.
 /// Without it a draft left for a session can't be reached again from the inbox.
 pub(crate) fn draft_ids(s: &App) -> Vec<String> {
+    let project_dir = s.home_selected().map(|p| opencode_servers::home::same_directory_key(&p.directory));
+    let current_server = crate::servers::runtime::active(s).clone();
     s.tabs
         .iter()
         .rev()
-        .filter(|t| t.is_draft() && s.tab_visible(t) && (matches!(&*s.route, Route::Draft(id) if *id == t.id) || s.draft_has_content(&t.id)))
+        .filter(|t| t.is_draft() && s.tab_visible(t) && (matches!(&*s.route, Route::Draft(id) if *id == t.id) || s.draft_has_content(&t.id)) && project_dir.as_deref().is_none_or(|dir| t.server == current_server && s.project_at(&t.directory).is_some_and(|project| opencode_servers::home::same_directory_key(&project.directory) == dir)))
         .map(|t| t.id.clone())
         .collect()
 }

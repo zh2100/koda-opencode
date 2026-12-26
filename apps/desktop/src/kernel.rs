@@ -136,6 +136,7 @@ pub fn build() -> Kernel<App> {
     b.with_feature(&crate::todos::TimelineExtrasFeature);
     b.with_feature(&crate::tips::TipsFeature);
     b.with_feature(&crate::new_worktree::WorkspaceToolsFeature);
+    b.with_feature(&crate::workspace::lifecycle::image_editor::ImageEditorFeature);
     b.with_feature(&crate::tabs::groups::TabGroupsFeature);
     b.with_feature(&crate::tabs::sections::SidebarSectionsFeature);
     b.with_feature(&crate::tabs::snooze::SnoozeFeature);

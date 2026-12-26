@@ -1,7 +1,6 @@
 //! Redesigned Settings > Appearance > Theme picker with 5-band swatches, search filter, and
 //! live hover/keyboard theme preview (`packages/app/src/settings/appearance/theme-picker-machine.ts`,
 //! `theme-picker.tsx`, `theme-picker.css`, `opencode#67752`).
-
 use opencode_i18n::t;
 use opencode_ui::focus::FocusExt;
 use opencode_ui::palette::{Elevate as _, Pal};
@@ -13,31 +12,25 @@ use rune::{
     el, icon, row, rule, text,
 };
 use rune_theme_opencode::icons as ic;
-
 use crate::host::SettingsHost;
-
 /// Overlay stack identifier for the floating theme picker popover.
 pub const OVERLAY_ID: &str = "dialog.settings.theme_picker";
 /// Element key of the trigger button anchored by the floating popover.
 pub const TRIGGER_KEY: &str = "settings-theme-select";
 /// Element key of the popover's search input.
 pub const INPUT_KEY: &str = "settings-theme-picker-input";
-
 /// `HOVER_WARMUP_MS = 180` (`theme-picker-machine.ts:1`).
 const HOVER_WARMUP_SECS: f64 = 0.180;
 /// `HOVER_SETTLE_MS = 35` (`theme-picker-machine.ts:3`).
 const HOVER_SETTLE_SECS: f64 = 0.035;
-
 const TRIGGER_TEXT: TextStyle = TextStyle::new(13.0, 530.0).lh(16.0).tracking(-0.04);
 const OPTION_TEXT: TextStyle = TextStyle::new(13.0, 440.0).lh(16.0).tracking(-0.04);
-
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum NavSource {
     Init,
     Keyboard,
     Pointer,
 }
-
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum NavDir {
     Next,
@@ -45,7 +38,6 @@ pub enum NavDir {
     First,
     Last,
 }
-
 #[derive(Clone, Debug, Default, PartialEq)]
 pub enum Preview {
     #[default]
@@ -60,7 +52,6 @@ pub enum Preview {
         settling: Option<(String, u64, f64)>,
     },
 }
-
 impl Preview {
     fn next_due(&self) -> Option<f64> {
         match self {
@@ -70,7 +61,6 @@ impl Preview {
         }
     }
 }
-
 /// Explicit state machine matching `ThemePickerState` (`theme-picker-machine.ts:16-24`).
 #[derive(Default)]
 pub enum State {
@@ -83,7 +73,6 @@ pub enum State {
         preview: Preview,
     },
 }
-
 pub enum Event {
     Opened {
         committed_id: String,
@@ -110,7 +99,6 @@ pub enum Event {
     },
     Disposed,
 }
-
 #[derive(Clone, Debug, PartialEq)]
 pub enum Effect {
     WakeAt(f64),
@@ -121,12 +109,10 @@ pub enum Effect {
     OverlayOpened,
     OverlayClosed,
 }
-
 impl State {
     pub fn is_open(&self) -> bool {
         matches!(self, Self::Open { .. })
     }
-
     /// Currently previewed theme id, if hover warmup/settle or keyboard nav activated one.
     pub fn preview_id(&self) -> Option<&str> {
         match self {
@@ -137,20 +123,17 @@ impl State {
             _ => None,
         }
     }
-
     pub fn blur(&mut self) {
         if let Self::Open { query, .. } = self {
             query.focused = false;
         }
     }
-
     pub(crate) fn query_mut(&mut self) -> Option<&mut TextEdit> {
         match self {
             Self::Open { query, .. } => Some(query),
             Self::Closed => None,
         }
     }
-
     pub fn step(&mut self, event: Event) -> Vec<Effect> {
         match event {
             Event::Opened { committed_id } => {
@@ -344,7 +327,6 @@ impl State {
         }
     }
 }
-
 fn resolve_nav(dir: NavDir, active_id: &str, ids: &[String]) -> String {
     let len = ids.len();
     match dir {
@@ -372,7 +354,6 @@ fn resolve_nav(dir: NavDir, active_id: &str, ids: &[String]) -> String {
         }
     }
 }
-
 /// Theme ids filtered by case-insensitive substring match on name or id.
 fn filtered_theme_ids(query: &str) -> Vec<String> {
     let trimmed = query.trim().to_lowercase();
@@ -387,11 +368,9 @@ fn filtered_theme_ids(query: &str) -> Vec<String> {
         .map(|t| t.id.clone())
         .collect()
 }
-
 fn option_key(id: &str) -> String {
     format!("settings-theme-opt-{id}")
 }
-
 pub fn dispatch(host: &mut dyn SettingsHost, event: Event, tx: &mut Tx) {
     let effects = host.settings_pages_mut().theme_picker.step(event);
     for eff in effects {
@@ -408,7 +387,6 @@ pub fn dispatch(host: &mut dyn SettingsHost, event: Event, tx: &mut Tx) {
         }
     }
 }
-
 /// Closes the picker without restoring focus (used when leaving Appearance or closing Settings).
 pub fn dispose(host: &mut dyn SettingsHost) {
     if !host.settings_pages().theme_picker.is_open() {
@@ -417,7 +395,6 @@ pub fn dispose(host: &mut dyn SettingsHost) {
     let mut tx = Tx::default();
     dispatch(host, Event::Disposed, &mut tx);
 }
-
 /// Advances hover warmup / settle timers so live theme previews apply smoothly.
 pub fn poll(host: &mut dyn SettingsHost, now: f64, tx: &mut Tx) -> bool {
     let before = host
@@ -445,7 +422,6 @@ pub fn poll(host: &mut dyn SettingsHost, now: f64, tx: &mut Tx) -> bool {
         false
     }
 }
-
 /// Handles keyboard navigation while the theme picker popover is open.
 pub fn key(host: &mut dyn SettingsHost, ev: &KeyEvent, tx: &mut Tx) -> bool {
     let State::Open {
@@ -528,7 +504,6 @@ pub fn key(host: &mut dyn SettingsHost, ev: &KeyEvent, tx: &mut Tx) -> bool {
         _ => false,
     }
 }
-
 /// Compact inline trigger button with 5-band swatch, committed theme name, and chevron.
 pub fn trigger<H: SettingsHost + 'static>(
     s: &H,
@@ -589,7 +564,6 @@ pub fn trigger<H: SettingsHost + 'static>(
                 .rotate(if open { std::f32::consts::PI } else { 0.0 }),
         )
 }
-
 /// Floating theme picker overlay rendered on `CHROME_POPUP` while open.
 pub fn overlay<H: SettingsHost + 'static>(s: &H, p: &Pal, _cx: &Cx<H>) -> Vec<El> {
     if !s.settings_open() {
@@ -608,7 +582,6 @@ pub fn overlay<H: SettingsHost + 'static>(s: &H, p: &Pal, _cx: &Cx<H>) -> Vec<El
         .to_owned();
     let filtered = filtered_theme_ids(&query.text);
     let has_query = !query.text.is_empty();
-
     let input = popover::search_field(p, INPUT_KEY, query, t!("settings.appearance.theme.search"))
         .on_edit(|s: &mut H| s.settings_pages_mut().theme_picker_query_mut())
         .on_input_change(|s: &mut H, tx: &mut Tx| {
@@ -626,7 +599,6 @@ pub fn overlay<H: SettingsHost + 'static>(s: &H, p: &Pal, _cx: &Cx<H>) -> Vec<El
             );
         })
         .on_input_key(|s: &mut H, ev, tx: &mut Tx| key(s, ev, tx));
-
     let clear = has_query.then(|| {
         el().key("settings-theme-picker-clear")
             .role("button")
@@ -658,7 +630,6 @@ pub fn overlay<H: SettingsHost + 'static>(s: &H, p: &Pal, _cx: &Cx<H>) -> Vec<El
                     .group_color(p.icon),
             )
     });
-
     let search_row = row()
         .key("settings-theme-picker-search")
         .w_full()
@@ -670,7 +641,6 @@ pub fn overlay<H: SettingsHost + 'static>(s: &H, p: &Pal, _cx: &Cx<H>) -> Vec<El
         .child(icon(&ic::MAGNIFYING_GLASS, 14.0).color(p.icon_muted))
         .child(input)
         .children(clear);
-
     let body = if filtered.is_empty() {
         row()
             .key("settings-theme-picker-empty")
@@ -751,7 +721,6 @@ pub fn overlay<H: SettingsHost + 'static>(s: &H, p: &Pal, _cx: &Cx<H>) -> Vec<El
             .bar(opencode_ui::scroller::Bar::MenuScroll)
             .build::<H>(p, col().w_full().max_h(312.0).shrink().min_h(0.0), list)
     };
-
     // The clip goes on a child: on the surface it would clip the popover's own `p.floating`
     // ring and drop shadows (`packages/app/src/settings/appearance/theme-picker.css`).
     let inner = col()
@@ -762,7 +731,6 @@ pub fn overlay<H: SettingsHost + 'static>(s: &H, p: &Pal, _cx: &Cx<H>) -> Vec<El
         .child(search_row)
         .child(rule(0.5, p.border))
         .child(body);
-
     let surface = col()
         .key("settings-theme-picker-popover")
         .role("listbox")
@@ -776,7 +744,6 @@ pub fn overlay<H: SettingsHost + 'static>(s: &H, p: &Pal, _cx: &Cx<H>) -> Vec<El
         .instant_changes()
         .on_press(|_: &mut H| {})
         .child(inner);
-
     let scrim = el()
         .key("settings-theme-picker-scrim")
         .absolute(0.0, 0.0)
@@ -793,7 +760,6 @@ pub fn overlay<H: SettingsHost + 'static>(s: &H, p: &Pal, _cx: &Cx<H>) -> Vec<El
                 tx,
             );
         });
-
     let placed = surface
         .anchored_fit(TRIGGER_KEY.to_owned(), Side::Bottom, Align::End, 6.0)
         .anchored_round();

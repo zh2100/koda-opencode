@@ -19,6 +19,8 @@ use crate::host::SettingsHost;
 /// `.settings-about-content`: 13 on 20 at 440, -0.04 tracking.
 const BODY: TextStyle = TextStyle::new(13.0, 440.0).lh(20.0).tracking(-0.04);
 
+const KODA_GITHUB_URL: &str = "https://github.com/zh2100/koda-opencode";
+
 /// `FALLBACK_OTHER_CONTRIBUTORS`, until GitHub answers.
 pub const FALLBACK_OTHERS: u32 = 935;
 
@@ -167,7 +169,28 @@ pub fn view<H: SettingsHost + 'static>(s: &H, p: &Pal) -> El {
                 .hover(link_hover),
         )
         .on_link(|s: &mut H, _: &str, tx: &mut Tx| open_notices(s, tx));
-    build_about_page::<H>(s, p, info.other_contributors, version_button, site, notices)
+    let koda_github_words = t!("rune.settings.about.koda.github");
+    let koda_github = text(koda_github_words)
+        .key("settings-about-koda-github")
+        .dir(rune::Direction::Ltr)
+        .font(BODY)
+        .color(p.faint)
+        .link(
+            Link::new(0..koda_github_words.len(), KODA_GITHUB_URL)
+                .role("link")
+                .label(koda_github_words)
+                .hover(link_hover),
+        )
+        .on_link(|s: &mut H, url: &str, tx: &mut Tx| crate::open_external(s, url, tx));
+    build_about_page::<H>(
+        s,
+        p,
+        info.other_contributors,
+        version_button,
+        site,
+        koda_github,
+        notices,
+    )
 }
 
 fn build_about_page<H: SettingsHost + 'static>(
@@ -176,6 +199,7 @@ fn build_about_page<H: SettingsHost + 'static>(
     others: u32,
     version_button: El,
     site: El,
+    koda_github: El,
     notices: El,
 ) -> El {
     let line = |key: &str, words: &str, faint: bool| {
@@ -276,6 +300,19 @@ fn build_about_page<H: SettingsHost + 'static>(
                 )),
         )
         .child(site)
+        .child(
+            col()
+                .key("settings-about-koda")
+                .w_full()
+                .items_center()
+                .gap(12.0)
+                .child(line(
+                    "koda-description",
+                    t!("rune.settings.about.koda.description"),
+                    false,
+                ))
+                .child(koda_github),
+        )
         .child(
             col()
                 .key("settings-about-details")

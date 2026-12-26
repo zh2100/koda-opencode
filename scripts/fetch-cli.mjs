@@ -102,6 +102,7 @@ async function main() {
 
   const versionSpec =
     args.version ||
+    process.env.KODA_CLI_VERSION ||
     process.env.OPENCODE_CLI_VERSION ||
     tagForChannel(args.channel || process.env.OPENCODE_RUNE_BUILD_CHANNEL);
 

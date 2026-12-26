@@ -20,6 +20,7 @@
 #   KODA_KEEP_SYMBOLS            (1 ships the exe with its symbol names and writes no dSYM)
 #   KODA_BUNDLE_CLI              (0 skips bundling Contents/Resources/opencode-cli + opencode-cli.version from npm;
 #                                 default 1, matching official Desktop)
+#   KODA_CLI_VERSION             (exact bundled CLI version; required for local builds)
 
 #   OPENCODE_RUNE_LAYERS         (1 ships part of the app's code as a library in Contents/Frameworks beside a
 #                                 smaller exe (apps/desktop/layers/layers.txt), so the first launch of a new
@@ -57,6 +58,7 @@ for pair in \
   'KODA_SYMBOLS OPENCODE_RUNE_SYMBOLS' \
   'KODA_KEEP_SYMBOLS OPENCODE_RUNE_KEEP_SYMBOLS' \
   'KODA_BUNDLE_CLI OPENCODE_RUNE_BUNDLE_CLI' \
+  'KODA_CLI_VERSION OPENCODE_CLI_VERSION' \
   'KODA_LAYERS OPENCODE_RUNE_LAYERS' \
   'KODA_COMPACT_UNWIND OPENCODE_RUNE_COMPACT_UNWIND' \
   'KODA_LINK_ORDER OPENCODE_RUNE_LINK_ORDER' \
@@ -208,7 +210,7 @@ if [ -n "$expected_arch" ] && command -v lipo >/dev/null 2>&1; then
 fi
 
 if [ "$cross" = "0" ]; then
-  EXPECTED_VER="opencode-rune $OPENCODE_RUNE_VERSION ($OPENCODE_RUNE_BUILD_CHANNEL)"
+  EXPECTED_VER="koda $OPENCODE_RUNE_VERSION ($OPENCODE_RUNE_BUILD_CHANNEL)"
   ACTUAL_VER=$("$BIN" --version)
   [ "$ACTUAL_VER" = "$EXPECTED_VER" ] || {
     echo "opencode-desktop --version reported '$ACTUAL_VER', expected '$EXPECTED_VER'" >&2
@@ -283,6 +285,10 @@ if [ "$LAYERS" = 1 ]; then
 fi
 cp "$ICON_PATH" "$APP/Contents/Resources/icon.icns"
 if [ "${OPENCODE_RUNE_BUNDLE_CLI:-1}" != "0" ]; then
+  if [ "$OPENCODE_RUNE_BUILD_CHANNEL" = local ] && [ -z "${OPENCODE_CLI_VERSION:-}" ] && [ -z "${KODA_CLI_SOURCE:-}" ]; then
+    echo "build-app: local builds require KODA_CLI_VERSION or KODA_CLI_SOURCE" >&2
+    exit 1
+  fi
   cli_target=$([ "$target_triple" = "x86_64-apple-darwin" ] && echo darwin-x64 || echo darwin-arm64)
   bash "$ROOT/scripts/guardrails/run-js.sh" "$ROOT/scripts/fetch-cli.mjs" \
     --target "$cli_target" --dest "$APP/Contents/Resources" --channel "$OPENCODE_RUNE_BUILD_CHANNEL"
@@ -333,7 +339,7 @@ plutil -lint "$APP/Contents/Info.plist" >/dev/null
 codesign --force --sign - "$APP"
 if [ "$LAYERS" = 1 ] && [ "$cross" = "0" ]; then
   # The packaged exe finds its libraries in the bundle (the check above ran it where cargo built it).
-  [ "$("$APP/Contents/MacOS/opencode-desktop" --version)" = "opencode-rune $OPENCODE_RUNE_VERSION ($OPENCODE_RUNE_BUILD_CHANNEL)" ] || {
+  [ "$("$APP/Contents/MacOS/opencode-desktop" --version)" = "koda $OPENCODE_RUNE_VERSION ($OPENCODE_RUNE_BUILD_CHANNEL)" ] || {
     echo "the packaged opencode-desktop does not run with its libraries in Contents/Frameworks" >&2
     exit 1
   }

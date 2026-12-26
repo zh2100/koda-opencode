@@ -55,16 +55,29 @@ const DASH_H: f32 = 4.0;
 const BAR_H: f32 = DASH_H + 4.0; // 8px
 const POPOVER_MIN_W: f32 = 288.0;
 
-const TRIGGER_TEXT: TextStyle = TextStyle::new(12.0, 440.0).lh(16.0).features("\"tnum\", \"lnum\"");
+const TRIGGER_TEXT: TextStyle = TextStyle::new(12.0, 440.0)
+    .lh(16.0)
+    .features("\"tnum\", \"lnum\"");
 const RESET_TEXT: TextStyle = TextStyle::new(11.0, 530.0).lh(16.0).tracking(0.05);
-const PERCENT_TEXT: TextStyle = TextStyle::new(11.0, 530.0).lh(11.0).features("\"tnum\", \"lnum\"");
+const PERCENT_TEXT: TextStyle = TextStyle::new(11.0, 530.0)
+    .lh(11.0)
+    .features("\"tnum\", \"lnum\"");
 
 /// The Go allowance's windows, shortest first (`goRows`, `usage/limits.ts:129-131`).
 pub fn go_rows(go: &GoUsage) -> [GoRow; 3] {
     [
-        GoRow { window: GoWindowKind::Rolling, meter: go.rolling },
-        GoRow { window: GoWindowKind::Weekly, meter: go.weekly },
-        GoRow { window: GoWindowKind::Monthly, meter: go.monthly },
+        GoRow {
+            window: GoWindowKind::Rolling,
+            meter: go.rolling,
+        },
+        GoRow {
+            window: GoWindowKind::Weekly,
+            meter: go.weekly,
+        },
+        GoRow {
+            window: GoWindowKind::Monthly,
+            meter: go.monthly,
+        },
     ]
 }
 
@@ -76,7 +89,8 @@ pub fn go_meter(go: &GoUsage) -> GoMeterStatus {
     let mut max_percent = 0.0_f64;
     for row in rows {
         if row.meter.limited {
-            latest_reset = Some(latest_reset.map_or(row.meter.resets_at, |cur| cur.max(row.meter.resets_at)));
+            latest_reset =
+                Some(latest_reset.map_or(row.meter.resets_at, |cur| cur.max(row.meter.resets_at)));
         }
         if row.meter.percent > max_percent {
             max_percent = row.meter.percent;
@@ -84,7 +98,9 @@ pub fn go_meter(go: &GoUsage) -> GoMeterStatus {
     }
     match latest_reset {
         Some(resets_at) => GoMeterStatus::Limited { resets_at },
-        None => GoMeterStatus::Used { percent: max_percent },
+        None => GoMeterStatus::Used {
+            percent: max_percent,
+        },
     }
 }
 
@@ -92,10 +108,18 @@ pub fn go_meter(go: &GoUsage) -> GoMeterStatus {
 pub fn format_duration(until_ms: i64, now_ms: i64) -> String {
     let minutes = ((until_ms - now_ms).div_euclid(60_000)).max(1);
     if minutes >= 1_440 {
-        return opencode_i18n::t!("usage.duration.days", days = minutes / 1_440, hours = (minutes % 1_440) / 60);
+        return opencode_i18n::t!(
+            "usage.duration.days",
+            days = minutes / 1_440,
+            hours = (minutes % 1_440) / 60
+        );
     }
     if minutes >= 60 {
-        return opencode_i18n::t!("usage.duration.hours", hours = minutes / 60, minutes = minutes % 60);
+        return opencode_i18n::t!(
+            "usage.duration.hours",
+            hours = minutes / 60,
+            minutes = minutes % 60
+        );
     }
     opencode_i18n::t!("usage.duration.minutes", minutes = minutes)
 }
@@ -120,13 +144,22 @@ fn window_label(kind: GoWindowKind) -> &'static str {
 }
 
 /// The 26x8 Go meter trigger button on the OpenCode group header (`GoMeter`, `go-meter.tsx:25-50`).
-pub(super) fn trigger<S: PickerHost>(p: &Pal, go: &GoUsage, now_ms: i64, open: bool, first_row_key: Option<String>) -> El {
+pub(super) fn trigger<S: PickerHost>(
+    p: &Pal,
+    go: &GoUsage,
+    now_ms: i64,
+    open: bool,
+    first_row_key: Option<String>,
+) -> El {
     let rows = go_rows(go);
     let status = go_meter(go);
     let (limited, status_text) = match status {
         GoMeterStatus::Limited { resets_at } => (
             true,
-            opencode_i18n::t!("usage.go.meter.resets", time = format_clock(resets_at, now_ms)),
+            opencode_i18n::t!(
+                "usage.go.meter.resets",
+                time = format_clock(resets_at, now_ms)
+            ),
         ),
         GoMeterStatus::Used { percent } => (
             false,
@@ -146,7 +179,11 @@ pub(super) fn trigger<S: PickerHost>(p: &Pal, go: &GoUsage, now_ms: i64, open: b
         .radius(4.0)
         .focusable(true)
         .focus_inset(p)
-        .fill(if open { p.hover } else { rune::Color::TRANSPARENT })
+        .fill(if open {
+            p.hover
+        } else {
+            rune::Color::TRANSPARENT
+        })
         .hover(p.hover)
         .press(p.pressed)
         .transition(Transition::none())
@@ -155,7 +192,13 @@ pub(super) fn trigger<S: PickerHost>(p: &Pal, go: &GoUsage, now_ms: i64, open: b
             dispatch_header_menu(s, HeaderMenuEvent::ToggleGo, tx);
         })
         .child(bars(p, rows[0].meter, rows[1].meter))
-        .child(text(status_text).font(TRIGGER_TEXT).color(ink).shrink().truncate());
+        .child(
+            text(status_text)
+                .font(TRIGGER_TEXT)
+                .color(ink)
+                .shrink()
+                .truncate(),
+        );
     if let Some(scroll_key) = first_row_key {
         btn = btn.on_focus_change(move |_: &mut S, focused: bool, tx: &mut Tx| {
             if focused && tx.focus_visible() {
@@ -171,80 +214,165 @@ pub(super) fn trigger<S: PickerHost>(p: &Pal, go: &GoUsage, now_ms: i64, open: b
 /// (`GoMeterBars`, `go-meter.tsx:92-120`).
 fn bars(p: &Pal, rolling: GoWindow, weekly: GoWindow) -> El {
     let filled = if rolling.percent > 0.0 {
-        ((rolling.percent.min(100.0) / 100.0) * DASHES as f64).round().max(1.0) as usize
+        ((rolling.percent.min(100.0) / 100.0) * DASHES as f64)
+            .round()
+            .max(1.0) as usize
     } else {
         0
     };
     let weekly_w = ((weekly.percent.min(100.0) / 100.0) * BAR_W as f64).round() as f32;
-    let rolling_fill = if rolling.limited { p.v2.danger.fg } else { p.v2.bg_inverse };
-    let weekly_fill = if weekly.limited { p.v2.danger.fg } else { p.v2.bg_inverse };
-    let dashes = row().key("rolling").h(DASH_H).gap(2.0).children((0..DASHES).map(|i| {
-        el().key(format!("d-{i}")).size(2.0, DASH_H).fill(if i < filled { rolling_fill } else { p.q.layer4 })
-    }));
-    let week = el().key("weekly").size(BAR_W, 2.0).fill(p.q.layer4).child(
-        el().key("fill").size(weekly_w, 2.0).fill(weekly_fill),
-    );
-    col().key("go-meter-bars").size(BAR_W, BAR_H).gap(2.0).child(dashes).child(week)
+    let rolling_fill = if rolling.limited {
+        p.v2.danger.fg
+    } else {
+        p.v2.bg_inverse
+    };
+    let weekly_fill = if weekly.limited {
+        p.v2.danger.fg
+    } else {
+        p.v2.bg_inverse
+    };
+    let dashes = row()
+        .key("rolling")
+        .h(DASH_H)
+        .gap(2.0)
+        .children((0..DASHES).map(|i| {
+            el().key(format!("d-{i}"))
+                .size(2.0, DASH_H)
+                .fill(if i < filled { rolling_fill } else { p.q.layer4 })
+        }));
+    let week = el()
+        .key("weekly")
+        .size(BAR_W, 2.0)
+        .fill(p.q.layer4)
+        .child(el().key("fill").size(weekly_w, 2.0).fill(weekly_fill));
+    col()
+        .key("go-meter-bars")
+        .size(BAR_W, BAR_H)
+        .gap(2.0)
+        .child(dashes)
+        .child(week)
 }
 
 /// Progress track shared with Usage dialog (`Track`, `usage/dialog.tsx:545-555`, `go-meter.tsx:70`).
 fn track(p: &Pal, percent: f64, limited: bool) -> El {
     let frac = (percent / 100.0).clamp(0.0, 1.0) as f32;
-    let fill = if limited { p.v2.danger.fg } else { p.v2.bg_inverse };
+    let fill = if limited {
+        p.v2.danger.fg
+    } else {
+        p.v2.bg_inverse
+    };
     let bar_w = (POPOVER_MIN_W - 24.0).max(120.0);
-    el().key("track").w_full().h(8.0).radius(2.0).fill(p.layer3).clip_soft(0.0).child(
-        el().key("fill").w((bar_w * frac).round()).h(8.0).fill(fill),
-    )
+    el().key("track")
+        .w_full()
+        .h(8.0)
+        .radius(2.0)
+        .fill(p.layer3)
+        .clip_soft(0.0)
+        .child(el().key("fill").w((bar_w * frac).round()).h(8.0).fill(fill))
 }
 
 /// The Go usage popover menu (`go-meter.tsx:54-81`, `go-meter.css:51-60`).
-pub(super) fn popover<S: PickerHost>(p: &Pal, go: &GoUsage, now_ms: i64, view_all_active: bool) -> El {
+pub(super) fn popover<S: PickerHost>(
+    p: &Pal,
+    go: &GoUsage,
+    now_ms: i64,
+    view_all_active: bool,
+) -> El {
     let rows = go_rows(go);
     let mut body = col().key("go-meter-body").w_full().py(MENU.inset);
     body = body.child(
-        row().key("go-label").h(20.0).w_full().px(12.0).center_y()
-            .child(text(opencode_i18n::t!("usage.section.go").to_owned()).font(pop::HEADER).color(p.faint)),
+        row()
+            .key("go-label")
+            .h(20.0)
+            .w_full()
+            .px(12.0)
+            .center_y()
+            .child(
+                text(opencode_i18n::t!("usage.section.go").to_owned())
+                    .font(pop::HEADER)
+                    .color(p.faint),
+            ),
     );
     for r in rows {
         let used = opencode_i18n::t!("usage.go.used", percent = r.meter.percent.round() as i64);
-        let resets = opencode_i18n::t!("usage.go.resetsIn", duration = format_duration(r.meter.resets_at, now_ms));
-        let pct_ink = if r.meter.limited { p.v2.danger.fg } else { p.faint };
+        let resets = opencode_i18n::t!(
+            "usage.go.resetsIn",
+            duration = format_duration(r.meter.resets_at, now_ms)
+        );
+        let pct_ink = if r.meter.limited {
+            p.v2.danger.fg
+        } else {
+            p.faint
+        };
         let key = match r.window {
             GoWindowKind::Rolling => "go-rolling",
             GoWindowKind::Weekly => "go-weekly",
             GoWindowKind::Monthly => "go-monthly",
         };
         body = body.child(
-            col().key(key).w_full()
+            col()
+                .key(key)
+                .w_full()
                 .child(
-                    row().key("head").h(24.0).w_full().pl(12.0).pr(6.0).gap(8.0).center_y()
-                        .child(text(window_label(r.window).to_owned()).font(UI).color(p.text).grow(1.0).shrink().min_w(0.0).truncate())
+                    row()
+                        .key("head")
+                        .h(24.0)
+                        .w_full()
+                        .pl(12.0)
+                        .pr(6.0)
+                        .gap(8.0)
+                        .center_y()
+                        .child(
+                            text(window_label(r.window).to_owned())
+                                .font(UI)
+                                .color(p.text)
+                                .grow(1.0)
+                                .shrink()
+                                .min_w(0.0)
+                                .truncate(),
+                        )
                         .child(text(used).font(PERCENT_TEXT).color(pct_ink)),
                 )
                 .child(
-                    col().key("detail").w_full().pl(12.0).pr(6.0).pb(8.0).gap(6.0)
+                    col()
+                        .key("detail")
+                        .w_full()
+                        .pl(12.0)
+                        .pr(6.0)
+                        .pb(8.0)
+                        .gap(6.0)
                         .child(track(p, r.meter.percent, r.meter.limited))
                         .child(text(resets).font(RESET_TEXT).color(p.faint)),
                 ),
         );
     }
     body = body
-        .child(el().key("go-sep").w_full().py(4.0).px(4.0).child(pop::divider(p, "rule")))
         .child(
-            pop::option::<S>(
-                p,
-                MENU,
-                pop::Opt::new("go-view-all", opencode_i18n::t!("usage.go.viewAll")).active(view_all_active),
-                |s: &mut S| s.pickers_mut().header_menu.hover(0),
-                |s: &mut S, tx: &mut Tx| {
-                    tx.instant();
-                    s.pickers_mut().header_menu.close();
-                    s.picker_view_usage(tx);
-                },
-            ),
-        );
-    pop::surface::<S>(p, MENU, "go-meter-popover", opencode_i18n::t!("usage.section.go"))
-        .min_w(POPOVER_MIN_W)
-        .px(MENU.inset)
-        .child(body)
+            el().key("go-sep")
+                .w_full()
+                .py(4.0)
+                .px(4.0)
+                .child(pop::divider(p, "rule")),
+        )
+        .child(pop::option::<S>(
+            p,
+            MENU,
+            pop::Opt::new("go-view-all", opencode_i18n::t!("usage.go.viewAll"))
+                .active(view_all_active),
+            |s: &mut S| s.pickers_mut().header_menu.hover(0),
+            |s: &mut S, tx: &mut Tx| {
+                tx.instant();
+                s.pickers_mut().header_menu.close();
+                s.picker_view_usage(tx);
+            },
+        ));
+    pop::surface::<S>(
+        p,
+        MENU,
+        "go-meter-popover",
+        opencode_i18n::t!("usage.section.go"),
+    )
+    .min_w(POPOVER_MIN_W)
+    .px(MENU.inset)
+    .child(body)
 }

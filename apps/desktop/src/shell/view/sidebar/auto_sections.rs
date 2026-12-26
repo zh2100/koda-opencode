@@ -22,29 +22,46 @@ pub(super) fn sections(s: &App, p: &Pal, groups: &[Group]) -> El {
     // The breaks' lengths, for the strip's height before it has been laid out.
     let mut room = 0.0;
     for g in groups {
-        let (at, first) = (indices.len(), sections.breaks.is_empty() && indices.is_empty());
+        let (at, first) = (
+            indices.len(),
+            sections.breaks.is_empty() && indices.is_empty(),
+        );
         match g.kind {
             Kind::Other if g.tabs.is_empty() => continue,
             // `mx-2 my-2 h-px` (`tab-strip.tsx:1060-1068`).
             Kind::Other if !first => {
-                let line = col().key("auto-group-divider").w_full().child(el().mx(8.0).my(8.0).h(1.0).fill(p.border_muted)).a11y_hidden();
-                sections.breaks.push(TabBreak::new("divider", at, line, 17.0));
+                let line = col()
+                    .key("auto-group-divider")
+                    .w_full()
+                    .child(el().mx(8.0).my(8.0).h(1.0).fill(p.border_muted))
+                    .a11y_hidden();
+                sections
+                    .breaks
+                    .push(TabBreak::new("divider", at, line, 17.0));
                 room += 17.0 + 3.0;
             }
             Kind::Other => {}
             Kind::Project | Kind::Server => {
                 // `h-7`, and `[&:not(:first-child)]:mt-2` (`auto-tab-sections.tsx:143`).
                 let length = if first { 28.0 } else { 36.0 };
-                sections.breaks.push(TabBreak::new(format!("head-{}", g.key), at, header(s, p, g, first), length));
+                sections.breaks.push(TabBreak::new(
+                    format!("head-{}", g.key),
+                    at,
+                    header(s, p, g, first),
+                    length,
+                ));
                 room += length + 3.0;
             }
         }
         // A project's header names it, so its tabs leave out their avatar (`hideAvatars`,
         // `auto-tab-sections.tsx:202`).
-        sections.bare.extend(g.tabs.iter().map(|_| g.kind == Kind::Project));
+        sections
+            .bare
+            .extend(g.tabs.iter().map(|_| g.kind == Kind::Project));
         indices.extend(&g.tabs);
     }
-    let h = rune::memo::layout_with("tabs-list", |r| r[3]).unwrap_or(indices.len() as f32 * 31.0 + room + 16.0);
+    let h = rune::memo::layout_with("tabs-list", |r| r[3])
+        .unwrap_or(indices.len() as f32 * 31.0 + room + 16.0);
     col()
         .key("consolidated-tabs")
         .w_full()
@@ -53,14 +70,23 @@ pub(super) fn sections(s: &App, p: &Pal, groups: &[Group]) -> El {
             tx.live_only();
             s.strip_laid_out(r);
         })
-        .child(crate::view::tab_strip::grouped_strip(s, p, "tabs", &indices, sections))
+        .child(crate::view::tab_strip::grouped_strip(
+            s, p, "tabs", &indices, sections,
+        ))
 }
 /// `GroupHeader` (`auto-tab-sections.tsx:83-181`): one 28 pt button that collapses its group.
 /// The project's icon or the server glyph, the name, the server's tag where the same project has
 /// a group on another server, a collapsed group's mark, and the chevron, which shows with the
 /// pointer over the header or the keyboard's focus on it and turns while the group is collapsed.
 fn header(s: &App, p: &Pal, g: &Group, first: bool) -> El {
-    let project = (g.kind == Kind::Project).then(|| g.all.first().and_then(|&i| s.tabs.get(i)).and_then(|t| auto_groups::project_of(s, t))).flatten();
+    let project = (g.kind == Kind::Project)
+        .then(|| {
+            g.all
+                .first()
+                .and_then(|&i| s.tabs.get(i))
+                .and_then(|t| auto_groups::project_of(s, t))
+        })
+        .flatten();
     let label = match (project, &g.server) {
         (Some(proj), _) => proj.name.clone(),
         (None, Some(server)) => crate::servers::registry::label_of(s, server),
@@ -70,8 +96,18 @@ fn header(s: &App, p: &Pal, g: &Group, first: bool) -> El {
         Some(proj) => crate::icons::badge(s, p, Some(proj), &proj.name),
         None => icon(&ic::SERVER, 14.0).color(p.icon_muted),
     };
-    let tag = g.server.as_ref().filter(|_| g.spans_servers).and_then(crate::servers::runtime::tag);
-    let dot = |color: Color| el().key("mark").size(6.0, 6.0).radius(3.0).fill(color).a11y_hidden();
+    let tag = g
+        .server
+        .as_ref()
+        .filter(|_| g.spans_servers)
+        .and_then(crate::servers::runtime::tag);
+    let dot = |color: Color| {
+        el().key("mark")
+            .size(6.0, 6.0)
+            .radius(3.0)
+            .fill(color)
+            .a11y_hidden()
+    };
     let mark = auto_groups::mark(s, g).map(|m| match m {
         Mark::Busy => activity_ring(p).key("ring"),
         Mark::Attention => dot(p.warning),
@@ -100,11 +136,36 @@ fn header(s: &App, p: &Pal, g: &Group, first: bool) -> El {
             auto_groups::toggle(s, &key);
         })
         .child(el().key("lead").size(16.0, 16.0).center().child(lead))
-        .child(text(label).key("name").font(HEADER).color(p.muted).group_color(p.text).shrink().min_w(0.0).truncate().dir(rune::Direction::Auto))
-        .children(tag.map(|tag| text(tag).key("server").font(HEADER).color(p.faint).shrink().min_w(0.0).truncate()))
+        .child(
+            text(label)
+                .key("name")
+                .font(HEADER)
+                .color(p.muted)
+                .group_color(p.text)
+                .shrink()
+                .min_w(0.0)
+                .truncate()
+                .dir(rune::Direction::Auto),
+        )
+        .children(tag.map(|tag| {
+            text(tag)
+                .key("server")
+                .font(HEADER)
+                .color(p.faint)
+                .shrink()
+                .min_w(0.0)
+                .truncate()
+        }))
         .children(mark)
         .child(session_view::style::hover_reveal(
-            icon(&ic::FILL_TRIANGLE_DOWN, 14.0).color(p.icon_muted).rotate(if g.collapsed { -std::f32::consts::FRAC_PI_2 } else { 0.0 }).mirror_in_rtl(),
+            icon(&ic::FILL_TRIANGLE_DOWN, 14.0)
+                .color(p.icon_muted)
+                .rotate(if g.collapsed {
+                    -std::f32::consts::FRAC_PI_2
+                } else {
+                    0.0
+                })
+                .mirror_in_rtl(),
         ))
 }
 
@@ -118,10 +179,18 @@ fn grouped_scene(s: &mut App, layout: crate::layout_state::TabLayout) {
     s.settings.tab_layout = layout;
     s.settings.tab_grouping = crate::settings::TabGrouping::Project;
     *s.layout = crate::layout_state::Shell::at_rest(s.settings.effective_tab_layout());
-    if let Some(pin) = s.tabs.get(1).map(|t| crate::tabs::pins::PinRef::new(t.server.clone(), t.id.clone())) {
+    if let Some(pin) = s
+        .tabs
+        .get(1)
+        .map(|t| crate::tabs::pins::PinRef::new(t.server.clone(), t.id.clone()))
+    {
         crate::tabs::pins::update(s, |d| d.pin(pin));
     }
-    s.tabs.push(crate::tabs::Tab::session("ses_grouped_other", "A session with no project", "/Users/demo/notes"));
+    s.tabs.push(crate::tabs::Tab::session(
+        "ses_grouped_other",
+        "A session with no project",
+        "/Users/demo/notes",
+    ));
 }
 
 rune_register::register!(crate::scenes::SCENE_LIST: crate::scenes::Scene = [

@@ -265,12 +265,6 @@ pub fn register_shell_commands(b: &mut KernelBuilder<App>) {
             .slash("new")
             .section("session"),
     );
-    // `titlebar.tsx:428-434`: hidden from the palette; its key and Settings keep it.
-    b.add_command(
-        CommandEntry::<App>::from_key("home", opencode_i18n::key!("home.title"), order::HOME, |s, tx| s.go_home(tx))
-            .bind_id(Bind::Home.id())
-            .hidden(),
-    );
     // `titlebar.tsx:148-160`.
     b.add_command(
         CommandEntry::<App>::from_key("back", opencode_i18n::key!("common.goBack"), order::BACK, |s, tx| {

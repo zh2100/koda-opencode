@@ -37,8 +37,12 @@ pub(super) fn session_row(s: &App, p: &Pal, key: String, r: SessionRow) -> El {
     let id = r.session.id.clone();
     let mark = match s.tab_status(&id) {
         Some(crate::TabStatus::Busy) => Some(activity_ring(p).key("ring")),
-        _ if crate::session_menu::preferences::muted(r.server, &id) => Some(super::pins::muted_mark(p)),
-        Some(crate::TabStatus::Unread | crate::TabStatus::Failed) if !r.active => Some(el().key("unread").size(6.0, 6.0).radius(3.0).fill(p.text)),
+        _ if crate::session_menu::preferences::muted(r.server, &id) => {
+            Some(super::pins::muted_mark(p))
+        }
+        Some(crate::TabStatus::Unread | crate::TabStatus::Failed) if !r.active => {
+            Some(el().key("unread").size(6.0, 6.0).radius(3.0).fill(p.text))
+        }
         _ => None,
     };
     let start = 32.0 + 14.0 * r.depth as f32;
@@ -56,19 +60,53 @@ pub(super) fn session_row(s: &App, p: &Pal, key: String, r: SessionRow) -> El {
         .center_y()
         .radius(6.0)
         .focus_inset(p)
-        .hover(if r.active { Color::TRANSPARENT } else { p.hover })
+        .hover(if r.active {
+            Color::TRANSPARENT
+        } else {
+            p.hover
+        })
         .on_press_tx(move |s: &mut App, tx: &mut Tx| s.open(&open, tx));
     // Rename from its menu opens the Rename dialog (`project-session-row.tsx:185-197`).
     let target = Target::on(r.server, &id, Spot::Row);
-    row = row.child(text(title).key("title").font(UI_MED).color(if r.active { p.text } else { p.faint }).grow(1.0).shrink().min_w(0.0).truncate().dir(rune::Direction::Auto));
+    row = row.child(
+        text(title)
+            .key("title")
+            .font(UI_MED)
+            .color(if r.active { p.text } else { p.faint })
+            .grow(1.0)
+            .shrink()
+            .min_w(0.0)
+            .truncate()
+            .dir(rune::Direction::Auto),
+    );
     if let Some(label) = r.label {
-        row = row.child(text(label).key("server").font(LABEL).color(p.faint).shrink().truncate());
+        row = row.child(
+            text(label)
+                .key("server")
+                .font(LABEL)
+                .color(p.faint)
+                .shrink()
+                .truncate(),
+        );
     }
     row = row.child(el().key("status").size(20.0, 20.0).center().children(mark));
     if r.open_tab {
-        row = row.child(el().key("open-tab").label(t!("sidebar.organize.openTab")).pin(Some(8.0), None, None, None).size(16.0, 16.0).center().child(el().size(4.0, 4.0).radius(2.0).fill(p.icon_faint)));
+        row = row.child(
+            el().key("open-tab")
+                .label(t!("sidebar.organize.openTab"))
+                .pin(Some(8.0), None, None, None)
+                .size(16.0, 16.0)
+                .center()
+                .child(el().size(4.0, 4.0).radius(2.0).fill(p.icon_faint)),
+        );
     } else if let Some(proj) = r.project {
-        row = row.child(el().key("avatar").pin(Some(8.0), None, None, None).size(16.0, 16.0).center().child(crate::icons::badge(s, p, Some(proj), &proj.name)));
+        row = row.child(
+            el().key("avatar")
+                .pin(Some(8.0), None, None, None)
+                .size(16.0, 16.0)
+                .center()
+                .child(crate::icons::badge(s, p, Some(proj), &proj.name)),
+        );
     }
     if r.active {
         row = row.fill(p.pressed);
@@ -87,14 +125,29 @@ pub(super) enum Lead<'a> {
 /// The label toggles the group; at its end a collapsed group counts its open tabs, and a
 /// project's pencil (shown on hover, over the count) starts a session there.
 #[allow(clippy::too_many_arguments)]
-pub(super) fn group_header(s: &App, p: &Pal, key: &str, label: String, lead: Lead, section: bool, first: bool, collapsed: bool, open: usize, new_session: Option<(String, opencode_kit::servers::ServerKey)>) -> El {
+pub(super) fn group_header(
+    s: &App,
+    p: &Pal,
+    key: &str,
+    label: String,
+    lead: Lead,
+    section: bool,
+    first: bool,
+    collapsed: bool,
+    open: usize,
+    new_session: Option<(String, opencode_kit::servers::ServerKey)>,
+) -> El {
     let toggle_key = key.to_owned();
     let glyph = match lead {
         Lead::Project(proj) => crate::icons::badge(s, p, Some(proj), &proj.name),
         Lead::Server => icon(&ic::SERVER, 14.0).color(p.icon_muted),
         Lead::Other => icon(&ic::OUTLINE_DOTS, 14.0).color(p.icon_muted),
     };
-    let (font, ink, hover_ink) = if section { (SECTION, p.faint, p.muted) } else { (GROUP, p.muted, p.text) };
+    let (font, ink, hover_ink) = if section {
+        (SECTION, p.faint, p.muted)
+    } else {
+        (GROUP, p.muted, p.text)
+    };
     let button = row()
         .key("toggle")
         .role("button")
@@ -116,24 +169,54 @@ pub(super) fn group_header(s: &App, p: &Pal, key: &str, label: String, lead: Lea
             c.insert(toggle_key.clone(), next);
         })
         .child(el().size(16.0, 16.0).center().child(glyph))
-        .child(text(label).font(font).color(ink).group_color(hover_ink).grow(1.0).shrink().truncate().dir(rune::Direction::Auto));
+        .child(
+            text(label)
+                .font(font)
+                .color(ink)
+                .group_color(hover_ink)
+                .grow(1.0)
+                .shrink()
+                .truncate()
+                .dir(rune::Direction::Auto),
+        );
     let mut end = el().key("end").size(20.0, 20.0).center();
     if collapsed && open > 0 {
-        let count = text(open.to_string()).key("count").font(LABEL).color(p.faint);
-        end = end.child(if new_session.is_some() { count.group_opacity(1.0, 0.0) } else { count });
+        let count = text(open.to_string())
+            .key("count")
+            .font(LABEL)
+            .color(p.faint);
+        end = end.child(if new_session.is_some() {
+            count.group_opacity(1.0, 0.0)
+        } else {
+            count
+        });
     }
     if let Some((dir, server)) = new_session {
-        let b = super::super::home::projects::icon_button(p, &format!("{key}-new"), t!("command.session.new"), &ic::EDIT, false)
-            .absolute(0.0, 0.0)
-            .on_press_tx(move |s: &mut App, tx: &mut Tx| {
-                if server != *crate::servers::runtime::active(s) {
-                    crate::servers::runtime::switch(s, &server);
-                }
-                s.new_session_in(&dir, tx)
-            });
+        let b = super::super::home::projects::icon_button(
+            p,
+            &format!("{key}-new"),
+            t!("command.session.new"),
+            &ic::EDIT,
+            false,
+        )
+        .absolute(0.0, 0.0)
+        .on_press_tx(move |s: &mut App, tx: &mut Tx| {
+            if server != *crate::servers::runtime::active(s) {
+                crate::servers::runtime::switch(s, &server);
+            }
+            s.new_session_in(&dir, tx)
+        });
         end = end.child(b.group_opacity(0.0, 1.0));
     }
-    let r = row().key(format!("head-{key}")).w_full().pr(4.0).center_y().radius(6.0).hover_group().child(button).child(end);
+    let r = row()
+        .key(format!("head-{key}"))
+        .w_full()
+        .pr(4.0)
+        .center_y()
+        .radius(6.0)
+        .hover_group()
+        .child(button)
+        .child(end);
     if section {
         r.h(24.0).mt(if first { 0.0 } else { 8.0 })
     } else {
@@ -143,7 +226,21 @@ pub(super) fn group_header(s: &App, p: &Pal, key: &str, label: String, lead: Lea
 
 /// A section's title (`SectionHeader`, `recent-sessions.tsx:651-660`): 24 tall, `px-2`.
 pub(crate) fn section_title(p: &Pal, key: &str, label: &str) -> El {
-    row().key(key.to_owned()).role("heading").label(label.to_owned()).w_full().h(24.0).px(8.0).center_y().child(text(label.to_owned()).font(HEADER).color(p.muted).shrink().truncate())
+    row()
+        .key(key.to_owned())
+        .role("heading")
+        .label(label.to_owned())
+        .w_full()
+        .h(24.0)
+        .px(8.0)
+        .center_y()
+        .child(
+            text(label.to_owned())
+                .font(HEADER)
+                .color(p.muted)
+                .shrink()
+                .truncate(),
+        )
 }
 
 /// A ghost-muted Button: `small` 24 tall, 23 in from the list's start (`ms-[23px] self-start`),
@@ -160,7 +257,11 @@ pub(super) fn ghost_button(p: &Pal, key: &str, label: &str, small: bool) -> El {
         .hover(p.hover)
         .press(p.pressed)
         .child(text(label.to_owned()).font(BUTTON).color(p.muted));
-    if small { b.ml(23.0).self_start().h(24.0) } else { b.w_full().h(28.0) }
+    if small {
+        b.ml(23.0).self_start().h(24.0)
+    } else {
+        b.w_full().h(28.0)
+    }
 }
 
 /// Single-line and two-line heights plus vertical gap for virtualized Recent / Consolidated rows.
@@ -170,8 +271,16 @@ pub(super) const RECENT_ROW_GAP: f32 = 3.0;
 
 /// One row of a virtualized Recent or Consolidated List section.
 pub(super) enum RecentLine<H> {
-    Header { key: String, data: H },
-    Session { id: String, pos: usize, size: usize, shortcut: Option<usize> },
+    Header {
+        key: String,
+        data: H,
+    },
+    Session {
+        id: String,
+        pos: usize,
+        size: usize,
+        shortcut: Option<usize>,
+    },
     More,
 }
 
@@ -186,7 +295,9 @@ impl<H> RecentLine<H> {
 }
 
 pub(super) fn recent_space_above<H>(lines: &[RecentLine<H>], i: usize) -> f32 {
-    let Some(prev) = i.checked_sub(1).map(|j| &lines[j]) else { return 0.0 };
+    let Some(prev) = i.checked_sub(1).map(|j| &lines[j]) else {
+        return 0.0;
+    };
     match (prev, &lines[i]) {
         (_, RecentLine::Header { .. } | RecentLine::More) => 10.0,
         (RecentLine::Header { .. }, RecentLine::Session { .. }) => 8.0,
@@ -246,17 +357,47 @@ pub(super) fn recent_tab_row(
     let title = crate::tabs::tab_title(&row_data.info.title);
     let editing = row_data.editor.is_some();
     let two_line = row_data.subtitle.is_some();
-    let h = if two_line { RECENT_TWO_LINE_H } else { RECENT_ROW_H };
+    let h = if two_line {
+        RECENT_TWO_LINE_H
+    } else {
+        RECENT_ROW_H
+    };
     let avatar = if row_data.hide_avatar {
         el().size(16.0, 16.0)
     } else {
-        crate::icons::tab_badge(s, p, s.project_for_session(row_data.info), &row_data.info.title, row_data.shortcut, row_data.show_hints)
+        crate::icons::tab_badge(
+            s,
+            p,
+            s.project_for_session(row_data.info),
+            &row_data.info.title,
+            row_data.shortcut,
+            row_data.show_hints,
+        )
     };
-    let lead = row().key("avatar").size(16.0, 16.0).center().a11y_hidden().child(avatar);
-    let font = TextStyle { weight: UI_MED.weight, tracking: 0.0, ..UI };
-    let ink = if row_data.active || editing { p.text } else { p.faint };
+    let lead = row()
+        .key("avatar")
+        .size(16.0, 16.0)
+        .center()
+        .a11y_hidden()
+        .child(avatar);
+    let font = TextStyle {
+        weight: UI_MED.weight,
+        tracking: 0.0,
+        ..UI
+    };
+    let ink = if row_data.active || editing {
+        p.text
+    } else {
+        p.faint
+    };
     let title_el = match row_data.editor {
-        Some(field) => row().key("title").grow(1.0).shrink().min_w(0.0).mr(4.0).child(field),
+        Some(field) => row()
+            .key("title")
+            .grow(1.0)
+            .shrink()
+            .min_w(0.0)
+            .mr(4.0)
+            .child(field),
         None if row_data.mark.is_some() => row()
             .key("title")
             .grow(1.0)
@@ -265,13 +406,27 @@ pub(super) fn recent_tab_row(
             .mr(24.0)
             .dir(rune::Direction::Auto)
             .clip_fade_linear(0.0, 0.0, 16.0, 0.0)
-            .child(text(title.clone()).key("label").font(font).color(ink).grow(1.0).shrink().truncate_fade_width(0.0).a11y_hidden()),
-        None => row()
-            .key("title")
-            .grow(1.0)
-            .shrink()
-            .min_w(0.0)
-            .child(text(title.clone()).key("label").font(font).color(ink).grow(1.0).shrink().dir(rune::Direction::Auto).truncate_fade_width(16.0 / font.size).a11y_hidden()),
+            .child(
+                text(title.clone())
+                    .key("label")
+                    .font(font)
+                    .color(ink)
+                    .grow(1.0)
+                    .shrink()
+                    .truncate_fade_width(0.0)
+                    .a11y_hidden(),
+            ),
+        None => row().key("title").grow(1.0).shrink().min_w(0.0).child(
+            text(title.clone())
+                .key("label")
+                .font(font)
+                .color(ink)
+                .grow(1.0)
+                .shrink()
+                .dir(rune::Direction::Auto)
+                .truncate_fade_width(16.0 / font.size)
+                .a11y_hidden(),
+        ),
     };
     let mut r = row()
         .key(format!("t-{id}"))
@@ -288,26 +443,66 @@ pub(super) fn recent_tab_row(
         .focus_inset(p)
         .hover_group_focus()
         .hover_motion(INSTANT, INSTANT)
-        .fill(if row_data.active || editing { p.pressed } else if row_data.marked { p.hover } else { Color::TRANSPARENT });
+        .fill(if row_data.active || editing {
+            p.pressed
+        } else if row_data.marked {
+            p.hover
+        } else {
+            Color::TRANSPARENT
+        });
     if !row_data.active && !editing && !row_data.marked {
         r = r.hover(p.hover);
     }
     if let Some(sub) = row_data.subtitle {
-        let sub_el = text(sub).key("subtitle").font(UI).color(p.muted).truncate_fade_width(16.0 / UI.size).a11y_hidden();
-        let line1 = row().key("line1").w_full().gap(6.0).center_y().child(lead).child(title_el);
-        let line2 = row().key("line2").w_full().pl(22.0).pr(if row_data.mark.is_some() { 24.0 } else { 0.0 }).child(sub_el);
-        r = r.child(col().key("lines").grow(1.0).shrink().min_w(0.0).child(line1).child(line2));
+        let sub_el = text(sub)
+            .key("subtitle")
+            .font(UI)
+            .color(p.muted)
+            .truncate_fade_width(16.0 / UI.size)
+            .a11y_hidden();
+        let line1 = row()
+            .key("line1")
+            .w_full()
+            .gap(6.0)
+            .center_y()
+            .child(lead)
+            .child(title_el);
+        let line2 = row()
+            .key("line2")
+            .w_full()
+            .pl(22.0)
+            .pr(if row_data.mark.is_some() { 24.0 } else { 0.0 })
+            .child(sub_el);
+        r = r.child(
+            col()
+                .key("lines")
+                .grow(1.0)
+                .shrink()
+                .min_w(0.0)
+                .child(line1)
+                .child(line2),
+        );
     } else {
         r = r.child(lead).child(title_el);
     }
     if !editing && let Some(st) = row_data.mark {
         let glyph = match st {
-            TabItemStatus::Busy => session_view::style::tab_busy_glyph(crate::palette::kit(p), 14.0),
+            TabItemStatus::Busy => {
+                session_view::style::tab_busy_glyph(crate::palette::kit(p), 14.0)
+            }
             TabItemStatus::Attention => el().size(7.0, 7.0).radius(3.5).fill(p.warning),
             TabItemStatus::Failed => el().size(7.0, 7.0).radius(3.5).fill(p.danger),
             TabItemStatus::Unread => el().size(7.0, 7.0).radius(3.5).fill(p.bg_accent),
         };
-        r = r.child(row().key("status").pin(None, Some((h - 20.0) * 0.5), Some(4.0), None).size(20.0, 20.0).center().a11y_hidden().child(glyph));
+        r = r.child(
+            row()
+                .key("status")
+                .pin(None, Some((h - 20.0) * 0.5), Some(4.0), None)
+                .size(20.0, 20.0)
+                .center()
+                .a11y_hidden()
+                .child(glyph),
+        );
     }
     if !editing {
         let (open_id, hover_id) = (id.clone(), id.clone());

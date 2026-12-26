@@ -1,12 +1,11 @@
 //! The pickers on screen: the toolbar's triggers, the open menu, and the layer a host mounts
 //! over its window ([`layer`]). The model picker is a dialog of its own ([`super::dialog`]).
 
-use crate::focus::FocusExt;
 use opencode_kit::model::capitalize;
 use rune::{Align, Color, El, Side, Spring, Tx, col, el, icon, row, text};
 use rune_theme_opencode::icons as ic;
 
-use super::{ADD_PROJECT_KEY, Kind, PickerHost};
+use super::{ADD_PROJECT_KEY, Kind, PickerHost, variant_label};
 use crate::palette::Pal;
 use crate::popover::{self as pop, MENU, Opt};
 use crate::style::UI;
@@ -83,16 +82,12 @@ pub fn trigger<S: PickerHost>(s: &S, p: &Pal, kind: Kind, label: &str, color: Co
     wrap(s, p, kind, crate::composer::ghost_with(p, kind.key(), label, chevron, open))
 }
 
-/// The model's button, as Desktop's chip (`composer.tsx:158-204`, `opencode#66845`): its provider
-/// in `text-faint`, a slash, the model, an optional Free or low-budget badge, then the chevron.
-/// It opens a dialog rather than a menu, so it never shows as pressed (`composer.tsx:106-111`).
-pub fn model_trigger<S: PickerHost>(s: &S, p: &Pal, provider: Option<&str>, model: &str, badge: Option<(&str, bool)>, chevron: bool) -> El {
+/// The model's button, as Desktop's chip (`composer.tsx:158-204`, `opencode#66845`): the model,
+/// an optional Free or low-budget badge, then the chevron. It opens a dialog rather than a menu,
+/// so it never shows as pressed (`composer.tsx:106-111`).
+pub fn model_trigger<S: PickerHost>(s: &S, p: &Pal, model: &str, badge: Option<(&str, bool)>, chevron: bool) -> El {
     let name = text(model.to_owned()).key("model-name").font(BUTTON).color(p.muted).shrink().truncate_fade();
-    let label = row().key("model-label").shrink().min_w(0.0).center_y().children(provider.map(|provider| {
-        text(provider.to_owned()).key("model-provider").font(BUTTON).color(p.faint).shrink().truncate_fade()
-    }));
-    let label = if provider.is_some() { label.child(crate::composer::slash(p, 6.0)) } else { label };
-    let label = label.child(name);
+    let label = row().key("model-label").shrink().min_w(0.0).center_y().child(name);
     let body = match badge {
         Some((words, danger)) => {
             let (fill, border, ink) = if danger { (p.danger_bg, p.danger_border, p.danger) } else { (p.layer2, p.border, p.muted) };
@@ -156,32 +151,6 @@ fn wrap<S: PickerHost>(s: &S, p: &Pal, kind: Kind, button: El) -> El {
     if kind == Kind::Model { button } else { button.press_on_down() }
 }
 
-/// The agent's picker folded to its mark; it still opens the agent list.
-pub fn agent_icon<S: PickerHost>(s: &S, p: &Pal, name: &str) -> El {
-    let open_here = s.pickers().open() == Some(Kind::Agent);
-    let b = el()
-        .key(Kind::Agent.key())
-        .role("button")
-        .label_static(opencode_i18n::t!("ui.promptInput.chooseAgent"))
-        .expanded(open_here)
-        .size(28.0, 28.0)
-        .radius(6.0)
-        .center()
-        .motion(Spring::NONE)
-        .focus_inset(p)
-        .child(icon(&ic::BRAIN, 16.0).color(if open_here { p.icon } else { p.icon_muted }))
-        .on_press_tx(|s: &mut S, tx: &mut Tx| open::<S>(s, Kind::Agent, tx))
-        .press_on_down();
-    if open_here {
-        b.fill(p.pressed)
-    } else {
-        b.help(format!("{} ({name})", opencode_i18n::t!("ui.promptInput.chooseAgent")))
-            .help_above()
-            .hover(p.hover)
-            .press(p.pressed)
-    }
-}
-
 fn open<S: PickerHost>(s: &mut S, kind: Kind, tx: &mut Tx) {
     // Real mouse press queued `Action::FocusControl` right before `Action::Press`, so
     // `tx.focused() == Some(kind.key())` with `!tx.focus_visible()` and `!tx.by_keys()`.
@@ -209,13 +178,9 @@ pub fn triggers<S: PickerHost>(s: &S, p: &Pal) -> Vec<El> {
     let selected = s.selection();
     let model = selected.model;
     let mut out = Vec::new();
-    if s.picker_show_agent() {
-        out.push(trigger(s, p, Kind::Agent, &capitalize(&selected.agent), p.muted, true));
-    }
     let name = s.pickers().composer_model_name(&model);
-    let provider = s.pickers().provider_label(&model);
     let badge = model_trigger_badge(s, &model.key());
-    out.push(model_trigger(s, p, provider.as_deref(), &name, badge.as_ref().map(|(l, d)| (l.as_str(), *d)), true).shrink().min_w(0.0));
+    out.push(model_trigger(s, p, &name, badge.as_ref().map(|(l, d)| (l.as_str(), *d)), true).shrink().min_w(0.0));
     if s.has_effort() {
         out.push(effort_trigger(s, p, &model.variant, true));
     }
@@ -236,7 +201,12 @@ pub fn speed_trigger<S: PickerHost>(s: &S, p: &Pal, chevron: bool) -> El {
 /// (`editor.css:87`); it keeps its room meanwhile without leaking on prompt keyboard focus.
 pub fn effort_trigger<S: PickerHost>(s: &S, p: &Pal, variant: &str, chevron: bool) -> El {
     let default = variant.is_empty() || variant == "default";
-    let label = if default { opencode_i18n::t!("common.default").to_owned() } else { capitalize(variant) };
+    let selected = s.selection();
+    let label = if default {
+        opencode_i18n::t!("common.default").to_owned()
+    } else {
+        variant_label(&selected.model.provider, variant)
+    };
     let button = trigger(s, p, Kind::Effort, &label, p.muted, chevron);
     let shown = crate::style::hover_none() || !default || s.pickers().open() == Some(Kind::Effort) || s.pickers().composer_hovered;
     let button = if shown { button } else { button.group_opacity(0.0, 1.0) };

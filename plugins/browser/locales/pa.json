@@ -41,7 +41,7 @@
   "site.insecure": "کنکشن محفوظ نئیں",
   "site.insecure.description": "ایس صفحے تے پاس ورڈ یا ہور نجی معلومات نہ پاؤ۔",
   "site.local": "مقامی سرور",
-  "site.local.description": "مقامی پتے اوس مشین تے کھلدے نیں جیہڑی OpenCode سرور چلاندی اے۔",
+  "site.local.description": "مقامی پتے اوس مشین تے کھلدے نیں جیہڑی Koda سرور چلاندی اے۔",
   "site.file": "ورک سپیس فائل",
   "site.file.description": "ایتھے صرف ایس سیشن دی ورک سپیس دے اندر دیاں فائلاں کھل سکدیاں نیں۔",
   "site.network": "صفحے ⁨{{server}}⁩ دے نیٹ ورک راہیں لوڈ ہوندے نیں۔",

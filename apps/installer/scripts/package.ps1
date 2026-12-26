@@ -16,6 +16,8 @@
 #
 # Environment, as the macOS build reads it (every artifact of a build gets the same):
 #   KODA_VERSION, KODA_BUILD_CHANNEL                     required; the app must report them
+#   KODA_CLI_VERSION                                     exact bundled CLI version, required for local channel
+#   KODA_SKIP_CARGO_BUILD                                reuse an already validated release output
 #   KODA_WINDOW_TITLE                                    default "Koda"
 #   KODA_BUNDLE_ID                                       default "koda.desktop"
 #   KODA_URL_SCHEME                                      default "koda"
@@ -51,6 +53,11 @@ $env:OPENCODE_RUNE_BUILD_CHANNEL = $channel
 $env:OPENCODE_RUNE_WINDOW_TITLE = $env:KODA_WINDOW_TITLE
 $env:OPENCODE_RUNE_BUNDLE_ID = $env:KODA_BUNDLE_ID
 $env:OPENCODE_RUNE_URL_SCHEME = $env:KODA_URL_SCHEME
+$cliVersion = if ($env:KODA_CLI_VERSION) { $env:KODA_CLI_VERSION } else { $env:OPENCODE_CLI_VERSION }
+if ($cliVersion) {
+    $env:KODA_CLI_VERSION = $cliVersion
+    $env:OPENCODE_CLI_VERSION = $cliVersion
+}
 $bundleCli = if ($env:KODA_BUNDLE_CLI) { $env:KODA_BUNDLE_CLI } else { $env:OPENCODE_RUNE_BUNDLE_CLI }
 $env:KODA_BUNDLE_CLI = $bundleCli
 if ($bundleCli) { $env:OPENCODE_RUNE_BUNDLE_CLI = $bundleCli }
@@ -62,12 +69,18 @@ $env:KODA_SYMBOLS = $symbolsFlag
 $env:KODA_PGO_GENERATE = $pgoGenerate
 $env:KODA_ONE_FILE = $oneFile
 $env:KODA_STALE_PROFILE_OK = $staleProfileOk
+$skipCargoBuild = if ($env:KODA_SKIP_CARGO_BUILD) { $env:KODA_SKIP_CARGO_BUILD } else { $env:OPENCODE_RUNE_SKIP_CARGO_BUILD }
+$env:KODA_SKIP_CARGO_BUILD = $skipCargoBuild
+if ($skipCargoBuild) { $env:OPENCODE_RUNE_SKIP_CARGO_BUILD = $skipCargoBuild }
 if ($symbolsFlag) { $env:OPENCODE_RUNE_SYMBOLS = $symbolsFlag }
 if ($pgoGenerate) { $env:OPENCODE_RUNE_PGO_GENERATE = $pgoGenerate }
 if ($oneFile) { $env:OPENCODE_RUNE_ONE_FILE = $oneFile }
 if ($staleProfileOk) { $env:OPENCODE_RUNE_STALE_PROFILE_OK = $staleProfileOk }
-if (-not $Payload -and $channel -ne 'local' -and $bundleCli -eq '0') {
-    throw 'Stable and beta packages must include koda-cli.exe. Remove OPENCODE_RUNE_BUNDLE_CLI=0 or provide -Payload.'
+if (-not $Payload -and $Profile -eq 'release' -and $bundleCli -eq '0') {
+    throw 'Release packages must include koda-cli.exe. Remove OPENCODE_RUNE_BUNDLE_CLI=0 or use -Profile dev.'
+}
+if (-not $Payload -and $channel -eq 'local' -and $bundleCli -ne '0' -and -not $env:KODA_CLI_SOURCE -and -not $cliVersion) {
+    throw 'Local packages must set KODA_CLI_VERSION (or KODA_CLI_SOURCE) so the bundled CLI cannot silently drift to the dev tag.'
 }
 $root = (Resolve-Path (Join-Path $PSScriptRoot '../../..')).Path
 $target = if ($env:CARGO_TARGET_DIR) { $env:CARGO_TARGET_DIR } else { Join-Path $root 'target' }
@@ -88,8 +101,20 @@ function Invoke-Cargo([string[]] $Arguments) {
     if ($LASTEXITCODE -ne 0) { throw "cargo $($Arguments -join ' ') failed" }
 }
 
+function Assert-PayloadCli([string] $Archive) {
+    if ($bundleCli -eq '0') { return }
+    $tar = Join-Path ($env:SystemRoot ?? 'C:\Windows') 'System32\tar.exe'
+    $entries = @(& $tar -tf $Archive 2>$null)
+    $code = $LASTEXITCODE
+    if ($code -ne 0) { throw "could not inspect payload archive $Archive" }
+    if (-not ($entries | Where-Object { "$_" -match '(^|[\\/])koda-cli\.exe$' })) {
+        throw "payload archive $Archive does not contain koda-cli.exe. Build the install folder with KODA_BUNDLE_CLI=1 or set KODA_BUNDLE_CLI=0 explicitly."
+    }
+}
+
 if ($Payload) {
     $embed = (Resolve-Path $Payload).Path
+    Assert-PayloadCli $embed
 } else {
     # A release app is the shipped build: its profile-guided optimisation profile comes with it.
     if ($Profile -eq 'release') {
@@ -107,9 +132,19 @@ if ($Payload) {
         # pull request from a branch with "one-file" in its name (or KODA_ONE_FILE=1): the same
         # code in one exe, to time against.
         $thin = -not ($pgoGenerate -eq '1' -or $env:GITHUB_HEAD_REF -match '^pgo-train/' -or $oneFile -eq '1' -or $env:GITHUB_HEAD_REF -match 'one-file')
-        & (Join-Path $root 'apps/desktop/scripts/release.ps1') -Cargo $Cargo -Target $triple -Package $(if ($thin) { 'opencode-desktop-library' } else { 'opencode-desktop' })
-        if ($LASTEXITCODE -ne 0) { throw 'the release build failed' }
-        if ($thin) { Invoke-Cargo @('build', '--release', '-p', 'opencode-desktop-thin', '--target', $triple) }
+        if ($skipCargoBuild -eq '1') {
+            $appBin = if ($cross) { $bin } else { Join-Path $target "$triple/release" }
+            $required = if ($thin) { @('opencode-desktop-thin.exe', 'opencode_desktop_app.dll') } else { @('opencode-desktop.exe') }
+            foreach ($file in $required) {
+                if (-not (Test-Path (Join-Path $appBin $file))) {
+                    throw "KODA_SKIP_CARGO_BUILD=1 requested, but release output is missing $file in $appBin"
+                }
+            }
+        } else {
+            & (Join-Path $root 'apps/desktop/scripts/release.ps1') -Cargo $Cargo -Target $triple -Package $(if ($thin) { 'opencode-desktop-library' } else { 'opencode-desktop' })
+            if ($LASTEXITCODE -ne 0) { throw 'the release build failed' }
+            if ($thin) { Invoke-Cargo @('build', '--release', '-p', 'opencode-desktop-thin', '--target', $triple) }
+        }
         # release.ps1 always names the target, so the app is under target/<triple>/ even when native.
         $appBin = if ($cross) { $bin } else { Join-Path $target "$triple/release" }
     } else {

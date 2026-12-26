@@ -28,14 +28,25 @@ const FIELD_H: f32 = 24.0;
 
 /// What a folded section's tabs are doing, most pressing first.
 fn mark(s: &App, tabs: &[usize]) -> Option<TabItemStatus> {
-    let statuses: Vec<TabItemStatus> = tabs.iter().filter_map(|&i| s.tabs.get(i)).filter_map(|t| crate::view::tab_strip::status(s, t)).collect();
-    [TabItemStatus::Busy, TabItemStatus::Attention].into_iter().find(|m| statuses.contains(m)).or_else(|| (!statuses.is_empty()).then_some(TabItemStatus::Unread))
+    let statuses: Vec<TabItemStatus> = tabs
+        .iter()
+        .filter_map(|&i| s.tabs.get(i))
+        .filter_map(|t| crate::view::tab_strip::status(s, t))
+        .collect();
+    [TabItemStatus::Busy, TabItemStatus::Attention]
+        .into_iter()
+        .find(|m| statuses.contains(m))
+        .or_else(|| (!statuses.is_empty()).then_some(TabItemStatus::Unread))
 }
 
 pub(super) fn header(s: &App, p: &Pal, section: &Section, tabs: &[usize]) -> El {
     let st = sec::state(s);
     let collapsed = section.collapsed;
-    let editing = st.naming.editing().filter(|(id, _)| *id == section.id).map(|(_, field)| field);
+    let editing = st
+        .naming
+        .editing()
+        .filter(|(id, _)| *id == section.id)
+        .map(|(_, field)| field);
     let carried = st.drag.carried_section(&section.id);
     let direct_target = matches!(st.drag.drop(), Some(Drop::Into { id, .. }) if *id == section.id);
     let member_target = !direct_target && st.drag.joining_section(&section.members);
@@ -50,7 +61,11 @@ pub(super) fn header(s: &App, p: &Pal, section: &Section, tabs: &[usize]) -> El 
         section.id.clone(),
         format!("head:{}", section.id),
     );
-    let a11y = if collapsed { format!("{} ({})", section.name, tabs.len()) } else { section.name.clone() };
+    let a11y = if collapsed {
+        format!("{} ({})", section.name, tabs.len())
+    } else {
+        section.name.clone()
+    };
     let mut head = row()
         .key(format!("sec-head-{}", section.id))
         .role("button")
@@ -68,9 +83,17 @@ pub(super) fn header(s: &App, p: &Pal, section: &Section, tabs: &[usize]) -> El 
         .opacity(if dissolving { 0.28 } else { 1.0 })
         .on_layout_tx(move |s: &mut App, r: [f32; 4], tx: &mut Tx| {
             tx.live_only();
-            s.kernel.slots.untracked(&LIVE).rects.borrow_mut().insert(layout_key.clone(), r);
+            s.kernel
+                .slots
+                .untracked(&LIVE)
+                .rects
+                .borrow_mut()
+                .insert(layout_key.clone(), r);
         })
-        .transition(rune::Transition::opacity().springs(rune::SpringPair::new(super::GLIDE, Spring::new(0.16, 0.0))));
+        .transition(
+            rune::Transition::opacity()
+                .springs(rune::SpringPair::new(super::GLIDE, Spring::new(0.16, 0.0))),
+        );
     if let Some(field) = editing {
         return head.child(name_field(p, field));
     }
@@ -78,10 +101,20 @@ pub(super) fn header(s: &App, p: &Pal, section: &Section, tabs: &[usize]) -> El 
         .key("triangle")
         .color(p.icon_faint)
         .group_color(p.icon_muted)
-        .rotate(if collapsed { -std::f32::consts::FRAC_PI_2 } else { 0.0 })
+        .rotate(if collapsed {
+            -std::f32::consts::FRAC_PI_2
+        } else {
+            0.0
+        })
         .rotate_motion(TURN)
         .mirror_in_rtl();
-    let disclosure = el().key("disclosure").pin(Some(-HANG), Some((H - 12.0) / 2.0), None, None).size(12.0, 12.0).center().a11y_hidden().child(triangle);
+    let disclosure = el()
+        .key("disclosure")
+        .pin(Some(-HANG), Some((H - 12.0) / 2.0), None, None)
+        .size(12.0, 12.0)
+        .center()
+        .a11y_hidden()
+        .child(triangle);
     let disclosure = if carried.is_some() {
         disclosure.opacity(0.0)
     } else if collapsed {
@@ -92,7 +125,11 @@ pub(super) fn header(s: &App, p: &Pal, section: &Section, tabs: &[usize]) -> El 
     let label = text(section.name.clone())
         .key("name")
         .font(LABEL)
-        .color(if target || carried.is_some() { p.text } else { p.faint })
+        .color(if target || carried.is_some() {
+            p.text
+        } else {
+            p.faint
+        })
         .group_color(p.text)
         .grow(1.0)
         .shrink()
@@ -102,7 +139,10 @@ pub(super) fn header(s: &App, p: &Pal, section: &Section, tabs: &[usize]) -> El 
     let mut slot = el().key("end").size(super::row::SLOT, super::row::SLOT);
     let mut beside = None;
     if collapsed {
-        let count = text(tabs.len().to_string()).key("count").font(COUNT).color(p.faint);
+        let count = text(tabs.len().to_string())
+            .key("count")
+            .font(COUNT)
+            .color(p.faint);
         match mark(s, tabs).map(|m| super::row::status_mark(p, m)) {
             Some(m) => {
                 beside = Some(count);
@@ -126,7 +166,12 @@ pub(super) fn header(s: &App, p: &Pal, section: &Section, tabs: &[usize]) -> El 
         .press(p.pressed)
         .on_press_tx(move |s: &mut App, tx: &mut Tx| sec::remove_section(s, &id, tx))
         .child(icon(&ic::XMARK_SMALL, 14.0).color(p.icon_muted));
-    let end = row().key("tail").gap(3.0).center_y().children(beside).child(slot.child(session_view::style::hover_reveal(remove)));
+    let end = row()
+        .key("tail")
+        .gap(3.0)
+        .center_y()
+        .children(beside)
+        .child(slot.child(session_view::style::hover_reveal(remove)));
     let wash = if direct_target {
         p.accent.alpha(if p.dark { 0.16 } else { 0.12 })
     } else if member_target {
@@ -155,7 +200,9 @@ pub(super) fn header(s: &App, p: &Pal, section: &Section, tabs: &[usize]) -> El 
         .on_double_press_tx(move |s: &mut App, tx: &mut Tx| {
             sec::start_rename(s, &rename_id, tx);
         })
-        .on_secondary_press(move |s: &mut App, press: rune::PointerPress, tx: &mut Tx| super::menu::header(s, &menu_id, press.into(), tx));
+        .on_secondary_press(move |s: &mut App, press: rune::PointerPress, tx: &mut Tx| {
+            super::menu::header(s, &menu_id, press.into(), tx)
+        });
     head
 }
 
@@ -193,7 +240,10 @@ fn name_field(p: &Pal, field: &rune::TextEdit) -> El {
         });
     row()
         .key("name-field")
-        .transition(rune::Transition::opacity().springs(rune::SpringPair::new(super::GLIDE, Spring::new(0.08, 0.0))))
+        .transition(
+            rune::Transition::opacity()
+                .springs(rune::SpringPair::new(super::GLIDE, Spring::new(0.08, 0.0))),
+        )
         .grow(1.0)
         .shrink()
         .min_w(0.0)

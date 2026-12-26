@@ -42,7 +42,13 @@ struct SessionCache {
 }
 
 impl SessionCache {
-    fn new(version: u64, edits: bool, script_diffs: bool, flatten_cm: bool, t: &Transcript) -> Self {
+    fn new(
+        version: u64,
+        edits: bool,
+        script_diffs: bool,
+        flatten_cm: bool,
+        t: &Transcript,
+    ) -> Self {
         let n = t.messages.len();
         Self {
             version,
@@ -60,7 +66,14 @@ impl SessionCache {
         }
     }
 
-    fn reset(&mut self, version: u64, edits: bool, script_diffs: bool, flatten_cm: bool, t: &Transcript) {
+    fn reset(
+        &mut self,
+        version: u64,
+        edits: bool,
+        script_diffs: bool,
+        flatten_cm: bool,
+        t: &Transcript,
+    ) {
         let n = t.messages.len();
         self.version = version;
         self.edits = edits;
@@ -82,7 +95,8 @@ impl SessionCache {
         let n = t.messages.len();
         self.per_msg.truncate(at.min(self.per_msg.len()));
         self.per_msg.resize(n, None);
-        self.per_msg_detail.truncate(at.min(self.per_msg_detail.len()));
+        self.per_msg_detail
+            .truncate(at.min(self.per_msg_detail.len()));
         self.per_msg_detail.resize(n, None);
         self.ranges.retain(|&(_, end, _), _| end <= at);
         self.detail_ranges.retain(|&(_, end), _| end <= at);
@@ -123,7 +137,9 @@ fn sync_entry<'a, S: TimelineHost>(
     if !existed {
         return entry;
     }
-    let same_flags = entry.edits == edits && entry.script_diffs == script_diffs && entry.flatten_cm == flatten_cm;
+    let same_flags = entry.edits == edits
+        && entry.script_diffs == script_diffs
+        && entry.flatten_cm == flatten_cm;
     if same_flags && entry.version == version && entry.same_shape(t) {
         return entry;
     }
@@ -131,7 +147,9 @@ fn sync_entry<'a, S: TimelineHost>(
         match s.transcript_changed_from(&t.session, entry.version) {
             Some(usize::MAX) if entry.same_shape(t) => entry.version = version,
             Some(usize::MAX) => entry.reset(version, edits, script_diffs, flatten_cm, t),
-            Some(at) if at == 0 || entry.first_id.as_deref() == t.messages.first().map(Message::id) => {
+            Some(at)
+                if at == 0 || entry.first_id.as_deref() == t.messages.first().map(Message::id) =>
+            {
                 entry.invalidate_from(at, version, t);
             }
             _ => entry.reset(version, edits, script_diffs, flatten_cm, t),
@@ -153,7 +171,8 @@ pub(super) fn of<S: TimelineHost>(
     script_diffs: bool,
     flatten_cm: bool,
 ) -> u64 {
-    let edits = script_diffs && detail.placement(crate::detail::Category::Edit) != crate::detail::Placement::Hidden;
+    let edits = script_diffs
+        && detail.placement(crate::detail::Category::Edit) != crate::detail::Placement::Hidden;
     let Some(version) = s.transcript_version(&t.session) else {
         return hash_uncached(&t.messages[range], edits, group);
     };
@@ -162,11 +181,19 @@ pub(super) fn of<S: TimelineHost>(
         if let Some(v) = entry.get_range(&range, group) {
             return v;
         }
-        let last_tool = (!group).then(|| last_tool_in(&t.messages[range.clone()])).flatten();
+        let last_tool = (!group)
+            .then(|| last_tool_in(&t.messages[range.clone()]))
+            .flatten();
         let mut h = DefaultHasher::new();
         (range.end - range.start).hash(&mut h);
-        for (rel, (slot, m)) in entry.per_msg[range.clone()].iter_mut().zip(&t.messages[range.clone()]).enumerate() {
-            let trailing_from = (!group).then(|| trailing_text_from(rel, last_tool)).flatten();
+        for (rel, (slot, m)) in entry.per_msg[range.clone()]
+            .iter_mut()
+            .zip(&t.messages[range.clone()])
+            .enumerate()
+        {
+            let trailing_from = (!group)
+                .then(|| trailing_text_from(rel, last_tool))
+                .flatten();
             let mh = if has_trailing_text(m, trailing_from) {
                 message_hash(m, edits, trailing_from)
             } else {
@@ -175,7 +202,9 @@ pub(super) fn of<S: TimelineHost>(
             mh.hash(&mut h);
         }
         let combined = h.finish();
-        entry.ranges.insert((range.start, range.end, group), combined);
+        entry
+            .ranges
+            .insert((range.start, range.end, group), combined);
         combined
     })
 }
@@ -191,7 +220,8 @@ pub(super) fn detail_of<S: TimelineHost>(
     script_diffs: bool,
     flatten_cm: bool,
 ) -> u64 {
-    let edits = script_diffs && detail.placement(crate::detail::Category::Edit) != crate::detail::Placement::Hidden;
+    let edits = script_diffs
+        && detail.placement(crate::detail::Category::Edit) != crate::detail::Placement::Hidden;
     let Some(version) = s.transcript_version(&t.session) else {
         let mut h = DefaultHasher::new();
         range.len().hash(&mut h);
@@ -205,10 +235,18 @@ pub(super) fn detail_of<S: TimelineHost>(
         if let Some(&v) = entry.detail_ranges.get(&(range.start, range.end)) {
             return v;
         }
-        let SessionCache { per_msg_detail, part_detail, detail_ranges, .. } = entry;
+        let SessionCache {
+            per_msg_detail,
+            part_detail,
+            detail_ranges,
+            ..
+        } = entry;
         let mut h = DefaultHasher::new();
         (range.end - range.start).hash(&mut h);
-        for (slot, m) in per_msg_detail[range.clone()].iter_mut().zip(&t.messages[range.clone()]) {
+        for (slot, m) in per_msg_detail[range.clone()]
+            .iter_mut()
+            .zip(&t.messages[range.clone()])
+        {
             let mh = *slot.get_or_insert_with(|| detail_message_hash(m, Some(part_detail)));
             mh.hash(&mut h);
         }
@@ -221,27 +259,65 @@ pub(super) fn detail_of<S: TimelineHost>(
 fn detail_part_hash(p: &Part) -> u64 {
     let mut h = DefaultHasher::new();
     match p {
-        Part::Tool { id, name, title, status, input, files, metadata } => {
-            (0u8, id, name, title, std::mem::discriminant(status), files.len()).hash(&mut h);
+        Part::Tool {
+            id,
+            name,
+            title,
+            status,
+            input,
+            files,
+            metadata,
+        } => {
+            (
+                0u8,
+                id,
+                name,
+                title,
+                std::mem::discriminant(status),
+                files.len(),
+            )
+                .hash(&mut h);
             for f in files {
                 (&f.mime, &f.name, &f.media, f.bytes.len()).hash(&mut h);
             }
             hash_json(input, &mut h);
             hash_json(metadata, &mut h);
         }
-        Part::Reasoning { text, started, completed } => (1u8, text, started, completed).hash(&mut h),
+        Part::Reasoning {
+            text,
+            started,
+            completed,
+        } => (1u8, text, started, completed).hash(&mut h),
         Part::Text { text } => (2u8, text).hash(&mut h),
     }
     h.finish()
 }
 
-fn detail_message_hash(m: &Message, part_detail: Option<&mut SessionLru<NonZeroU64, u64, PART_KEPT>>) -> u64 {
+fn detail_message_hash(
+    m: &Message,
+    part_detail: Option<&mut SessionLru<NonZeroU64, u64, PART_KEPT>>,
+) -> u64 {
     let mut h = DefaultHasher::new();
     match m {
         Message::User { id, text } => (0u8, id, text).hash(&mut h),
         Message::Notice(n) => (1u8, &n.id, format!("{:?}", n.kind)).hash(&mut h),
-        Message::Compaction(c) => (2u8, &c.id, std::mem::discriminant(&c.status), c.manual, &c.summary, c.native, &c.error, c.created).hash(&mut h),
-        Message::Note { id, text, failed, step } => {
+        Message::Compaction(c) => (
+            2u8,
+            &c.id,
+            std::mem::discriminant(&c.status),
+            c.manual,
+            &c.summary,
+            c.native,
+            &c.error,
+            c.created,
+        )
+            .hash(&mut h),
+        Message::Note {
+            id,
+            text,
+            failed,
+            step,
+        } => {
             (3u8, id, text, *failed).hash(&mut h);
             detail_assistant_hash(step, part_detail, &mut h);
         }
@@ -265,8 +341,17 @@ fn detail_assistant_hash(
         false.hash(h);
     }
     for (pi, p) in a.parts.iter().enumerate() {
-        let settled_tool = matches!(p, Part::Tool { status: ToolStatus::Completed | ToolStatus::Error, .. });
-        let ph = match (part_detail.as_deref_mut(), settled_tool.then(|| a.part_gen(pi)).flatten()) {
+        let settled_tool = matches!(
+            p,
+            Part::Tool {
+                status: ToolStatus::Completed | ToolStatus::Error,
+                ..
+            }
+        );
+        let ph = match (
+            part_detail.as_deref_mut(),
+            settled_tool.then(|| a.part_gen(pi)).flatten(),
+        ) {
             (Some(pd), Some(stamp)) => *pd.get_or_insert_with(stamp, || detail_part_hash(p)).0,
             _ => detail_part_hash(p),
         };
@@ -279,7 +364,14 @@ fn hash_uncached(messages: &[Message], edits: bool, group: bool) -> u64 {
     let mut h = DefaultHasher::new();
     messages.len().hash(&mut h);
     for (rel, m) in messages.iter().enumerate() {
-        message_hash(m, edits, (!group).then(|| trailing_text_from(rel, last_tool)).flatten()).hash(&mut h);
+        message_hash(
+            m,
+            edits,
+            (!group)
+                .then(|| trailing_text_from(rel, last_tool))
+                .flatten(),
+        )
+        .hash(&mut h);
     }
     h.finish()
 }
@@ -310,7 +402,9 @@ fn trailing_text_from(rel: usize, last_tool: Option<(usize, usize)>) -> Option<u
 }
 
 fn has_trailing_text(m: &Message, trailing_from: Option<usize>) -> bool {
-    let Some(from) = trailing_from else { return false };
+    let Some(from) = trailing_from else {
+        return false;
+    };
     let step = match m {
         Message::Assistant(a) => Some(a),
         Message::Note { step, .. } => Some(&**step),
@@ -337,8 +431,22 @@ fn message_hash(m: &Message, edits: bool, trailing_from: Option<usize>) -> u64 {
         (&a.id, a.completed, a.parts.len(), &a.text_phases).hash(&mut h);
         for (pi, p) in a.parts.iter().enumerate() {
             match p {
-                Part::Tool { id, name, title, status, input, files, metadata } => {
-                    let call = crate::tools::Call { id, name, status, input, metadata };
+                Part::Tool {
+                    id,
+                    name,
+                    title,
+                    status,
+                    input,
+                    files,
+                    metadata,
+                } => {
+                    let call = crate::tools::Call {
+                        id,
+                        name,
+                        status,
+                        input,
+                        metadata,
+                    };
                     let empty_input = input.as_object().is_none_or(|o| o.is_empty());
                     let out = opencode_kit::model::tool_output(status, metadata).unwrap_or("");
                     let ob = out.as_bytes();
@@ -367,12 +475,22 @@ fn message_hash(m: &Message, edits: bool, trailing_from: Option<usize>) -> u64 {
                         metadata["status"].as_str(),
                         metadata["exit"].as_i64(),
                         metadata["loaded"].as_array().map(Vec::len),
-                        metadata["files"].as_array().map(|f| (f.len(), f.first().and_then(|x| x["file"].as_str()), f.get(1).and_then(|x| x["file"].as_str()))),
+                        metadata["files"].as_array().map(|f| {
+                            (
+                                f.len(),
+                                f.first().and_then(|x| x["file"].as_str()),
+                                f.get(1).and_then(|x| x["file"].as_str()),
+                            )
+                        }),
                     )
                         .hash(&mut h);
                     if edits {
-                        crate::activity::rules::script_changes(name, status, metadata)
-                            .for_each(|(i, f)| (i, f["file"].as_str(), crate::tools::script::is_card(f)).hash(&mut h));
+                        crate::activity::rules::script_changes(name, status, metadata).for_each(
+                            |(i, f)| {
+                                (i, f["file"].as_str(), crate::tools::script::is_card(f))
+                                    .hash(&mut h)
+                            },
+                        );
                     }
                     if name == "execute" {
                         let calls = metadata["toolCalls"].as_array();
@@ -395,7 +513,11 @@ fn message_hash(m: &Message, edits: bool, trailing_from: Option<usize>) -> u64 {
                         }
                     }
                 }
-                Part::Reasoning { text, started, completed } => (1u8, text, started, completed).hash(&mut h),
+                Part::Reasoning {
+                    text,
+                    started,
+                    completed,
+                } => (1u8, text, started, completed).hash(&mut h),
                 Part::Text { text } => {
                     let trailing = trailing_from.is_some_and(|from| pi >= from)
                         && a.text_phase(pi) != Some(TextPhase::Commentary);
@@ -416,7 +538,9 @@ pub(super) fn steps_from_locs<'a>(
     messages: &'a [Message],
     script_diffs: bool,
 ) -> Option<Vec<Step<'a>>> {
-    locs.iter().map(|loc| loc.step(messages, script_diffs)).collect()
+    locs.iter()
+        .map(|loc| loc.step(messages, script_diffs))
+        .collect()
 }
 
 pub(super) fn has_async_markdown(body: &str) -> bool {
@@ -464,13 +588,21 @@ pub(super) fn calls_aux_stamp<S: TimelineHost>(s: &S, steps: &[Step<'_>]) -> u64
                     .map(str::len)
                     .hash(&mut h);
             }
-        } else if let Step::Change { msg, script, index, .. } = st {
-            s.tool_row_action_version(&crate::tools::script::change_id(msg, script, *index)).hash(&mut h);
+        } else if let Step::Change {
+            msg, script, index, ..
+        } = st
+        {
+            s.tool_row_action_version(&crate::tools::script::change_id(msg, script, *index))
+                .hash(&mut h);
         }
     }
     if has_images {
         let m = s.media_store();
-        (m.markdown.version(), m.viewing.as_ref().map(|v| v.id.as_str())).hash(&mut h);
+        (
+            m.markdown.version(),
+            m.viewing.as_ref().map(|v| v.id.as_str()),
+        )
+            .hash(&mut h);
     }
     h.finish()
 }
@@ -479,7 +611,14 @@ pub(super) type LookStamp = (usize, u64, bool, bool, bool, u8, &'static str, boo
 pub(super) type BaseStamp<'a> = (&'a str, LookStamp, u64, [u32; 3], bool);
 pub(super) type TurnStamp<'a> = (BaseStamp<'a>, [u32; 3], crate::detail::Detail, [bool; 5]);
 pub(super) type GroupInnerStamp = (u64, u64, u64);
-pub(super) type ToolsAuxStamp<'a> = (Option<&'a str>, u64, u64, Option<GroupInnerStamp>, Vec<String>, u64);
+pub(super) type ToolsAuxStamp<'a> = (
+    Option<&'a str>,
+    u64,
+    u64,
+    Option<GroupInnerStamp>,
+    Vec<String>,
+    u64,
+);
 
 /// Shared memo-key context computed once per [`super::RowSpec::build`] so `TurnText`, `Group`,
 /// `Events`, `Subagent`, `Question`, `Thought`, `Calls`, `User`, `TurnFooter`, and `TurnTail`
@@ -513,7 +652,15 @@ impl<'a> RowMemoContext<'a> {
             crate::style::content_w().to_bits(),
             crate::scroller::device_scale().to_bits(),
         ];
-        Self { base: (&t.session, look, s.find_row_version(&row.key), geom, row.streaming) }
+        Self {
+            base: (
+                &t.session,
+                look,
+                s.find_row_version(&row.key),
+                geom,
+                row.streaming,
+            ),
+        }
     }
 
     pub(super) fn turn<S: TimelineHost>(
@@ -529,7 +676,13 @@ impl<'a> RowMemoContext<'a> {
             crate::disclosure::fold(k).duration.to_bits(),
             k.get(&crate::disclosure::FOLD_FEATHER).to_bits(),
         ];
-        let flags = [script_diffs, flatten_cm, s.wrap_code_blocks(), s.reduced_motion(), s.smooth_timeline()];
+        let flags = [
+            script_diffs,
+            flatten_cm,
+            s.wrap_code_blocks(),
+            s.reduced_motion(),
+            s.smooth_timeline(),
+        ];
         (self.base, fold, detail, flags)
     }
 
@@ -557,7 +710,10 @@ impl<'a> RowMemoContext<'a> {
     }
 }
 
-pub(super) fn extra_after_for<'a>(steps: &'a [Step<'a>], after: bool) -> std::collections::HashSet<&'a str> {
+pub(super) fn extra_after_for<'a>(
+    steps: &'a [Step<'a>],
+    after: bool,
+) -> std::collections::HashSet<&'a str> {
     steps
         .last()
         .and_then(Step::tool_ref)

@@ -1,6 +1,8 @@
 pub mod background_notice;
 pub mod idle;
 pub mod image_generation;
+pub mod image_edit;
+pub mod image_editor;
 pub mod jobs;
 pub mod launch;
 pub mod new_session;

@@ -26,7 +26,10 @@ pub struct Seen {
 impl Seen {
     /// `t`'s last message; None while it has none yet (a first load), so nothing in it glows.
     pub fn of(t: &Transcript) -> Option<Seen> {
-        t.messages.last().map(|m| Seen { session: t.session.clone(), last: m.id().to_owned() })
+        t.messages.last().map(|m| Seen {
+            session: t.session.clone(),
+            last: m.id().to_owned(),
+        })
     }
 }
 
@@ -38,7 +41,11 @@ pub enum Arrivals {
     Idle,
     /// Session `session` shows. `growing`: its prompts growing in, with when each landed on the
     /// app clock. `landing`: how its rows land at the next poll.
-    Tracking { session: String, growing: HashMap<String, f64>, landing: Landing },
+    Tracking {
+        session: String,
+        growing: HashMap<String, f64>,
+        landing: Landing,
+    },
 }
 
 /// How the tracked session's rows land at the next poll.
@@ -83,20 +90,34 @@ impl Arrivals {
             }
             Event::Synced { session, first } => {
                 match self {
-                    Arrivals::Tracking { session: s, landing, .. } if s == session => {
+                    Arrivals::Tracking {
+                        session: s,
+                        landing,
+                        ..
+                    } if s == session => {
                         if first {
                             *landing = Landing::Settling;
                         }
                     }
                     _ => {
-                        let landing = if first { Landing::Settling } else { Landing::Moving };
-                        *self = Arrivals::Tracking { session: session.to_owned(), growing: HashMap::new(), landing };
+                        let landing = if first {
+                            Landing::Settling
+                        } else {
+                            Landing::Moving
+                        };
+                        *self = Arrivals::Tracking {
+                            session: session.to_owned(),
+                            growing: HashMap::new(),
+                            landing,
+                        };
                     }
                 }
                 Effects::none()
             }
             Event::Arrived { id, now } => {
-                let Arrivals::Tracking { growing, .. } = self else { return Effects::none() };
+                let Arrivals::Tracking { growing, .. } = self else {
+                    return Effects::none();
+                };
                 growing.insert(id.to_owned(), now);
                 Effects::one(Effect::Frame)
             }
@@ -107,7 +128,12 @@ impl Arrivals {
                 Effects::none()
             }
             Event::Frame { now, secs } => {
-                let Arrivals::Tracking { growing, landing, .. } = self else { return Effects::none() };
+                let Arrivals::Tracking {
+                    growing, landing, ..
+                } = self
+                else {
+                    return Effects::none();
+                };
                 let mut effects = Effects::none();
                 if std::mem::take(landing) == Landing::Settling {
                     effects.push(Effect::Settle);
@@ -126,11 +152,19 @@ impl Arrivals {
     /// place at the next [`Self::poll`]. True when any glow started.
     pub fn landed(&mut self, seen: Option<&Seen>, t: &Transcript, now: f64) -> bool {
         let Some(seen) = seen.filter(|s| s.session == t.session) else {
-            self.step(Event::Synced { session: &t.session, first: !t.messages.is_empty() });
+            self.step(Event::Synced {
+                session: &t.session,
+                first: !t.messages.is_empty(),
+            });
             return false;
         };
-        self.step(Event::Synced { session: &t.session, first: false });
-        let Some(end) = t.messages.iter().rposition(|m| m.id() == seen.last) else { return false };
+        self.step(Event::Synced {
+            session: &t.session,
+            first: false,
+        });
+        let Some(end) = t.messages.iter().rposition(|m| m.id() == seen.last) else {
+            return false;
+        };
         let mut lit = false;
         for m in &t.messages[end + 1..] {
             if let Message::User { id, .. } = m {
@@ -143,7 +177,13 @@ impl Arrivals {
 
     /// Whether a first load waits to land in place at the next [`Self::poll`].
     pub fn settling(&self) -> bool {
-        matches!(self, Arrivals::Tracking { landing: Landing::Settling, .. })
+        matches!(
+            self,
+            Arrivals::Tracking {
+                landing: Landing::Settling,
+                ..
+            }
+        )
     }
 
     /// Whether any prompt grows in.
@@ -167,9 +207,18 @@ impl Arrivals {
     }
 
     /// `held`: the open timeline's place, which the settle keeps (`jump::held`).
-    pub fn poll(&mut self, k: &Knobs, now: f64, tx: &mut Tx, held: Option<&(String, String, f32)>) -> bool {
+    pub fn poll(
+        &mut self,
+        k: &Knobs,
+        now: f64,
+        tx: &mut Tx,
+        held: Option<&(String, String, f32)>,
+    ) -> bool {
         let mut glowing = false;
-        for effect in self.step(Event::Frame { now, secs: crate::knobs::glow_secs(k) }) {
+        for effect in self.step(Event::Frame {
+            now,
+            secs: crate::knobs::glow_secs(k),
+        }) {
             match effect {
                 Effect::Settle => crate::jump::settle_held(tx, held),
                 Effect::Frame => {
@@ -181,4 +230,3 @@ impl Arrivals {
         glowing
     }
 }
-

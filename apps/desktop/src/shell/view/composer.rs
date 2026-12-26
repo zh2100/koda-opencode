@@ -3,7 +3,7 @@ use opencode_kit::model::Attachment;
 use rune::{KeyEvent, TextEdit, Transition};
 pub use session_view::composer::ComposerHost;
 
-use super::narrow::{self, Agent};
+use super::narrow;
 use super::*;
 use opencode_i18n::t;
 
@@ -393,14 +393,9 @@ fn toolbar_items(s: &App, p: &Pal, scope: &str, queues: bool) -> Vec<El> {
     } else {
         model::capitalize(&model.variant)
     };
-    let agent = (s.settings.show_agent || s.subagent_page().is_some()).then(|| model::capitalize(&selected.agent));
     let model_name = s.composer_ext.pickers.composer_model_name(&model);
-    let provider = s.composer_ext.pickers.provider_label(&model);
-    // What the model's button measures to: the provider, its slash's 6 pt either side, the name.
-    let model_label = match &provider {
-        Some(provider) => (format!("{provider} / {model_name}"), true),
-        None => (model_name.clone(), false),
-    };
+    // The composer shows the model name without its provider prefix.
+    let model_label = (model_name.clone(), false);
     let mic = crate::dictation::toolbar(s, p);
     let dictating = crate::dictation::is_active(s);
     // Desktop's `Default` shows only under the pointer and otherwise keeps its room past the
@@ -412,18 +407,11 @@ fn toolbar_items(s: &App, p: &Pal, scope: &str, queues: bool) -> Vec<El> {
     let speed = s.speed_shown().then(|| model::capitalize(&s.picker_current(Kind::Speed)));
     let badge = session_view::pickers::view::model_trigger_badge(s, &model.key());
     let badge_text = badge.as_ref().map(|(l, _)| l.as_str());
-    let fold_with = |effort: Option<&str>| folds(s, scope, agent.as_deref(), (&model_label.0, model_label.1), badge_text, [effort, speed.as_deref()], mic.is_some(), dictating);
+    let fold_with = |effort: Option<&str>| folds(s, scope, (&model_label.0, model_label.1), badge_text, [effort, speed.as_deref()], mic.is_some(), dictating);
     let fold = fold_with(s.has_effort().then_some(effort.as_str()).filter(|_| !default_effort));
     let effort_shows = s.has_effort() && fold.effort && (!default_effort || fold_with(Some(effort.as_str())) == fold);
-    let agent = agent.and_then(|name| match fold.agent {
-        Agent::Name => Some(picker_trigger(s, p, Kind::Agent, &name, p.muted, fold.chevrons)),
-        Agent::Icon => Some(agent_icon(s, p, &name)),
-        Agent::Gone => None,
-    });
     let hidden = |el: El| crate::add_menu::shell_hidden(s, el);
-    let mut out = vec![crate::add_menu::trigger(s, p)];
-    out.extend(agent.map(hidden));
-    out.push(hidden(session_view::pickers::view::model_trigger(s, p, provider.as_deref(), &model_name, badge.as_ref().map(|(l, d)| (l.as_str(), *d)), fold.chevrons).shrink().min_w(0.0)));
+    let mut out = vec![hidden(session_view::pickers::view::model_trigger(s, p, &model_name, badge.as_ref().map(|(l, d)| (l.as_str(), *d)), fold.chevrons).shrink().min_w(0.0))];
     if effort_shows {
         out.push(hidden(session_view::pickers::view::effort_trigger(s, p, &model.variant, fold.chevrons)));
     }
@@ -460,8 +448,7 @@ fn toolbar_items(s: &App, p: &Pal, scope: &str, queues: bool) -> Vec<El> {
 fn folds(
     s: &App,
     scope: &str,
-    agent: Option<&str>,
-    // The model's label and whether a provider and its slash lead it.
+    // The model's label.
     model: (&str, bool),
     badge: Option<&str>,
     // The effort's and the speed's labels, which fold together.
@@ -474,8 +461,8 @@ fn folds(
     let label = |text: &str, chevron: bool| 11.0 + narrow::text_w(text, UI) + if chevron { 27.0 } else { 11.0 };
     let need = |k: usize| {
         let t = narrow::Toolbar::after(k);
-        // The add button and its 2 pt margin, the room, and Send.
-        let mut items = vec![30.0, 0.0, 28.0];
+        // The room and Send.
+        let mut items = vec![0.0, 28.0];
         if s.kernel.slots.get(&crate::add_menu::ADD_MENU).shell() {
             // Exit and its keys (from 640 wide), 6 in and 6 apart, and 10 before Send.
             let keys = if s.layout.narrow.sm() { 6.0 + narrow::text_w(t!("common.key.esc"), UI_SMALL) + 8.0 } else { 0.0 };
@@ -483,11 +470,6 @@ fn folds(
         }
         if mic && (t.mic || dictating) {
             items.push(28.0);
-        }
-        match (agent, t.agent) {
-            (Some(name), Agent::Name) => items.push(label(name, t.chevrons)),
-            (Some(_), Agent::Icon) => items.push(28.0),
-            _ => {}
         }
         // The slash takes its 6 pt either side, a little more than the spaces measured.
         let badge_w = badge.map_or(0.0, |b| 4.0 + 8.0 + narrow::text_w(b, session_view::pickers::view::TRIGGER_BADGE));
@@ -499,14 +481,6 @@ fn folds(
         items.iter().sum::<f32>() + 2.0 * (items.len() - 1) as f32
     };
     narrow::Toolbar::after(narrow::steps(room, narrow::Toolbar::FOLDS, need))
-}
-
-fn agent_icon(s: &App, p: &Pal, name: &str) -> El {
-    session_view::pickers::view::agent_icon(s, p, name)
-}
-
-pub(super) fn picker_trigger(s: &App, p: &Pal, kind: Kind, label: &str, color: Color, chevron: bool) -> El {
-    session_view::pickers::view::trigger(s, p, kind, label, color, chevron)
 }
 
 pub(super) fn status_bar(s: &App, p: &Pal, info: Option<&SessionInfo>) -> El {

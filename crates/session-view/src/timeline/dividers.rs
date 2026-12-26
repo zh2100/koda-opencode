@@ -57,8 +57,12 @@ fn flush_switch_run(t: &Transcript, run: &[RowSpec], out: &mut Vec<RowSpec>) {
     let mut models = Vec::new();
     let mut moves = Vec::new();
     for (pos, row) in run.iter().enumerate() {
-        let RowContent::Notice { message, .. } = row.content else { continue };
-        let Message::Notice(n) = &t.messages[message] else { continue };
+        let RowContent::Notice { message, .. } = row.content else {
+            continue;
+        };
+        let Message::Notice(n) = &t.messages[message] else {
+            continue;
+        };
         match &n.kind {
             NoticeKind::Agent { .. } => agents.push((pos, message)),
             NoticeKind::Model { .. } => models.push((pos, message)),
@@ -66,32 +70,71 @@ fn flush_switch_run(t: &Transcript, run: &[RowSpec], out: &mut Vec<RowSpec>) {
             _ => {}
         }
     }
-    let agent = net_switch(&agents, |first, last| match (&t.messages[first], &t.messages[last]) {
-        (
-            Message::Notice(opencode_kit::model::Notice { kind: NoticeKind::Agent { previous: Some(p), .. }, .. }),
-            Message::Notice(opencode_kit::model::Notice { kind: NoticeKind::Agent { agent: a, .. }, .. }),
-        ) => p == a,
-        _ => false,
+    let agent = net_switch(&agents, |first, last| {
+        match (&t.messages[first], &t.messages[last]) {
+            (
+                Message::Notice(opencode_kit::model::Notice {
+                    kind:
+                        NoticeKind::Agent {
+                            previous: Some(p), ..
+                        },
+                    ..
+                }),
+                Message::Notice(opencode_kit::model::Notice {
+                    kind: NoticeKind::Agent { agent: a, .. },
+                    ..
+                }),
+            ) => p == a,
+            _ => false,
+        }
     });
-    let model = net_switch(&models, |first, last| match (&t.messages[first], &t.messages[last]) {
-        (
-            Message::Notice(opencode_kit::model::Notice { kind: NoticeKind::Model { previous: Some(p), .. }, .. }),
-            Message::Notice(opencode_kit::model::Notice { kind: NoticeKind::Model { model: m, .. }, .. }),
-        ) => p.provider == m.provider && p.id == m.id && p.variant == m.variant,
-        _ => false,
+    let model = net_switch(&models, |first, last| {
+        match (&t.messages[first], &t.messages[last]) {
+            (
+                Message::Notice(opencode_kit::model::Notice {
+                    kind:
+                        NoticeKind::Model {
+                            previous: Some(p), ..
+                        },
+                    ..
+                }),
+                Message::Notice(opencode_kit::model::Notice {
+                    kind: NoticeKind::Model { model: m, .. },
+                    ..
+                }),
+            ) => p.provider == m.provider && p.id == m.id && p.variant == m.variant,
+            _ => false,
+        }
     });
-    let location = net_switch(&moves, |first, last| match (&t.messages[first], &t.messages[last]) {
-        (
-            Message::Notice(opencode_kit::model::Notice { kind: NoticeKind::Moved { previous: Some(p), .. }, .. }),
-            Message::Notice(opencode_kit::model::Notice { kind: NoticeKind::Moved { directory: d, .. }, .. }),
-        ) => p == d,
-        _ => false,
+    let location = net_switch(&moves, |first, last| {
+        match (&t.messages[first], &t.messages[last]) {
+            (
+                Message::Notice(opencode_kit::model::Notice {
+                    kind:
+                        NoticeKind::Moved {
+                            previous: Some(p), ..
+                        },
+                    ..
+                }),
+                Message::Notice(opencode_kit::model::Notice {
+                    kind: NoticeKind::Moved { directory: d, .. },
+                    ..
+                }),
+            ) => p == d,
+            _ => false,
+        }
     });
     let make_row = |message: usize, alongside: Option<usize>, from: Option<usize>| -> RowSpec {
         let id = t.messages[message].id();
         RowSpec {
             key: format!("n-{id}"),
-            content: RowContent::Notice { message, alongside, from, run: Run::default(), pt: super::rhythm::NOTICE_PT },
+            content: RowContent::Notice {
+                message,
+                alongside,
+                from,
+                run: Run::default(),
+                pt: super::rhythm::NOTICE_PT,
+            },
             streaming: false,
             under: 0.0,
             divider: None,
@@ -108,11 +151,19 @@ fn flush_switch_run(t: &Transcript, run: &[RowSpec], out: &mut Vec<RowSpec>) {
     let loc_pos = location.map_or(run.len(), |(p, _, _)| p);
     let chose_pos = kinds.first().map_or(run.len(), |&(p, _, _)| p);
     if loc_pos < chose_pos {
-        if let Some(r) = moved { out.push(r); }
-        if let Some(r) = chose { out.push(r); }
+        if let Some(r) = moved {
+            out.push(r);
+        }
+        if let Some(r) = chose {
+            out.push(r);
+        }
     } else {
-        if let Some(r) = chose { out.push(r); }
-        if let Some(r) = moved { out.push(r); }
+        if let Some(r) = chose {
+            out.push(r);
+        }
+        if let Some(r) = moved {
+            out.push(r);
+        }
     }
 }
 
@@ -140,7 +191,10 @@ pub(super) fn stack(t: &Transcript, out: &mut [RowSpec]) {
         let over = if i > 0 { Over::Above } else { Over::Own };
         let run = Run { above, below, over };
         match &mut out[i].content {
-            RowContent::Notice { run: r, .. } | RowContent::Compaction { run: r, .. } | RowContent::CompactionQueued(r) | RowContent::TurnDivider(r) => *r = run,
+            RowContent::Notice { run: r, .. }
+            | RowContent::Compaction { run: r, .. }
+            | RowContent::CompactionQueued(r)
+            | RowContent::TurnDivider(r) => *r = run,
             _ => {}
         }
         if i > 0 {
@@ -153,7 +207,10 @@ pub(super) fn stack(t: &Transcript, out: &mut [RowSpec]) {
 /// meet (`projection`). A projection's rows hold no lane.
 pub(super) fn stack_at(t: &Transcript, out: &mut [RowSpec], at: std::ops::Range<usize>) {
     for i in at {
-        if out.get(i).is_none_or(|r| kind(t, &r.content) != Kind::Divider) {
+        if out
+            .get(i)
+            .is_none_or(|r| kind(t, &r.content) != Kind::Divider)
+        {
             continue;
         }
         let above = match i.checked_sub(1).map(|j| kind(t, &out[j].content)) {
@@ -168,7 +225,10 @@ pub(super) fn stack_at(t: &Transcript, out: &mut [RowSpec], at: std::ops::Range<
         };
         let over = if i > 0 { Over::Above } else { Over::Own };
         match &mut out[i].content {
-            RowContent::Notice { run: r, .. } | RowContent::Compaction { run: r, .. } | RowContent::CompactionQueued(r) | RowContent::TurnDivider(r) => *r = Run { above, below, over },
+            RowContent::Notice { run: r, .. }
+            | RowContent::Compaction { run: r, .. }
+            | RowContent::CompactionQueued(r)
+            | RowContent::TurnDivider(r) => *r = Run { above, below, over },
             _ => {}
         }
         if i > 0 {
@@ -180,7 +240,11 @@ pub(super) fn stack_at(t: &Transcript, out: &mut [RowSpec], at: std::ops::Range<
 /// `row` is the first row with messages still to load above it: a divider takes no room over
 /// its words, since the row that lands above it brings that room (`Over::Waiting`).
 pub(super) fn wait(row: &mut RowContent) {
-    if let RowContent::Notice { run: r, .. } | RowContent::Compaction { run: r, .. } | RowContent::CompactionQueued(r) | RowContent::TurnDivider(r) = row {
+    if let RowContent::Notice { run: r, .. }
+    | RowContent::Compaction { run: r, .. }
+    | RowContent::CompactionQueued(r)
+    | RowContent::TurnDivider(r) = row
+    {
         r.over = Over::Waiting;
     }
 }
@@ -214,11 +278,18 @@ fn kind(t: &Transcript, c: &RowContent) -> Kind {
 
 /// Each divider row's key and what sits beside it, top to bottom.
 pub fn divider_runs<S: TimelineHost>(s: &S, t: &Transcript) -> Vec<(String, Run)> {
-    super::rows(s, t).iter().filter(|r| kind(t, &r.content) == Kind::Divider).map(|r| {
-        let run = match r.content {
-            RowContent::Notice { run, .. } | RowContent::Compaction { run, .. } | RowContent::CompactionQueued(run) | RowContent::TurnDivider(run) => run,
-            _ => unreachable!(),
-        };
-        (r.key.clone(), run)
-    }).collect()
+    super::rows(s, t)
+        .iter()
+        .filter(|r| kind(t, &r.content) == Kind::Divider)
+        .map(|r| {
+            let run = match r.content {
+                RowContent::Notice { run, .. }
+                | RowContent::Compaction { run, .. }
+                | RowContent::CompactionQueued(run)
+                | RowContent::TurnDivider(run) => run,
+                _ => unreachable!(),
+            };
+            (r.key.clone(), run)
+        })
+        .collect()
 }

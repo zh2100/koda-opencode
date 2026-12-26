@@ -17,7 +17,7 @@ mod native {
     use serde_json::{Value, json};
 
     const TOOL_NAME: &str = "koda_generate_image";
-    const TOOL_DESCRIPTION: &str = "Generate one image with the image model selected in Koda Settings > Models. Use this Koda tool for image requests. Do not retry or substitute another model after a failure.";
+    const TOOL_DESCRIPTION: &str = "Generate one new image from text with the image model selected in Koda Settings > Models. Use only when the user has not supplied an existing image. This calls POST /images/generations. Do not retry or substitute another model after a failure.";
 
     pub fn tool() -> McpTool {
         McpTool::new(
@@ -38,17 +38,25 @@ mod native {
     }
 
     pub fn handles(name: &str) -> bool {
-        name == TOOL_NAME
+        matches!(name, TOOL_NAME | "generate_image")
     }
 
     pub fn dispatch(server: Option<Server>, call: McpCall) {
         let Some(server) = server else {
-            call.respond(McpResult::error("Image generation requires the local Koda service."));
+            call.respond(McpResult::error(
+                "Image generation requires the local Koda service.",
+            ));
             return;
         };
-        let prompt = call.arguments["prompt"].as_str().map(str::trim).filter(|value| !value.is_empty()).map(str::to_owned);
+        let prompt = call.arguments["prompt"]
+            .as_str()
+            .map(str::trim)
+            .filter(|value| !value.is_empty())
+            .map(str::to_owned);
         let Some(prompt) = prompt else {
-            call.respond(McpResult::error("Image generation requires a non-empty prompt."));
+            call.respond(McpResult::error(
+                "Image generation requires a non-empty prompt.",
+            ));
             return;
         };
         let started = rune::task::spawn("koda-image-generation", move || {
@@ -76,19 +84,14 @@ mod native {
 
     fn generate(server: &Server, prompt: &str) -> Result<GeneratedImage, String> {
         let (model, api, base_url, key) = resolve_target(server)?;
-        let endpoint = format!("{}/images/generations", base_url.trim_end_matches('/'));
+        let endpoint = generation_endpoint(&base_url);
         let agent: ureq::Agent = net_trust::agent_config_for(&endpoint)
             .timeout_global(Some(Duration::from_secs(600)))
             .http_status_as_error(false)
             .max_redirects(0)
             .build()
             .into();
-        let body = json!({
-            "model": model,
-            "prompt": prompt,
-            "n": 1,
-            "response_format": "b64_json"
-        });
+        let body = generation_body(&model, prompt);
         let request = agent
             .post(&endpoint)
             .header("Authorization", &format!("Bearer {key}"))
@@ -97,65 +100,172 @@ mod native {
             .send(body.to_string().as_bytes())
             .map_err(|error| format!("Image request failed for {api}: {error}"))?;
         let status = response.status().as_u16();
-        let text = response.body_mut().read_to_string().map_err(|error| format!("Image response could not be read: {error}"))?;
-        let value: Value = serde_json::from_str(&text).map_err(|error| format!("Image provider returned invalid JSON: {error}"))?;
+        let text = response
+            .body_mut()
+            .read_to_string()
+            .map_err(|error| format!("Image response could not be read: {error}"))?;
+        let value: Value = serde_json::from_str(&text)
+            .map_err(|error| format!("Image provider returned invalid JSON: {error}"))?;
         if !(200..300).contains(&status) {
-            return Err(format!("Image generation failed for {api} (HTTP {status}). Check the configured provider. No retry was attempted."));
+            let detail = value["error"]["message"]
+                .as_str()
+                .or_else(|| value["message"].as_str())
+                .map(str::trim)
+                .filter(|message| !message.is_empty())
+                .map(|message| format!(" {message}"))
+                .unwrap_or_default();
+            return Err(format!(
+                "Image generation failed for {api} (HTTP {status}). Check the configured provider.{detail} No retry was attempted."
+            ));
         }
         let data = value["data"]
             .as_array()
             .and_then(|items| items.first())
             .and_then(|item| item["b64_json"].as_str())
             .filter(|data| !data.is_empty())
-            .ok_or_else(|| "Image provider returned no base64 image data. No retry was attempted.".to_owned())?;
+            .ok_or_else(|| {
+                "Image provider returned no base64 image data. No retry was attempted.".to_owned()
+            })?;
         let (data, mime) = validate_image(data)?;
         Ok(GeneratedImage { model, data, mime })
     }
 
-    fn resolve_target(server: &Server) -> Result<(String, String, String, String), String> {
+    pub(crate) fn resolve_target(
+        server: &Server,
+    ) -> Result<(String, String, String, String), String> {
         let config = load_config(server)?;
-        let selected = config["image_generation"].as_object().ok_or_else(|| "No image model configured. Choose an independent image model in Settings > Models.".to_owned())?;
-        if !selected.get("enabled").and_then(Value::as_bool).unwrap_or(false) {
+        let selected = config["image_generation"].as_object().ok_or_else(|| {
+            "No image model configured. Choose an independent image model in Settings > Models."
+                .to_owned()
+        })?;
+        if !selected
+            .get("enabled")
+            .and_then(Value::as_bool)
+            .unwrap_or(false)
+        {
             return Err("Image generation is disabled. Enable it in Settings > Models.".to_owned());
         }
-        let reference = selected.get("model").and_then(Value::as_str).unwrap_or_default();
-        let (provider_id, model) = reference.split_once('/').ok_or_else(|| "The configured image model is invalid. Choose it again in Settings > Models.".to_owned())?;
+        let reference = selected
+            .get("model")
+            .and_then(Value::as_str)
+            .unwrap_or_default();
+        let (provider_id, model) = reference.split_once('/').ok_or_else(|| {
+            "The configured image model is invalid. Choose it again in Settings > Models."
+                .to_owned()
+        })?;
         let provider = config.get("provider").and_then(|v| v.get(provider_id)).or_else(|| config.get("providers").and_then(|v| v.get(provider_id))).ok_or_else(|| "The configured image provider is unavailable. Reconnect it in Settings > Providers.".to_owned())?;
-        let base_url = provider["options"]["baseURL"].as_str().or_else(|| provider["settings"]["baseURL"].as_str()).filter(|value| !value.trim().is_empty()).ok_or_else(|| "The configured image provider has no base URL.".to_owned())?.to_owned();
-        let api = selected.get("api").and_then(Value::as_str).filter(|value| !value.trim().is_empty()).unwrap_or_else(|| if model.starts_with("gpt-image") { "openai-images" } else { "openai-images" }).to_owned();
+        let base_url = provider["options"]["baseURL"]
+            .as_str()
+            .or_else(|| provider["settings"]["baseURL"].as_str())
+            .filter(|value| !value.trim().is_empty())
+            .ok_or_else(|| "The configured image provider has no base URL.".to_owned())?
+            .to_owned();
+        let api = selected
+            .get("api")
+            .and_then(Value::as_str)
+            .filter(|value| !value.trim().is_empty())
+            .unwrap_or_else(|| {
+                if model.starts_with("gpt-image") {
+                    "openai-images"
+                } else {
+                    "openai-images"
+                }
+            })
+            .to_owned();
         if api != "openai-images" {
-            return Err(format!("Image API protocol {api} is not supported by the Koda desktop fallback."));
+            return Err(format!(
+                "Image API protocol {api} is not supported by the Koda desktop fallback."
+            ));
         }
-        let credentials = server.get("/api/credential").map_err(|error| format!("Unable to read the image provider credential: {error}"))?;
-        let key = credentials["data"].as_array().and_then(|items| items.iter().rev().find(|item| item["integrationID"].as_str() == Some(provider_id) && item["active"].as_bool().unwrap_or(true))).and_then(|item| item["value"]["key"].as_str()).filter(|value| !value.trim().is_empty()).map(str::to_owned).ok_or_else(|| "No API key is saved for the configured image provider.".to_owned())?;
+        let credentials = server
+            .get("/api/credential")
+            .map_err(|error| format!("Unable to read the image provider credential: {error}"))?;
+        let key = credentials["data"]
+            .as_array()
+            .and_then(|items| {
+                items.iter().rev().find(|item| {
+                    item["integrationID"].as_str() == Some(provider_id)
+                        && item["active"].as_bool().unwrap_or(true)
+                })
+            })
+            .and_then(|item| item["value"]["key"].as_str())
+            .filter(|value| !value.trim().is_empty())
+            .map(str::to_owned)
+            .ok_or_else(|| "No API key is saved for the configured image provider.".to_owned())?;
         Ok((model.to_owned(), api, base_url, key))
     }
 
     fn load_config(server: &Server) -> Result<Value, String> {
-        let entries = server.get("/api/config").map_err(|error| format!("Unable to read Koda configuration: {error}"))?;
-        let documents = entries.as_array().ok_or_else(|| "Koda returned an invalid configuration directory.".to_owned())?;
-        let document = documents.iter().find(|entry| entry["type"].as_str() == Some("document")).ok_or_else(|| "Koda returned no global configuration document.".to_owned())?;
-        if let Some(info) = document["info"].as_object() {
-            if info.get("image_generation").is_some() && (info.get("provider").is_some() || info.get("providers").is_some()) {
+        let entries = server
+            .get("/api/config")
+            .map_err(|error| format!("Unable to read Koda configuration: {error}"))?;
+        let documents = config_documents(&entries)
+            .ok_or_else(|| "Koda returned an invalid configuration directory.".to_owned())?;
+        for document in documents
+            .iter()
+            .filter(|entry| entry["type"].as_str() == Some("document"))
+        {
+            if let Some(info) = document["info"].as_object()
+                && info.get("image_generation").is_some()
+                && (info.get("provider").is_some() || info.get("providers").is_some())
+            {
                 return Ok(document["info"].clone());
             }
         }
-        let path = document["path"].as_str().ok_or_else(|| "Koda returned no configuration path.".to_owned())?;
-        let text = std::fs::read_to_string(path).map_err(|error| format!("Unable to read Koda configuration: {error}"))?;
-        let mut config = parse_jsonc(&text)?;
-        let sidecar = std::path::Path::new(path).parent().map(|parent| parent.join("koda-image-generation.json"));
-        if let Some(sidecar) = sidecar
-            && let Ok(sidecar_text) = std::fs::read_to_string(sidecar)
-            && let Ok(image) = serde_json::from_str::<Value>(&sidecar_text)
-            && image.is_object()
-        {
-            config["image_generation"] = image;
+
+        let mut paths = Vec::new();
+        if let Some(root) = std::env::var_os("KODA_SERVICE_ROOT") {
+            paths.push(
+                std::path::PathBuf::from(root)
+                    .join("config")
+                    .join("opencode.jsonc"),
+            );
         }
-        Ok(config)
+        if let Some(data) = crate::dirs::data() {
+            paths.push(data.join("service").join("config").join("opencode.jsonc"));
+        }
+        paths.extend(
+            documents
+                .iter()
+                .filter(|entry| entry["type"].as_str() == Some("document"))
+                .filter_map(|entry| entry["path"].as_str().map(std::path::PathBuf::from)),
+        );
+
+        for path in paths {
+            let Ok(text) = std::fs::read_to_string(&path) else {
+                continue;
+            };
+            let mut config = parse_jsonc(&text)?;
+            let sidecar = path
+                .parent()
+                .map(|parent| parent.join("koda-image-generation.json"));
+            if let Some(sidecar) = sidecar
+                && let Ok(sidecar_text) = std::fs::read_to_string(sidecar)
+                && let Ok(image) = serde_json::from_str::<Value>(&sidecar_text)
+                && image.is_object()
+            {
+                config["image_generation"] = image;
+            }
+            if config.get("image_generation").is_some()
+                && (config.get("provider").is_some() || config.get("providers").is_some())
+            {
+                return Ok(config);
+            }
+        }
+        Err("Koda returned no readable image configuration.".to_owned())
     }
 
-    fn validate_image(data: &str) -> Result<(String, String), String> {
-        let bytes = base64::engine::general_purpose::STANDARD.decode(data).map_err(|_| "Image provider returned invalid base64 image data.".to_owned())?;
+    fn config_documents(value: &Value) -> Option<&Vec<Value>> {
+        value
+            .as_array()
+            .or_else(|| value.get("value").and_then(Value::as_array))
+            .or_else(|| value.get("data").and_then(Value::as_array))
+    }
+
+    pub(crate) fn validate_image(data: &str) -> Result<(String, String), String> {
+        let bytes = base64::engine::general_purpose::STANDARD
+            .decode(data)
+            .map_err(|_| "Image provider returned invalid base64 image data.".to_owned())?;
         let mime = if bytes.starts_with(&[137, 80, 78, 71, 13, 10, 26, 10]) {
             "image/png"
         } else if bytes.starts_with(&[255, 216, 255]) {
@@ -166,6 +276,19 @@ mod native {
             return Err("Image provider returned an unsupported image format.".to_owned());
         };
         Ok((data.to_owned(), mime.to_owned()))
+    }
+
+    fn generation_endpoint(base_url: &str) -> String {
+        format!("{}/images/generations", base_url.trim_end_matches('/'))
+    }
+
+    fn generation_body(model: &str, prompt: &str) -> Value {
+        json!({
+            "model": model,
+            "prompt": prompt,
+            "n": 1,
+            "response_format": "b64_json"
+        })
     }
 
     fn parse_jsonc(text: &str) -> Result<Value, String> {
@@ -179,16 +302,43 @@ mod native {
         while i < chars.len() {
             let c = chars[i];
             if line {
-                if c == '\n' { line = false; out.push(c); } else { out.push(' '); }
+                if c == '\n' {
+                    line = false;
+                    out.push(c);
+                } else {
+                    out.push(' ');
+                }
             } else if block {
-                if c == '*' && chars.get(i + 1) == Some(&'/') { block = false; out.push_str("  "); i += 1; } else { out.push(if c == '\n' { '\n' } else { ' ' }); }
+                if c == '*' && chars.get(i + 1) == Some(&'/') {
+                    block = false;
+                    out.push_str("  ");
+                    i += 1;
+                } else {
+                    out.push(if c == '\n' { '\n' } else { ' ' });
+                }
             } else if string {
                 out.push(c);
-                if escaped { escaped = false; } else if c == '\\' { escaped = true; } else if c == '"' { string = false; }
-            } else if c == '"' { string = true; out.push(c); }
-            else if c == '/' && chars.get(i + 1) == Some(&'/') { line = true; out.push_str("  "); i += 1; }
-            else if c == '/' && chars.get(i + 1) == Some(&'*') { block = true; out.push_str("  "); i += 1; }
-            else { out.push(c); }
+                if escaped {
+                    escaped = false;
+                } else if c == '\\' {
+                    escaped = true;
+                } else if c == '"' {
+                    string = false;
+                }
+            } else if c == '"' {
+                string = true;
+                out.push(c);
+            } else if c == '/' && chars.get(i + 1) == Some(&'/') {
+                line = true;
+                out.push_str("  ");
+                i += 1;
+            } else if c == '/' && chars.get(i + 1) == Some(&'*') {
+                block = true;
+                out.push_str("  ");
+                i += 1;
+            } else {
+                out.push(c);
+            }
             i += 1;
         }
         let mut compact = String::with_capacity(out.len());
@@ -196,20 +346,53 @@ mod native {
         let mut string = false;
         let mut escaped = false;
         for (i, c) in chars.iter().enumerate() {
-            if string { compact.push(*c); if escaped { escaped = false; } else if *c == '\\' { escaped = true; } else if *c == '"' { string = false; } continue; }
-            if *c == '"' { string = true; compact.push(*c); continue; }
-            if *c == ',' && chars[i + 1..].iter().find(|next| !next.is_whitespace()).is_some_and(|next| *next == '}' || *next == ']') { continue; }
+            if string {
+                compact.push(*c);
+                if escaped {
+                    escaped = false;
+                } else if *c == '\\' {
+                    escaped = true;
+                } else if *c == '"' {
+                    string = false;
+                }
+                continue;
+            }
+            if *c == '"' {
+                string = true;
+                compact.push(*c);
+                continue;
+            }
+            if *c == ','
+                && chars[i + 1..]
+                    .iter()
+                    .find(|next| !next.is_whitespace())
+                    .is_some_and(|next| *next == '}' || *next == ']')
+            {
+                continue;
+            }
             compact.push(*c);
         }
-        serde_json::from_str(&compact).map_err(|error| format!("Koda configuration is invalid: {error}"))
+        serde_json::from_str(&compact)
+            .map_err(|error| format!("Koda configuration is invalid: {error}"))
     }
+
 }
 
 #[cfg(not(target_arch = "wasm32"))]
 pub use native::{dispatch, handles, tool};
+#[cfg(not(target_arch = "wasm32"))]
+pub(crate) use native::{resolve_target, validate_image};
 
 #[cfg(target_arch = "wasm32")]
-pub fn handles(_: &str) -> bool { false }
+pub fn handles(_: &str) -> bool {
+    false
+}
 
 #[cfg(target_arch = "wasm32")]
-pub fn tool() -> opencode_kit::client_mcp::McpTool { opencode_kit::client_mcp::McpTool::new("generate_image", "", serde_json::json!({"type":"object"})) }
+pub fn tool() -> opencode_kit::client_mcp::McpTool {
+    opencode_kit::client_mcp::McpTool::new(
+        "generate_image",
+        "",
+        serde_json::json!({"type":"object"}),
+    )
+}

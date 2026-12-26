@@ -16,7 +16,14 @@ pub fn heading_row<S: TimelineHost>(s: &S, p: &Pal, key: &str, heading: &str) ->
 
 /// Like [`heading_row`], with a leading gap (`lead`) that opens/closes with the cell and an
 /// optional stagger delay when entering alongside `Working -> Thinking`.
-pub fn heading_row_with<S: TimelineHost>(s: &S, p: &Pal, key: &str, heading: &str, lead: f32, delay: f32) -> El {
+pub fn heading_row_with<S: TimelineHost>(
+    s: &S,
+    p: &Pal,
+    key: &str,
+    heading: &str,
+    lead: f32,
+    delay: f32,
+) -> El {
     Drum::new(format!("heading/{key}"), heading, UI, p.muted)
         .lead(lead)
         .delay(delay)
@@ -126,13 +133,17 @@ fn parse_atx_heading(line: &str) -> Option<&str> {
 
 fn parse_strong_heading(line: &str) -> Option<&str> {
     let trimmed = line.trim();
-    if let Some(inner) = trimmed.strip_prefix("**").and_then(|s| s.strip_suffix("**"))
+    if let Some(inner) = trimmed
+        .strip_prefix("**")
+        .and_then(|s| s.strip_suffix("**"))
         && !inner.is_empty()
         && !inner.contains("**")
     {
         return Some(inner);
     }
-    if let Some(inner) = trimmed.strip_prefix("__").and_then(|s| s.strip_suffix("__"))
+    if let Some(inner) = trimmed
+        .strip_prefix("__")
+        .and_then(|s| s.strip_suffix("__"))
         && !inner.is_empty()
         && !inner.contains("__")
     {
@@ -143,7 +154,8 @@ fn parse_strong_heading(line: &str) -> Option<&str> {
 
 fn is_setext_underline(line: &str) -> bool {
     let trimmed = line.trim_end();
-    !trimmed.is_empty() && (trimmed.bytes().all(|b| b == b'=') || trimmed.bytes().all(|b| b == b'-'))
+    !trimmed.is_empty()
+        && (trimmed.bytes().all(|b| b == b'=') || trimmed.bytes().all(|b| b == b'-'))
 }
 
 fn last_html_heading(src: &str) -> Option<(usize, String)> {
@@ -156,7 +168,9 @@ fn last_html_heading(src: &str) -> Option<(usize, String)> {
             && (b'1'..=b'6').contains(&bytes[i + 2])
             && !bytes.get(i + 3).is_some_and(u8::is_ascii_alphanumeric)
         {
-            let Some(open_end_rel) = src[i + 3..].find('>') else { break };
+            let Some(open_end_rel) = src[i + 3..].find('>') else {
+                break;
+            };
             let inner_start = i + 3 + open_end_rel + 1;
             if let Some((inner_end, after_close)) = find_closing_h_tag(src, inner_start) {
                 let stripped = strip_html_tags(&src[inner_start..inner_end]);

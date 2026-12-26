@@ -72,7 +72,12 @@ pub fn normalized_tool_name(raw: &Value) -> Option<(Cow<'_, str>, ToolStatus)> {
         _ => return None,
     };
     let name = match tool {
-        "Bun" => match obj.get("input").and_then(|v| v.as_object()).and_then(|m| m.get("method")).and_then(Value::as_str) {
+        "Bun" => match obj
+            .get("input")
+            .and_then(|v| v.as_object())
+            .and_then(|m| m.get("method"))
+            .and_then(Value::as_str)
+        {
             Some("file") => Cow::Borrowed("read"),
             Some("write") => Cow::Borrowed("write"),
             Some("Glob" | "glob") => Cow::Borrowed("glob"),
@@ -97,11 +102,15 @@ pub fn collapse_execute_calls(metadata: &Value) -> Vec<CollapsedCall> {
 /// Like [`collapse_execute_calls`], stopping early and returning `None` once more than
 /// `max_distinct` distinct collapsed calls are seen so `> FLATTEN_THRESHOLD` fan-out scripts
 /// never normalize or clone thousands of inner calls that will not flatten.
-fn collapse_execute_calls_capped(metadata: &Value, max_distinct: Option<usize>) -> Option<Vec<CollapsedCall>> {
+fn collapse_execute_calls_capped(
+    metadata: &Value,
+    max_distinct: Option<usize>,
+) -> Option<Vec<CollapsedCall>> {
     let Some(raw) = metadata["toolCalls"].as_array() else {
         return Some(Vec::new());
     };
-    let mut result: Vec<CollapsedCall> = Vec::with_capacity(max_distinct.map_or(raw.len().min(16), |m| m.min(raw.len())));
+    let mut result: Vec<CollapsedCall> =
+        Vec::with_capacity(max_distinct.map_or(raw.len().min(16), |m| m.min(raw.len())));
     for item in raw {
         let Some((tool, status)) = normalized_tool_name(item) else {
             continue;
@@ -123,7 +132,12 @@ fn collapse_execute_calls_capped(metadata: &Value, max_distinct: Option<usize>) 
             return None;
         }
         let input = normalize_execute_input(item, raw_input);
-        result.push(CollapsedCall { tool: tool.into_owned(), status, input, count: 1 });
+        result.push(CollapsedCall {
+            tool: tool.into_owned(),
+            status,
+            input,
+            count: 1,
+        });
     }
     Some(result)
 }
@@ -152,10 +166,19 @@ pub fn flatten_execute_parts(
     if !should_flatten(status, &collapsed) {
         return None;
     }
-    let has_script_files = script_diffs && rules::script_changes("execute", status, metadata).next().is_some();
+    let has_script_files = script_diffs
+        && rules::script_changes("execute", status, metadata)
+            .next()
+            .is_some();
     let error_text = script_runtime_error(status, metadata);
-    let last_call_failed = collapsed.last().is_some_and(|c| c.status == ToolStatus::Error);
-    let images: Vec<Attachment> = files.iter().filter(|f| f.mime.starts_with("image/")).cloned().collect();
+    let last_call_failed = collapsed
+        .last()
+        .is_some_and(|c| c.status == ToolStatus::Error);
+    let images: Vec<Attachment> = files
+        .iter()
+        .filter(|f| f.mime.starts_with("image/"))
+        .cloned()
+        .collect();
     let mut parts: Vec<SyntheticTool> = Vec::with_capacity(collapsed.len() + 1);
     for (index, call) in collapsed.iter().enumerate() {
         // Successful edit/write/patch calls are represented by `metadata.files` diffs.
@@ -176,7 +199,10 @@ pub fn flatten_execute_parts(
     }
     // Attach any image outputs from the execute call onto the last completed flattened part.
     if !images.is_empty()
-        && let Some(target) = parts.iter_mut().rev().find(|p| p.status == ToolStatus::Completed)
+        && let Some(target) = parts
+            .iter_mut()
+            .rev()
+            .find(|p| p.status == ToolStatus::Completed)
     {
         target.files = images;
     }
@@ -214,12 +240,24 @@ pub fn resolve_execute_part(
     call_index: Option<u32>,
     _script_diffs: bool,
 ) -> Option<SyntheticTool> {
-    resolve_shared_part(parent_id, status, metadata, files, call_index, _script_diffs).map(|part| (*part).clone())
+    resolve_shared_part(
+        parent_id,
+        status,
+        metadata,
+        files,
+        call_index,
+        _script_diffs,
+    )
+    .map(|part| (*part).clone())
 }
 
 pub(super) fn resolve_shared_part(
-    parent_id: &str, status: &ToolStatus, metadata: &Value, files: &[Attachment],
-    call_index: Option<u32>, _script_diffs: bool,
+    parent_id: &str,
+    status: &ToolStatus,
+    metadata: &Value,
+    files: &[Attachment],
+    call_index: Option<u32>,
+    _script_diffs: bool,
 ) -> Option<Rc<SyntheticTool>> {
     let target_id = match call_index {
         Some(idx) => format!("{parent_id}:call:{idx}"),
@@ -230,7 +268,8 @@ pub(super) fn resolve_shared_part(
         .or_else(|| {
             shared_execute_parts(parent_id, status, metadata, files, false, false)?
                 .iter()
-                .find(|p| p.id == target_id).cloned()
+                .find(|p| p.id == target_id)
+                .cloned()
         })
 }
 
@@ -246,7 +285,14 @@ pub fn execute_flattened_signature(
     script_diffs: bool,
     execute_block: bool,
 ) -> String {
-    let Some(parts) = shared_execute_parts(parent_id, status, metadata, files, script_diffs, execute_block) else {
+    let Some(parts) = shared_execute_parts(
+        parent_id,
+        status,
+        metadata,
+        files,
+        script_diffs,
+        execute_block,
+    ) else {
         return "script".into();
     };
     let mut sig = String::from("flat:");
@@ -282,11 +328,20 @@ pub fn script_runtime_error(status: &ToolStatus, metadata: &Value) -> Option<Str
         .flatten()
         .or_else(|| opencode_kit::model::tool_output(status, metadata))?;
     let clean = strip_ansi(raw);
-    let trimmed = clean.trim_start().strip_prefix("Error:").unwrap_or(&clean).trim();
+    let trimmed = clean
+        .trim_start()
+        .strip_prefix("Error:")
+        .unwrap_or(&clean)
+        .trim();
     (!trimmed.is_empty()).then(|| trimmed.to_owned())
 }
 
-fn synthetic_tool(parent_id: &str, part_id: String, call: &CollapsedCall, call_error: Option<String>) -> SyntheticTool {
+fn synthetic_tool(
+    parent_id: &str,
+    part_id: String,
+    call: &CollapsedCall,
+    call_error: Option<String>,
+) -> SyntheticTool {
     let mut metadata = match call_error {
         Some(err) => opencode_kit::model::tool_error_metadata(&err),
         None => json!({}),
@@ -325,7 +380,10 @@ fn input_matches_normalized(raw: &Value, raw_input: Option<&Value>, prev_input: 
         "Bun" => match in_obj.get("method").and_then(Value::as_str) {
             Some("file" | "write") => picked_eq(in_obj, prev_obj, &["path"]),
             Some("Glob" | "glob") => {
-                let pat = in_obj.get("pattern").or_else(|| in_obj.get("path")).filter(|v| !v.is_null());
+                let pat = in_obj
+                    .get("pattern")
+                    .or_else(|| in_obj.get("path"))
+                    .filter(|v| !v.is_null());
                 match pat {
                     Some(p) => prev_obj.len() == 1 && prev_obj.get("pattern") == Some(p),
                     None => prev_obj.is_empty(),
@@ -362,7 +420,11 @@ fn normalize_execute_input(raw: &Value, raw_input: Option<&Value>) -> Value {
             Some("file" | "write") => pick_json(input, &["path"]),
             Some("Glob" | "glob") => {
                 let mut m = Map::new();
-                if let Some(pat) = input.get("pattern").or_else(|| input.get("path")).filter(|v| !v.is_null()) {
+                if let Some(pat) = input
+                    .get("pattern")
+                    .or_else(|| input.get("path"))
+                    .filter(|v| !v.is_null())
+                {
                     m.insert("pattern".into(), pat.clone());
                 }
                 Value::Object(m)
@@ -374,8 +436,15 @@ fn normalize_execute_input(raw: &Value, raw_input: Option<&Value>) -> Value {
         return pick_json(input, &["url", "method"]);
     }
     if tool == "agent" {
-        let label = input["label"].as_str().map(str::trim).filter(|s| !s.is_empty()).map(str::to_owned);
-        let prompt = input["prompt"].as_str().map(first_line).filter(|s| !s.is_empty());
+        let label = input["label"]
+            .as_str()
+            .map(str::trim)
+            .filter(|s| !s.is_empty())
+            .map(str::to_owned);
+        let prompt = input["prompt"]
+            .as_str()
+            .map(first_line)
+            .filter(|s| !s.is_empty());
         let mut agent_input = input.clone();
         if let Some(desc) = label.or(prompt)
             && let Some(m) = agent_input.as_object_mut()
@@ -416,24 +485,48 @@ fn pick_json(input: &Value, keys: &[&str]) -> Value {
 /// Computes in-group Output placement for flat `execute` calls under `full_codemode`
 /// (`packages/session-ui/src/timeline/script-output.ts:57-65`, `opencode#67434`): when a script's
 /// file changes follow it directly inside the group, its Output row moves after its last change.
-pub fn script_output_for_steps<'a>(steps: &[super::Step<'a>], flat: bool) -> crate::tools::script::OutputPlacement<'a> {
+pub fn script_output_for_steps<'a>(
+    steps: &[super::Step<'a>],
+    flat: bool,
+) -> crate::tools::script::OutputPlacement<'a> {
     let mut out = crate::tools::script::OutputPlacement::default();
     if !flat {
         return out;
     }
     for (i, st) in steps.iter().enumerate() {
-        let super::Step::Tool { id, name: "execute", status, input, metadata, .. } = st else { continue };
+        let super::Step::Tool {
+            id,
+            name: "execute",
+            status,
+            input,
+            metadata,
+            ..
+        } = st
+        else {
+            continue;
+        };
         let mut last: Option<(&str, &str, usize)> = None;
         for next in &steps[i + 1..] {
             match next {
-                super::Step::Change { msg, script, index, .. } if *script == *id => last = Some((*msg, *script, *index)),
+                super::Step::Change {
+                    msg, script, index, ..
+                } if *script == *id => last = Some((*msg, *script, *index)),
                 _ => break,
             }
         }
         if let Some((msg, script, index)) = last {
-            let call = crate::tools::Call { id, name: "execute", status, input, metadata };
+            let call = crate::tools::Call {
+                id,
+                name: "execute",
+                status,
+                input,
+                metadata,
+            };
             out.after_changes.insert(*id);
-            out.output_after.insert(crate::tools::script::change_id(msg, script, index), (*id, crate::tools::script_output_text(&call)));
+            out.output_after.insert(
+                crate::tools::script::change_id(msg, script, index),
+                (*id, crate::tools::script_output_text(&call)),
+            );
         }
     }
     out
@@ -443,26 +536,64 @@ pub fn script_output_for_steps<'a>(steps: &[super::Step<'a>], flat: bool) -> cra
 /// (`changesAfter`, `packages/session-ui/src/timeline/script-output.ts:75-95`, `opencode#67434`):
 /// only when a standalone `Calls::One` `execute` row is followed directly by a `Calls::Files` row
 /// starting with that script's own changes.
-pub fn script_output_for_blocks<'a>(blocks: &[super::Block<'a>], flat: bool) -> crate::tools::script::OutputPlacement<'a> {
+pub fn script_output_for_blocks<'a>(
+    blocks: &[super::Block<'a>],
+    flat: bool,
+) -> crate::tools::script::OutputPlacement<'a> {
     let mut out = crate::tools::script::OutputPlacement::default();
     if !flat {
         return out;
     }
     for (i, b) in blocks.iter().enumerate() {
-        let super::Block::Calls { kind: super::Calls::One, steps, .. } = b else { continue };
-        let Some(super::Step::Tool { id, name: "execute", status, input, metadata, .. }) = steps.first() else { continue };
-        let Some(super::Block::Calls { kind: super::Calls::Files, steps: next_steps, .. }) = blocks.get(i + 1) else { continue };
+        let super::Block::Calls {
+            kind: super::Calls::One,
+            steps,
+            ..
+        } = b
+        else {
+            continue;
+        };
+        let Some(super::Step::Tool {
+            id,
+            name: "execute",
+            status,
+            input,
+            metadata,
+            ..
+        }) = steps.first()
+        else {
+            continue;
+        };
+        let Some(super::Block::Calls {
+            kind: super::Calls::Files,
+            steps: next_steps,
+            ..
+        }) = blocks.get(i + 1)
+        else {
+            continue;
+        };
         let mut last: Option<(&str, &str, usize)> = None;
         for next in next_steps {
             match next {
-                super::Step::Change { msg, script, index, .. } if *script == *id => last = Some((*msg, *script, *index)),
+                super::Step::Change {
+                    msg, script, index, ..
+                } if *script == *id => last = Some((*msg, *script, *index)),
                 _ => break,
             }
         }
         if let Some((msg, script, index)) = last {
-            let call = crate::tools::Call { id, name: "execute", status, input, metadata };
+            let call = crate::tools::Call {
+                id,
+                name: "execute",
+                status,
+                input,
+                metadata,
+            };
             out.after_changes.insert(*id);
-            out.output_after.insert(crate::tools::script::change_id(msg, script, index), (*id, crate::tools::script_output_text(&call)));
+            out.output_after.insert(
+                crate::tools::script::change_id(msg, script, index),
+                (*id, crate::tools::script_output_text(&call)),
+            );
         }
     }
     out
@@ -473,11 +604,36 @@ pub fn script_output_for_blocks<'a>(blocks: &[super::Block<'a>], flat: bool) -> 
 pub fn script_placement_locs(blocks: &[super::Block<'_>]) -> Vec<(bool, Option<super::Loc>)> {
     let mut out = vec![(false, None); blocks.len()];
     for i in 0..blocks.len() {
-        let super::Block::Calls { kind: super::Calls::One, steps, at, .. } = &blocks[i] else { continue };
-        let Some(super::Step::Tool { id, name: "execute", .. }) = steps.first() else { continue };
-        let Some(exec_loc) = at.first().copied() else { continue };
-        let Some(super::Block::Calls { kind: super::Calls::Files, steps: next_steps, .. }) = blocks.get(i + 1) else { continue };
-        if matches!(next_steps.first(), Some(super::Step::Change { script, .. }) if *script == *id) {
+        let super::Block::Calls {
+            kind: super::Calls::One,
+            steps,
+            at,
+            ..
+        } = &blocks[i]
+        else {
+            continue;
+        };
+        let Some(super::Step::Tool {
+            id,
+            name: "execute",
+            ..
+        }) = steps.first()
+        else {
+            continue;
+        };
+        let Some(exec_loc) = at.first().copied() else {
+            continue;
+        };
+        let Some(super::Block::Calls {
+            kind: super::Calls::Files,
+            steps: next_steps,
+            ..
+        }) = blocks.get(i + 1)
+        else {
+            continue;
+        };
+        if matches!(next_steps.first(), Some(super::Step::Change { script, .. }) if *script == *id)
+        {
             out[i].0 = true;
             out[i + 1].1 = Some(exec_loc);
         }
@@ -492,19 +648,38 @@ pub fn output_after_from_script<'a>(
     steps: &[super::Step<'a>],
 ) -> std::collections::HashMap<String, (&'a str, String)> {
     let mut out = std::collections::HashMap::new();
-    let super::Step::Tool { id, name: "execute", status, input, metadata, .. } = script_step else {
+    let super::Step::Tool {
+        id,
+        name: "execute",
+        status,
+        input,
+        metadata,
+        ..
+    } = script_step
+    else {
         return out;
     };
     let mut last: Option<(&str, &str, usize)> = None;
     for next in steps {
         match next {
-            super::Step::Change { msg, script, index, .. } if *script == *id => last = Some((*msg, *script, *index)),
+            super::Step::Change {
+                msg, script, index, ..
+            } if *script == *id => last = Some((*msg, *script, *index)),
             _ => break,
         }
     }
     if let Some((msg, script, index)) = last {
-        let call = crate::tools::Call { id, name: "execute", status, input, metadata };
-        out.insert(crate::tools::script::change_id(msg, script, index), (*id, crate::tools::script_output_text(&call)));
+        let call = crate::tools::Call {
+            id,
+            name: "execute",
+            status,
+            input,
+            metadata,
+        };
+        out.insert(
+            crate::tools::script::change_id(msg, script, index),
+            (*id, crate::tools::script_output_text(&call)),
+        );
     }
     out
 }

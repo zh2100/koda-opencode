@@ -26,7 +26,9 @@ fn mcp_tools() -> Vec<opencode_kit::client_mcp::McpTool> {
     // credential and image attachment path. A duplicate name would leave the legacy tool in
     // the catalog because the old registration wins during tool materialization.
     catalog.retain(|tool| !crate::workspace::lifecycle::image_generation::handles(&tool.name));
+    catalog.retain(|tool| !crate::workspace::lifecycle::image_edit::handles(&tool.name));
     catalog.push(crate::workspace::lifecycle::image_generation::tool());
+    catalog.push(crate::workspace::lifecycle::image_edit::tool());
     catalog
 }
 
@@ -132,6 +134,14 @@ impl RuneMcpHost for App {
                 Source::Fixture => None,
             };
             crate::workspace::lifecycle::image_generation::dispatch(server, call);
+            return None;
+        }
+        if crate::workspace::lifecycle::image_edit::handles(&call.name) {
+            let server = match &*self.source {
+                Source::Live { server, .. } => Some(server.clone()),
+                Source::Fixture => None,
+            };
+            crate::workspace::lifecycle::image_edit::dispatch(server, call, session_id);
             return None;
         }
         crate::plugin_host::mcp_call(self, session_id, call, tx)

@@ -12,6 +12,7 @@ use crate::TimelineHost;
 pub const COPY: &str = "image-copy";
 pub const SAVE: &str = "image-save";
 pub const OPEN: &str = "image-open";
+pub const EDIT: &str = "image-edit";
 
 /// What a right-click landed on: message `message` in `session`, an image, or an image in a
 /// message (`image` and `message` both set).
@@ -23,7 +24,7 @@ pub struct MenuAt {
 }
 
 /// The image items, in order, as `(id, title)`.
-pub fn items() -> [(&'static str, &'static str); 3] {
+pub fn items() -> [(&'static str, &'static str); 4] {
     let open = if cfg!(target_arch = "wasm32") {
         opencode_i18n::t!("rune.image.open")
     } else if cfg!(target_os = "macos") {
@@ -33,7 +34,7 @@ pub fn items() -> [(&'static str, &'static str); 3] {
     } else {
         opencode_i18n::t!("rune.image.revealFolder")
     };
-    [(COPY, opencode_i18n::t!("rune.image.copy")), (SAVE, opencode_i18n::t!("rune.image.save")), (OPEN, open)]
+    [(EDIT, "Edit Image"), (COPY, opencode_i18n::t!("rune.image.copy")), (SAVE, opencode_i18n::t!("rune.image.save")), (OPEN, open)]
 }
 
 /// `e` opens the timeline's menu for `at` on a right-click, in the open session unless `at`

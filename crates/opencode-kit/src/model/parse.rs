@@ -166,6 +166,9 @@ pub fn parse_message(m: &Value) -> Option<Message> {
 /// the rest after them; everything after them before opencode#66247). False when it is the
 /// typed text, which the message's mention offsets don't index.
 fn quoted_text(id: &str, text: String, metadata: &Value) -> (String, bool) {
+    if metadata["kodaAttachmentManifest"].is_array() && metadata["displayText"].is_null() {
+        return (strip_attachment_manifest(&text), true);
+    }
     let Some((display, comments)) = crate::quote::parse_metadata(metadata) else { return (text, true) };
     let refs = crate::mention::path_attachments(metadata).unwrap_or_default();
     if comments.is_empty() && refs.is_empty() {
@@ -178,6 +181,11 @@ fn quoted_text(id: &str, text: String, metadata: &Value) -> (String, bool) {
         Some(typed) => (typed, true),
         None => (display, false),
     }
+}
+
+fn strip_attachment_manifest(text: &str) -> String {
+    text.split_once("\n\n[Koda attachment manifest]")
+        .map_or_else(|| text.to_owned(), |(visible, _)| visible.to_owned())
 }
 
 /// Messages in chronological order from one `desc` page.

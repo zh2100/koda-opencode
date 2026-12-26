@@ -28,6 +28,7 @@ use opencode_kit::client::Server;
 use opencode_kit::servers::HttpBase;
 use opencode_servers::sidecar::{self as machine, ConnectMode, Effect, Event, ReplyId};
 use rune::machine::Attempt;
+use serde_json::Value;
 
 struct Inner {
     state: machine::State,
@@ -338,6 +339,10 @@ fn probe_initial() -> Option<HttpBase> {
     let required = if reuse || isolated { None } else { cli::bundled_probe_version() };
     for file in registration_candidates(reuse, isolated, None)? {
         let Some(endpoint) = service::discover(&file, required.as_deref()) else { continue };
+        if !legacy_image_generation_disabled(&endpoint) {
+            eprintln!("koda: replacing a background service that still exposes generate_image");
+            continue;
+        }
         let Some(password) = endpoint.password.filter(|p| !p.is_empty()) else { continue };
         let Some(origin) = service::normalize_origin(&endpoint.url) else { continue };
         return Some(HttpBase { url: origin, password: Some(password) });
@@ -426,6 +431,15 @@ fn ensure_service(mode: ConnectMode, disposed: &AtomicBool) -> Result<HttpBase, 
         resolved.version.as_deref().and_then(|v| cli::service_version(isolated, mode, v))
     };
 
+    for candidate in registration_candidates(reuse, isolated, Some(&env)).into_iter().flatten() {
+        if let Some(endpoint) = service::discover(&candidate, None)
+            && !legacy_image_generation_disabled(&endpoint)
+        {
+            eprintln!("koda: stopping a background service that still exposes generate_image");
+            service::stop(&candidate, service::PtyMode::Clear, service::DEFAULT_TIMING)?;
+        }
+    }
+
     let mut command = resolved.command.clone();
     command.push("serve".into());
     command.push("--service".into());
@@ -485,4 +499,27 @@ fn ensure_service(mode: ConnectMode, disposed: &AtomicBool) -> Result<HttpBase, 
     }
 
     Ok(HttpBase { url: origin, password: Some(password) })
+}
+
+/// Returns whether the running service has the legacy image tool disabled. The bundled CLI loads
+/// `OPENCODE_CONFIG_CONTENT` as a high-precedence config source, so a false value in the final
+/// `/api/config` document is the observable contract we need before reusing a process.
+fn legacy_image_generation_disabled(endpoint: &service::Endpoint) -> bool {
+    let mut server = Server::anonymous(&endpoint.url);
+    if let Some(password) = endpoint.password.as_deref() {
+        server = server.with_password(password);
+    }
+    let Ok(config) = server.get("/api/config") else { return false };
+    let Some(documents) = config
+        .as_array()
+        .or_else(|| config.get("value").and_then(Value::as_array))
+        .or_else(|| config.get("data").and_then(Value::as_array))
+    else {
+        return false;
+    };
+    documents
+        .iter()
+        .filter_map(|entry| entry["info"]["experimental"]["image_generate"].as_bool())
+        .next_back()
+        == Some(false)
 }

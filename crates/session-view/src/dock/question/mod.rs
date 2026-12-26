@@ -33,7 +33,11 @@ pub fn classic<S: DockHost>(s: &S) -> bool {
 
 /// The question's face, Classic or composer-integrated (`opencode#66825`).
 pub fn face<S: DockHost>(s: &S, p: &crate::palette::Pal) -> Option<Vec<rune::El>> {
-    if classic(s) { classic::face(s, p) } else { composer::face(s, p) }
+    if classic(s) {
+        classic::face(s, p)
+    } else {
+        composer::face(s, p)
+    }
 }
 
 /// Where the dock is for the form it shows: the question, the highlighted answer, and the
@@ -71,13 +75,16 @@ impl Dock {
         self.picks.retain(|k, _| !k.starts_with(&prefix));
         self.typed.retain(|k, _| !k.starts_with(&prefix));
         self.custom.retain(|k| !k.starts_with(&prefix));
-        if matches!(&self.permission, super::permission::QueueState::Showing { request_id, .. } if request_id == form) {
+        if matches!(&self.permission, super::permission::QueueState::Showing { request_id, .. } if request_id == form)
+        {
             super::permission::step(&mut self.permission, super::permission::QueueEvent::Clear);
         }
     }
 
     pub fn typed_mut(&mut self, form: &str, key: &str) -> &mut TextEdit {
-        self.typed.entry(format!("{form}/{key}")).or_insert_with(|| TextEdit::new(""))
+        self.typed
+            .entry(format!("{form}/{key}"))
+            .or_insert_with(|| TextEdit::new(""))
     }
 
     /// Form `id`'s answer to send, or None while a required field is empty.
@@ -85,7 +92,12 @@ impl Dock {
         let mut answer = serde_json::Map::new();
         for f in fields {
             let k = format!("{id}/{}", f.key);
-            let typed = self.typed.get(&k).filter(|_| self.custom_on(&k)).map(|t| t.text.trim().to_owned()).filter(|t| !t.is_empty());
+            let typed = self
+                .typed
+                .get(&k)
+                .filter(|_| self.custom_on(&k))
+                .map(|t| t.text.trim().to_owned())
+                .filter(|t| !t.is_empty());
             let picks = self.picks.get(&k).cloned().unwrap_or_default();
             let v = match f.kind {
                 FieldKind::Multi => {
@@ -135,15 +147,26 @@ pub(super) fn focus_in_options(focused: Option<&str>) -> bool {
 /// options (or a typed answer is active in composer mode), the options listbox in composer mode,
 /// or the first option in Classic mode.
 pub fn initial_focus<S: DockHost>(s: &S) -> String {
-    let Some(f) = asking(s) else { return "q-opt-0".to_owned() };
+    let Some(f) = asking(s) else {
+        return "q-opt-0".to_owned();
+    };
     let (tab, _) = place(s, &f);
     let n = rows(&f.fields[tab]).len();
     if classic(s) {
-        if n > 0 { "q-opt-0".to_owned() } else { "q-input".to_owned() }
+        if n > 0 {
+            "q-opt-0".to_owned()
+        } else {
+            "q-input".to_owned()
+        }
     } else {
         let k = f.key(tab);
-        let has_typed = s.dock().custom_on(&k) && s.dock().typed.get(&k).is_some_and(|t| !t.text.is_empty());
-        if n == 0 || has_typed { "q-input".to_owned() } else { format!("q-options-{tab}") }
+        let has_typed =
+            s.dock().custom_on(&k) && s.dock().typed.get(&k).is_some_and(|t| !t.text.is_empty());
+        if n == 0 || has_typed {
+            "q-input".to_owned()
+        } else {
+            format!("q-options-{tab}")
+        }
     }
 }
 
@@ -151,7 +174,10 @@ pub fn initial_focus<S: DockHost>(s: &S) -> String {
 pub(super) fn focused_option(focused: Option<&str>, n: usize, has_custom: bool) -> Option<usize> {
     match focused {
         Some("q-custom" | "q-custom-mark") if has_custom => Some(n),
-        Some(k) => k.strip_prefix("q-opt-").and_then(|s| s.parse::<usize>().ok()).filter(|&i| i < n),
+        Some(k) => k
+            .strip_prefix("q-opt-")
+            .and_then(|s| s.parse::<usize>().ok())
+            .filter(|&i| i < n),
         None => None,
     }
 }
@@ -193,7 +219,11 @@ pub fn enter(ev: &KeyEvent, submit: SubmitKey) -> Option<Enter> {
     if submit == SubmitKey::ModEnter {
         return Some(Enter::Select);
     }
-    Some(if m.shift { Enter::Select } else { Enter::Submit })
+    Some(if m.shift {
+        Enter::Select
+    } else {
+        Enter::Submit
+    })
 }
 
 /// How the Next and Submit buttons show the submit key (`questionSubmitShortcuts`,
@@ -202,16 +232,43 @@ pub(super) fn submit_keys(submit: SubmitKey) -> Vec<String> {
     match submit {
         SubmitKey::Enter => vec!["⏎".to_owned()],
         SubmitKey::ModEnter if cfg!(target_os = "macos") => vec!["⌘".to_owned(), "⏎".to_owned()],
-        SubmitKey::ModEnter => vec![opencode_i18n::t!("common.key.ctrl").to_owned(), "⏎".to_owned()],
+        SubmitKey::ModEnter => vec![
+            opencode_i18n::t!("common.key.ctrl").to_owned(),
+            "⏎".to_owned(),
+        ],
     }
 }
 
 /// One answer's value, label and description. A yes/no question's answers are Yes and No.
 pub fn rows(f: &Field) -> Vec<(String, String, String)> {
     if f.kind == FieldKind::Boolean {
-        return vec![("true".into(), opencode_i18n::t!("provider.connect.form.yes").into(), String::new()), ("false".into(), opencode_i18n::t!("provider.connect.form.no").into(), String::new())];
+        return vec![
+            (
+                "true".into(),
+                opencode_i18n::t!("provider.connect.form.yes").into(),
+                String::new(),
+            ),
+            (
+                "false".into(),
+                opencode_i18n::t!("provider.connect.form.no").into(),
+                String::new(),
+            ),
+        ];
     }
-    f.options.iter().map(|o| (o.value.clone(), if o.label.is_empty() { o.value.clone() } else { o.label.clone() }, o.description.clone())).collect()
+    f.options
+        .iter()
+        .map(|o| {
+            (
+                o.value.clone(),
+                if o.label.is_empty() {
+                    o.value.clone()
+                } else {
+                    o.label.clone()
+                },
+                o.description.clone(),
+            )
+        })
+        .collect()
 }
 
 pub fn has_custom(f: &Field) -> bool {
@@ -235,7 +292,8 @@ pub(super) fn problem<S: DockHost>(s: &S, f: &Form, tab: usize) -> Option<Proble
     let k = f.key(tab);
     let d = s.dock();
     let picks_len = d.picks.get(&k).map_or(0, Vec::len);
-    let custom_len = usize::from(d.custom_on(&k) && d.typed.get(&k).is_some_and(|t| !t.text.trim().is_empty()));
+    let custom_len =
+        usize::from(d.custom_on(&k) && d.typed.get(&k).is_some_and(|t| !t.text.trim().is_empty()));
     let count = picks_len + custom_len;
     if count == 0 {
         if !field.required {
@@ -297,7 +355,11 @@ pub fn id<S: DockHost>(s: &S) -> Option<String> {
 /// The question and highlighted answer for `form`, as the dock left them or fresh.
 fn place<S: DockHost>(s: &S, f: &Form) -> (usize, usize) {
     let d = s.dock();
-    if d.form == f.id { (d.tab.min(f.fields.len() - 1), d.focus) } else { (0, pick_focus(s, f, 0)) }
+    if d.form == f.id {
+        (d.tab.min(f.fields.len() - 1), d.focus)
+    } else {
+        (0, pick_focus(s, f, 0))
+    }
 }
 
 fn dock<'a, S: DockHost>(s: &'a mut S, f: &Form) -> &'a mut Dock {
@@ -318,7 +380,9 @@ fn pick_focus<S: DockHost>(s: &S, f: &Form, tab: usize) -> usize {
         return list.len();
     }
     let picks = s.dock().picks.get(&k);
-    list.iter().position(|(v, ..)| picks.is_some_and(|p| p.contains(v))).unwrap_or(0)
+    list.iter()
+        .position(|(v, ..)| picks.is_some_and(|p| p.contains(v)))
+        .unwrap_or(0)
 }
 
 /// Whether the form's reply is on its way or taken (`isQuestionBusy`): the dock takes no answers.
@@ -401,7 +465,8 @@ pub fn leave_field<S: DockHost>(s: &mut S) {
 fn answered<S: DockHost>(s: &S, f: &Form, tab: usize) -> bool {
     let k = f.key(tab);
     let d = s.dock();
-    d.picks.get(&k).is_some_and(|p| !p.is_empty()) || (d.custom_on(&k) && d.typed.get(&k).is_some_and(|t| !t.text.trim().is_empty()))
+    d.picks.get(&k).is_some_and(|p| !p.is_empty())
+        || (d.custom_on(&k) && d.typed.get(&k).is_some_and(|t| !t.text.trim().is_empty()))
 }
 
 /// Commits any active IME composition in `tab`'s custom-answer field, marking `custom` active
@@ -410,7 +475,11 @@ fn answered<S: DockHost>(s: &S, f: &Form, tab: usize) -> bool {
 /// footer, so clicking `->` / `↑` runs before Rune's blur-time composition commit).
 fn commit_typing<S: DockHost>(s: &mut S, f: &Form, tab: usize) {
     let k = f.key(tab);
-    let committed = s.dock_mut().typed.get_mut(&k).is_some_and(|t| t.finish_composition() && !t.text.is_empty());
+    let committed = s
+        .dock_mut()
+        .typed
+        .get_mut(&k)
+        .is_some_and(|t| t.finish_composition() && !t.text.is_empty());
     if committed {
         let d = dock(s, f);
         d.custom.insert(k.clone());
@@ -442,7 +511,9 @@ fn select<S: DockHost>(s: &mut S, f: &Form, tab: usize, i: usize) {
     if busy(s, f) {
         return;
     }
-    let Some((value, ..)) = rows(&f.fields[tab]).into_iter().nth(i) else { return };
+    let Some((value, ..)) = rows(&f.fields[tab]).into_iter().nth(i) else {
+        return;
+    };
     let k = f.key(tab);
     let clear_typed = !classic(s) && !f.multi(tab);
     if f.multi(tab) {
@@ -547,8 +618,11 @@ fn next<S: DockHost>(s: &mut S, f: &Form, tx: &mut Tx) {
         // Unanswered questions that may be skipped are left out, as Desktop does; a required one is
         // where the reply goes next instead.
         if s.dock().answer(&f.id, &f.fields).is_none() {
-            let gap = (0..f.fields.len()).find(|&t| !answered(s, f, t) && (f.fields[t].required || f.fields.len() == 1));
-            if let Some(t) = gap && t != tab {
+            let gap = (0..f.fields.len())
+                .find(|&t| !answered(s, f, t) && (f.fields[t].required || f.fields.len() == 1));
+            if let Some(t) = gap
+                && t != tab
+            {
                 stop_typing(s, f, tab);
                 jump(s, f, t, tx);
             }
@@ -586,7 +660,10 @@ pub fn key<S: DockHost>(s: &mut S, ev: &KeyEvent, tx: &mut Tx) -> bool {
 pub(super) fn insert_typed_newline<S: DockHost>(s: &mut S, f: &Form, tab: usize) {
     let k = f.key(tab);
     let d = dock(s, f);
-    d.typed.entry(k.clone()).or_insert_with(|| TextEdit::new("")).insert("\n");
+    d.typed
+        .entry(k.clone())
+        .or_insert_with(|| TextEdit::new(""))
+        .insert("\n");
     d.custom.insert(k.clone());
     d.active_option = None;
     if !f.multi(tab) {
@@ -605,7 +682,11 @@ pub fn reveal_focus<S: DockHost>(s: &S, tx: &mut Tx) {
     if focus == 0 {
         tx.scroll_into_view_in(scope.clone(), format!("q-details-{tab}"));
     }
-    let key = if focus >= rows(field).len() && has_custom(field) { "q-custom".to_owned() } else { format!("q-opt-{focus}") };
+    let key = if focus >= rows(field).len() && has_custom(field) {
+        "q-custom".to_owned()
+    } else {
+        format!("q-opt-{focus}")
+    };
     tx.focus(key.clone(), true);
     tx.scroll_into_view_in(scope, key);
 }

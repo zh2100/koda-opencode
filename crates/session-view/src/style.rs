@@ -21,7 +21,10 @@ const THOUGHT: TextStyle = TextStyle::new(13.0, 440.0).lh(20.0);
 
 fn thought_font() -> TextStyle {
     if opencode_ui::readability::active() {
-        TextStyle::new(13.5, 430.0).lh(21.5).tracking(0.05).features("'cv05' 1")
+        TextStyle::new(13.5, 430.0)
+            .lh(21.5)
+            .tracking(0.05)
+            .features("'cv05' 1")
     } else {
         THOUGHT
     }
@@ -53,7 +56,16 @@ pub struct ThoughtPart<'a> {
 /// `secs` what they took together, and opening shows each in turn, a paragraph (12) apart
 /// (`timeline-next.css:40-45`, `reasoning-part-run`). `thinking`: the row reads Thinking.
 #[allow(clippy::too_many_arguments)]
-pub fn reasoning<S: TimelineHost>(s: &S, p: &Pal, key: &str, parts: &[ThoughtPart], secs: Option<i64>, thinking: bool, open: bool, fade: f32) -> El {
+pub fn reasoning<S: TimelineHost>(
+    s: &S,
+    p: &Pal,
+    key: &str,
+    parts: &[ThoughtPart],
+    secs: Option<i64>,
+    thinking: bool,
+    open: bool,
+    fade: f32,
+) -> El {
     reasoning_at(s, p, key, parts, secs, thinking, open, fade, sticky_top())
 }
 
@@ -97,41 +109,94 @@ pub(crate) fn thought_height_hint(parts: &[ThoughtPart]) -> f32 {
 /// Like [`reasoning`], pinning an open header `sticky` points below the scroll viewport's top
 /// (`opencode#65246`, matching open tool groups in `turns::group` and `compaction::quiet_view`).
 #[allow(clippy::too_many_arguments)]
-pub fn reasoning_at<S: TimelineHost>(s: &S, p: &Pal, key: &str, parts: &[ThoughtPart], secs: Option<i64>, thinking: bool, open: bool, fade: f32, sticky: f32) -> El {
+pub fn reasoning_at<S: TimelineHost>(
+    s: &S,
+    p: &Pal,
+    key: &str,
+    parts: &[ThoughtPart],
+    secs: Option<i64>,
+    thinking: bool,
+    open: bool,
+    fade: f32,
+    sticky: f32,
+) -> El {
     reasoning_in_row(s, p, key, None, parts, secs, thinking, open, fade, sticky)
 }
 
 /// Like [`reasoning_at`], naming the owning timeline row (`row_key`) when it is not the default
 /// standalone `th-{msg}-{index}` (for example a thought-only `c-*` group or a nested `r-*` step).
 #[allow(clippy::too_many_arguments)]
-pub(crate) fn reasoning_in_row<S: TimelineHost>(s: &S, p: &Pal, key: &str, row_key: Option<&str>, parts: &[ThoughtPart], secs: Option<i64>, thinking: bool, open: bool, fade: f32, sticky: f32) -> El {
+pub(crate) fn reasoning_in_row<S: TimelineHost>(
+    s: &S,
+    p: &Pal,
+    key: &str,
+    row_key: Option<&str>,
+    parts: &[ThoughtPart],
+    secs: Option<i64>,
+    thinking: bool,
+    open: bool,
+    fade: f32,
+    sticky: f32,
+) -> El {
     let streaming = thinking;
     // What it shows untouched: Timeline detail's Thinking setting while the model writes one.
-    let default_open = thinking && s.timeline_detail().expanded(crate::detail::Category::Thinking);
+    let default_open = thinking
+        && s.timeline_detail()
+            .expanded(crate::detail::Category::Thinking);
     // Shutting, the thought stays mounted under the row's clip while its height folds away;
     // `open` stays as the press sees it, so a press mid-fold springs it back (never a snap).
     let closing = crate::disclosure::is_shutting(s, key);
     // `hideDetails={props.parts.every((part) => !part.text.trim())}` (`thought.tsx:50`).
     let has_details = parts.iter().any(|part| !part.body.trim().is_empty());
-    let title = if streaming { crate::working::shimmer(s, p, opencode_i18n::t!("ui.sessionTurn.status.thinking"), UI) } else { text(opencode_i18n::t!("ui.message.thought")).font(UI).color(p.muted) };
+    let title = if streaming {
+        crate::working::shimmer(
+            s,
+            p,
+            opencode_i18n::t!("ui.sessionTurn.status.thinking"),
+            UI,
+        )
+    } else {
+        text(opencode_i18n::t!("ui.message.thought"))
+            .font(UI)
+            .color(p.muted)
+    };
     // While streaming, extract the latest completed thought summary heading from the active
     // thoughts (`message-content.tsx:917`, `reasoningHeading`), shown beside "Thinking" while
     // shut (`streaming && !open`) and kept primed while open or before the first heading arrives.
     let latest_heading = streaming
-        .then(|| parts.iter().rev().find_map(|part| crate::working::reasoning_heading(part.body)))
+        .then(|| {
+            parts
+                .iter()
+                .rev()
+                .find_map(|part| crate::working::reasoning_heading(part.body))
+        })
         .flatten();
 
     let heading = (!open).then_some(latest_heading).flatten();
-    let duration = (!streaming).then_some(secs).flatten().map(|secs| crate::turns::elapsed(secs * 1000));
+    let duration = (!streaming)
+        .then_some(secs)
+        .flatten()
+        .map(|secs| crate::turns::elapsed(secs * 1000));
     let label = match (streaming, heading.as_deref(), duration.as_deref()) {
-        (true, Some(head), _) => format!("{} {head}", opencode_i18n::t!("ui.sessionTurn.status.thinking")),
+        (true, Some(head), _) => format!(
+            "{} {head}",
+            opencode_i18n::t!("ui.sessionTurn.status.thinking")
+        ),
         (true, None, _) => opencode_i18n::t!("ui.sessionTurn.status.thinking").to_string(),
         (false, _, Some(took)) => format!("{} {took}", opencode_i18n::t!("ui.message.thought")),
         (false, _, None) => opencode_i18n::t!("ui.message.thought").to_string(),
     };
     let subtitle = match (heading.as_deref(), duration) {
         (Some(head), _) => Some(crate::working::heading_row(s, p, key, head)),
-        (None, Some(took)) => Some(text(took).key("subtitle").font(UI.features("'tnum' 1")).color(p.muted).shrink().min_w(0.0).truncate_fade()),
+        (None, Some(took)) => Some(
+            text(took)
+                .key("subtitle")
+                .font(UI.features("'tnum' 1"))
+                .color(p.muted)
+                .shrink()
+                .min_w(0.0)
+                .truncate_fade(),
+        ),
         (None, None) => None,
     };
     let trigger = row()
@@ -152,11 +217,23 @@ pub(crate) fn reasoning_in_row<S: TimelineHost>(s: &S, p: &Pal, key: &str, row_k
         .children(subtitle);
     // A row whose thoughts are all empty is neither expandable nor clickable (`hideDetails`).
     let hold = format!("{key}/head");
-    let fold_row = row_key.map(str::to_owned).or_else(|| crate::disclosure::row_key(key)).unwrap_or_else(|| hold.clone());
+    let fold_row = row_key
+        .map(str::to_owned)
+        .or_else(|| crate::disclosure::row_key(key))
+        .unwrap_or_else(|| hold.clone());
     // Collapse-only fallback for `sweeps_end`: skip walking reasoning text while shut or closing.
-    let hint = if has_details && open { thought_height_hint(parts) } else { 0.0 };
+    let hint = if has_details && open {
+        thought_height_hint(parts)
+    } else {
+        0.0
+    };
     let trigger = if has_details {
-        let a = el().key("arrow").w(16.0).h(24.0).center().child(arrow(p, open));
+        let a = el()
+            .key("arrow")
+            .w(16.0)
+            .h(24.0)
+            .center()
+            .child(arrow(p, open));
         trigger
             .role("button")
             .expanded(open)
@@ -164,8 +241,18 @@ pub(crate) fn reasoning_in_row<S: TimelineHost>(s: &S, p: &Pal, key: &str, row_k
             .hover_group_focus()
             // The triangle fades in under the pointer or keyboard focus (`collapsible.css:26-29`).
             .hover_motion(HOVER_FADE, HOVER_FADE)
-            .on_press_tx(crate::disclosure::set_in_row::<S>(key.to_owned(), default_open, fold_row.clone(), hold.clone(), hint))
-            .child(if open || hover_none() { a } else { a.group_opacity(0.0, 1.0) })
+            .on_press_tx(crate::disclosure::set_in_row::<S>(
+                key.to_owned(),
+                default_open,
+                fold_row.clone(),
+                hold.clone(),
+                hint,
+            ))
+            .child(if open || hover_none() {
+                a
+            } else {
+                a.group_opacity(0.0, 1.0)
+            })
     } else {
         trigger.role("group")
     };
@@ -177,12 +264,28 @@ pub(crate) fn reasoning_in_row<S: TimelineHost>(s: &S, p: &Pal, key: &str, row_k
         head = head.fill(p.bg_base);
     }
     if (open || closing) && has_details {
-        let soft = rune::Shadow { y: 10.0, blur: 20.0, color: p.bg_base, ..Default::default() };
+        let soft = rune::Shadow {
+            y: 10.0,
+            blur: 20.0,
+            color: p.bg_base,
+            ..Default::default()
+        };
         head = head.sticky_top(sticky).stuck_shadow(soft);
     }
     let mut c = col().w_full().child(head);
     if (open || closing) && has_details {
-        c = c.child(reasoning_body::<S>(p, key, default_open, fold_row, hold, hint, parts, closing, fade, 0.0));
+        c = c.child(reasoning_body::<S>(
+            p,
+            key,
+            default_open,
+            fold_row,
+            hold,
+            hint,
+            parts,
+            closing,
+            fade,
+            0.0,
+        ));
     }
     c
 }
@@ -208,32 +311,70 @@ pub(crate) fn reasoning_body<S: TimelineHost>(
     top_offset: f32,
 ) -> El {
     let md = |part: &ThoughtPart| {
-        let style = markdown_style(p, p.muted, content_w() - 48.0).body_font(thought_font()).heading_font(1, THOUGHT).heading_font(2, THOUGHT).heading_font(3, THOUGHT).heading_font(4, THOUGHT);
+        let style = markdown_style(p, p.muted, content_w() - 48.0)
+            .body_font(thought_font())
+            .heading_font(1, THOUGHT)
+            .heading_font(2, THOUGHT)
+            .heading_font(3, THOUGHT)
+            .heading_font(4, THOUGHT);
         // Finished thoughts skip per-paragraph word reveal; only a live streaming part fades
         // in newly arriving tokens, while the whole expanded section fades in at once below.
         let reveal = if part.streaming { fade } else { 0.0 };
-        markdown_styled::<S, (&[Range<usize>], rune_kit::Highlight)>(p, part.body, reveal, part.streaming, style, Vec::new(), Vec::new(), None, &[], None, None)
+        markdown_styled::<S, (&[Range<usize>], rune_kit::Highlight)>(
+            p,
+            part.body,
+            reveal,
+            part.streaming,
+            style,
+            Vec::new(),
+            Vec::new(),
+            None,
+            &[],
+            None,
+            None,
+        )
     };
     // One thought is its words; several stand a paragraph apart, an empty one left out unless
     // the model is writing it (`thought.tsx:73-83`).
     let body = match parts {
         [one] => col().key("thought").w_full().child(md(one)),
         _ => col().key("thought").w_full().gap(THOUGHT_RUN_GAP).children(
-            parts.iter().enumerate().filter(|(_, part)| part.streaming || !part.body.trim().is_empty()).map(|(i, part)| col().key(format!("part-{i}")).w_full().child(md(part))),
+            parts
+                .iter()
+                .enumerate()
+                .filter(|(_, part)| part.streaming || !part.body.trim().is_empty())
+                .map(|(i, part)| col().key(format!("part-{i}")).w_full().child(md(part))),
         ),
     };
     // The whole expanded thought fades in as one section while its height folds open on the
     // fold's spring (`disclosure::set`, 0.20 s): a 0.12 s fade lands under the height's edge
     // rather than trailing it (#1858).
-    let fade_in = rune::Transition::asymmetric(rune::Transition::opacity(), rune::Transition::none())
-        .springs(rune::SpringPair::new(rune::Spring::new(0.12, 0.0), rune::Spring::NONE));
-    let section = nested_collapsible(p, NESTED_GAP, body, crate::disclosure::collapse_in_row::<S>(key.to_owned(), default_open, fold_row, hold, hint));
-    let section = if top_offset != 0.0 { section.mt(top_offset) } else { section };
+    let fade_in =
+        rune::Transition::asymmetric(rune::Transition::opacity(), rune::Transition::none())
+            .springs(rune::SpringPair::new(
+                rune::Spring::new(0.12, 0.0),
+                rune::Spring::NONE,
+            ));
+    let section = nested_collapsible(
+        p,
+        NESTED_GAP,
+        body,
+        crate::disclosure::collapse_in_row::<S>(key.to_owned(), default_open, fold_row, hold, hint),
+    );
+    let section = if top_offset != 0.0 {
+        section.mt(top_offset)
+    } else {
+        section
+    };
     // Opening fades the whole section in as it folds open; shutting skips the fade, so nothing
     // replays it. The section keeps one wrapper open and closing alike: only its height
     // drops on the press frame (its words stay painted under the row's clip), never its
     // place in the tree, which would remount it mid-shut.
-    let section = if closing { section } else { section.transition(fade_in).enter_in_instant() };
+    let section = if closing {
+        section
+    } else {
+        section.transition(fade_in).enter_in_instant()
+    };
     crate::disclosure::body_slot(section, closing)
 }
 
@@ -251,10 +392,22 @@ impl CodeWrap {
         // Only this scope's toggles (`<scope>:<n>`), not every block's the window has.
         let overrides = s
             .code_wrap_overrides()
-            .map(|m| m.iter().filter(|(k, _)| k.strip_prefix(scope).is_some_and(|rest| rest.starts_with(':'))).map(|(k, &on)| (k.clone(), on)).collect::<std::collections::HashMap<_, _>>())
+            .map(|m| {
+                m.iter()
+                    .filter(|(k, _)| {
+                        k.strip_prefix(scope)
+                            .is_some_and(|rest| rest.starts_with(':'))
+                    })
+                    .map(|(k, &on)| (k.clone(), on))
+                    .collect::<std::collections::HashMap<_, _>>()
+            })
             .filter(|m| !m.is_empty())
             .map(std::rc::Rc::new);
-        Self { default: s.wrap_code_blocks(), scope: std::rc::Rc::from(scope), overrides }
+        Self {
+            default: s.wrap_code_blocks(),
+            scope: std::rc::Rc::from(scope),
+            overrides,
+        }
     }
 }
 
@@ -275,7 +428,20 @@ pub fn markdown_styled<S: TimelineHost, H: rune_kit::markdown::HighlightItem>(
     tentative: Option<rune::Direction>,
     code_links: Option<std::rc::Rc<std::collections::HashSet<String>>>,
 ) -> El {
-    markdown_styled_wrap::<S, H>(p, src, fade, streaming, style, highlights, copied, media, chips, tentative, code_links, CodeWrap::default())
+    markdown_styled_wrap::<S, H>(
+        p,
+        src,
+        fade,
+        streaming,
+        style,
+        highlights,
+        copied,
+        media,
+        chips,
+        tentative,
+        code_links,
+        CodeWrap::default(),
+    )
 }
 
 /// Like [`markdown_styled`], with explicit code-block wrapping preference and per-block overrides.
@@ -323,7 +489,16 @@ pub fn markdown_styled_wrap<S: TimelineHost, H: rune_kit::markdown::HighlightIte
         .wrap_anywhere(true)
         .wrap_code(wrap_default)
         .diagram_frame(move |card, d| crate::diagram::frame::<S>(&pal, card, d, &full))
-        .diagram_frame_key((pal.theme, pal.generation, pal.dark, pal.forced, pal.readable, opencode_ui::readability::stamp(), opencode_i18n::locale().id(), crate::diagram::shown_id()))
+        .diagram_frame_key((
+            pal.theme,
+            pal.generation,
+            pal.dark,
+            pal.forced,
+            pal.readable,
+            opencode_ui::readability::stamp(),
+            opencode_i18n::locale().id(),
+            crate::diagram::shown_id(),
+        ))
         .code_frame_key((
             pal.theme,
             pal.generation,
@@ -337,20 +512,25 @@ pub fn markdown_styled_wrap<S: TimelineHost, H: rune_kit::markdown::HighlightIte
             &wrap_scope,
             crate::scroller::device_scale().to_bits(),
         ))
-        .code_frame(move |card, c| code_card::<S>(&pal, card, c, &copied, wrap_default, &wrap_scope))
-        .on_link_tx(move |s: &mut S, url: &str, tx: &mut Tx| match session_of_link(url) {
-            // A session's chip is the app's own address: a middle click opens nothing (Desktop's
-            // window-open handler refuses its own pages).
-            Some(_) if tx.button() == rune::PointerButton::Middle => {}
-            Some(id) => s.open_session(id, tx),
-            None if session_of_raw_link(url).is_some() => {}
-            // Block attacker-authored `[click](opencode-code-path:...)` links in Markdown: only
-            // app-verified inline code spans present in `code_links` may use `CODE_LINK`.
-            None if url
-                .strip_prefix(CODE_LINK)
-                .is_some_and(|code| !code_click.as_ref().is_some_and(|f| f.contains(code))) => {}
-            None => s.open_link(url, tx),
+        .code_frame(move |card, c| {
+            code_card::<S>(&pal, card, c, &copied, wrap_default, &wrap_scope)
         })
+        .on_link_tx(
+            move |s: &mut S, url: &str, tx: &mut Tx| match session_of_link(url) {
+                // A session's chip is the app's own address: a middle click opens nothing (Desktop's
+                // window-open handler refuses its own pages).
+                Some(_) if tx.button() == rune::PointerButton::Middle => {}
+                Some(id) => s.open_session(id, tx),
+                None if session_of_raw_link(url).is_some() => {}
+                // Block attacker-authored `[click](opencode-code-path:...)` links in Markdown: only
+                // app-verified inline code spans present in `code_links` may use `CODE_LINK`.
+                None if url
+                    .strip_prefix(CODE_LINK)
+                    .is_some_and(|code| !code_click.as_ref().is_some_and(|f| f.contains(code))) => {
+                }
+                None => s.open_link(url, tx),
+            },
+        )
         // A path in code (verified by `code_links`) or raw unknown session ID has no tooltip;
         // attacker-authored `opencode-code-path:` Markdown links NEVER suppress their hover URL.
         .link_help(move |url| {
@@ -359,19 +539,32 @@ pub fn markdown_styled_wrap<S: TimelineHost, H: rune_kit::markdown::HighlightIte
                 .is_some_and(|code| code_help.as_ref().is_some_and(|f| f.contains(code)));
             match genuine_code || session_of_raw_link(url).is_some() {
                 true => None,
-                false => tips.iter().find(|(l, _)| l == url).map(|(_, t)| t.clone()).or_else(|| S::reply_link_help(url)),
+                false => tips
+                    .iter()
+                    .find(|(l, _)| l == url)
+                    .map(|(_, t)| t.clone())
+                    .or_else(|| S::reply_link_help(url)),
             }
         });
     if let Some(overrides) = code_wrap.overrides {
         let scope = code_wrap.scope;
         let mut scoped: Vec<(&str, bool)> = overrides
             .iter()
-            .filter_map(|(k, &v)| k.strip_prefix(&*scope).filter(|r| r.starts_with(':')).map(|r| (r, v)))
+            .filter_map(|(k, &v)| {
+                k.strip_prefix(&*scope)
+                    .filter(|r| r.starts_with(':'))
+                    .map(|r| (r, v))
+            })
             .collect();
         scoped.sort_unstable_by_key(|(k, _)| *k);
         md = md
             .code_wrap_key((wrap_default, &scoped))
-            .code_wrap(move |index, _| overrides.get(&format!("{scope}:{index}")).copied().unwrap_or(wrap_default));
+            .code_wrap(move |index, _| {
+                overrides
+                    .get(&format!("{scope}:{index}"))
+                    .copied()
+                    .unwrap_or(wrap_default)
+            });
     }
     if has_session_refs {
         md = md.link_style(move |url| crate::session_chips::look(&pal, url));
@@ -392,9 +585,13 @@ pub fn markdown_styled_wrap<S: TimelineHost, H: rune_kit::markdown::HighlightIte
                 };
                 s.context_menu(at, press, tx);
             }
-        } else if !s.reply_link_menu(url, press, tx) && let Some(mid) = &message {
+        } else if !s.reply_link_menu(url, press, tx)
+            && let Some(mid) = &message
+        {
             let at = crate::images::menu::MenuAt {
-                session: s.active_session_id().map(str::to_owned), message: Some(mid.to_string()), image: None,
+                session: s.active_session_id().map(str::to_owned),
+                message: Some(mid.to_string()),
+                image: None,
             };
             s.context_menu(at, press, tx);
         }
@@ -402,7 +599,9 @@ pub fn markdown_styled_wrap<S: TimelineHost, H: rune_kit::markdown::HighlightIte
     // A path a finished reply names that the host found is a link in `text-code-path`, without
     // its chip (`markdown.css:443-450`), underlined under the pointer; a press opens it.
     if let Some(found) = code_links {
-        md = md.code_link(p.v2.text_code_path, move |code| found.contains(code).then(|| format!("{CODE_LINK}{code}")));
+        md = md.code_link(p.v2.text_code_path, move |code| {
+            found.contains(code).then(|| format!("{CODE_LINK}{code}"))
+        });
     }
     // Each block reads the way its own words do, code always left to right; until a reply's
     // first words arrive it reads the way its prompt does.
@@ -413,17 +612,36 @@ pub fn markdown_styled_wrap<S: TimelineHost, H: rune_kit::markdown::HighlightIte
     match media {
         Some(m) => crate::images::markdown_pictures::<S>(p, md, m),
         None => md,
-    }.build(crate::palette::kit(p)).selection_group(false)
+    }
+    .build(crate::palette::kit(p))
+    .selection_group(false)
 }
 
 /// A code block with Desktop's hover toolbar (`markdown.css`'s `markdown-code-toolbar`): optional
 /// plugin actions, per-block Wrap button (when the block overflows), and Copy button, sitting 4 pt
 /// in from the top right over an opaque background fade that stops 1 pt inside the block's 0.5 pt
 /// border (`anomalyco/opencode#64545`, `#64576`).
-fn code_card<S: TimelineHost>(p: &Pal, card: El, c: &rune_kit::CodeFrame<'_>, copied: &[String], wrap_default: bool, scope: &str) -> El {
+fn code_card<S: TimelineHost>(
+    p: &Pal,
+    card: El,
+    c: &rune_kit::CodeFrame<'_>,
+    copied: &[String],
+    wrap_default: bool,
+    scope: &str,
+) -> El {
     let key = copy_key("code-copy", &(c.index, c.source));
-    let copy = copy_button::<S>(p, c.source, key, opencode_i18n::t!("ui.message.copy"), copied);
-    let actions = if c.open { Vec::new() } else { S::code_block_actions(p, c.language, c.source) };
+    let copy = copy_button::<S>(
+        p,
+        c.source,
+        key,
+        opencode_i18n::t!("ui.message.copy"),
+        copied,
+    );
+    let actions = if c.open {
+        Vec::new()
+    } else {
+        S::code_block_actions(p, c.language, c.source)
+    };
     let wrap = (!c.open && c.overflows_at(crate::scroller::device_scale()))
         .then(|| wrap_button::<S>(p, format!("{scope}:{}", c.index), c.wrapped, wrap_default));
     // `markdown.css:421-432` (UP-065 #64576): opaque code background behind the hover buttons,
@@ -457,7 +675,11 @@ fn code_card<S: TimelineHost>(p: &Pal, card: El, c: &rune_kit::CodeFrame<'_>, co
 
 /// The 24 pt ghost button that toggles soft-wrapping for one code block (`markdown.tsx:240-264`).
 fn wrap_button<S: TimelineHost>(p: &Pal, key: String, wrapped: bool, wrap_default: bool) -> El {
-    let label = if wrapped { opencode_i18n::t!("ui.message.unwrapLines") } else { opencode_i18n::t!("ui.message.wrapLines") };
+    let label = if wrapped {
+        opencode_i18n::t!("ui.message.unwrapLines")
+    } else {
+        opencode_i18n::t!("ui.message.wrapLines")
+    };
     row()
         .key("wrap")
         .role("button")
@@ -489,9 +711,19 @@ fn copy_key(prefix: &str, what: &impl std::hash::Hash) -> String {
 
 /// The 24 pt ghost button that copies `text`, its glyph a tick for a moment after (while
 /// `copied` holds its `key`), its tooltip `label` until then.
-fn copy_button<S: TimelineHost>(p: &Pal, text: &str, key: String, label: &'static str, copied: &[String]) -> El {
+fn copy_button<S: TimelineHost>(
+    p: &Pal,
+    text: &str,
+    key: String,
+    label: &'static str,
+    copied: &[String],
+) -> El {
     let done = copied.contains(&key);
-    let label = if done { opencode_i18n::t!("ui.message.copied") } else { label };
+    let label = if done {
+        opencode_i18n::t!("ui.message.copied")
+    } else {
+        label
+    };
     let text = text.to_owned();
     row()
         .key("copy")
@@ -516,8 +748,28 @@ fn copy_button<S: TimelineHost>(p: &Pal, text: &str, key: String, label: &'stati
 }
 
 /// `markdown_view` with its body text in `color`, its diagrams at most `width` points wide.
-pub fn markdown_tinted<S: TimelineHost>(p: &Pal, src: &str, fade: f32, streaming: bool, color: Color, width: f32) -> El {
-    markdown_with_highlights::<S>(p, src, fade, streaming, color, width, Vec::new(), Vec::new(), None, &[], None, None)
+pub fn markdown_tinted<S: TimelineHost>(
+    p: &Pal,
+    src: &str,
+    fade: f32,
+    streaming: bool,
+    color: Color,
+    width: f32,
+) -> El {
+    markdown_with_highlights::<S>(
+        p,
+        src,
+        fade,
+        streaming,
+        color,
+        width,
+        Vec::new(),
+        Vec::new(),
+        None,
+        &[],
+        None,
+        None,
+    )
 }
 
 #[allow(clippy::too_many_arguments)]
@@ -535,7 +787,19 @@ pub fn markdown_with_highlights<S: TimelineHost>(
     tentative: Option<rune::Direction>,
     code_links: Option<std::rc::Rc<std::collections::HashSet<String>>>,
 ) -> El {
-    markdown_styled::<S, _>(p, src, fade, streaming, markdown_style(p, color, width), highlights, copied, media, chips, tentative, code_links)
+    markdown_styled::<S, _>(
+        p,
+        src,
+        fade,
+        streaming,
+        markdown_style(p, color, width),
+        highlights,
+        copied,
+        media,
+        chips,
+        tentative,
+        code_links,
+    )
 }
 
 /// A stopped turn's tail: Desktop's quiet Interrupted, the last item of its reply footer
@@ -550,6 +814,15 @@ pub fn interrupted_label(p: &Pal) -> El {
         .key("interrupted")
         .h(COPY)
         .center_y()
-        .transition(Transition::asymmetric(arrive, Transition::opacity()).springs(SpringPair::new(Spring::new(0.24, 0.0), Spring::new(0.12, 0.0))))
-        .child(text(opencode_i18n::t!("ui.message.interrupted")).font(TextStyle::new(12.0, 440.0).lh(18.0).tracking(0.05)).color(p.faint))
+        .transition(
+            Transition::asymmetric(arrive, Transition::opacity()).springs(SpringPair::new(
+                Spring::new(0.24, 0.0),
+                Spring::new(0.12, 0.0),
+            )),
+        )
+        .child(
+            text(opencode_i18n::t!("ui.message.interrupted"))
+                .font(TextStyle::new(12.0, 440.0).lh(18.0).tracking(0.05))
+                .color(p.faint),
+        )
 }

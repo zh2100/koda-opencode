@@ -40,12 +40,30 @@ pub fn view<S: TimelineHost>(s: &S, p: &Pal, id: &str, pending: bool) -> Option<
     let mut out = col().key("quotes").gap(8.0).min_w(0.0);
     for (i, c) in comments.iter().enumerate() {
         let (quoted, comment) = match c {
-            PromptComment::Quote(q) => (quote::<S>(s, p, id, i, q, pending, width), q.comment().map(str::to_owned)),
-            PromptComment::File(f) => (Some(behind_bar(p, pending, file(p, f), true)), Some(f.comment.clone())),
-            PromptComment::Note(n) => (Some(behind_bar(p, pending, note(p, n), true)), Some(n.comment.clone())),
+            PromptComment::Quote(q) => (
+                quote::<S>(s, p, id, i, q, pending, width),
+                q.comment().map(str::to_owned),
+            ),
+            PromptComment::File(f) => (
+                Some(behind_bar(p, pending, file(p, f), true)),
+                Some(f.comment.clone()),
+            ),
+            PromptComment::Note(n) => (
+                Some(behind_bar(p, pending, note(p, n), true)),
+                Some(n.comment.clone()),
+            ),
         };
-        let comment = comment.filter(|c| !c.trim().is_empty()).map(|c| remark(p, pending, c.trim()));
-        out = out.child(col().key(format!("quote-{i}")).gap(4.0).min_w(0.0).children(quoted).children(comment));
+        let comment = comment
+            .filter(|c| !c.trim().is_empty())
+            .map(|c| remark(p, pending, c.trim()));
+        out = out.child(
+            col()
+                .key(format!("quote-{i}"))
+                .gap(4.0)
+                .min_w(0.0)
+                .children(quoted)
+                .children(comment),
+        );
     }
     Some(out)
 }
@@ -56,15 +74,36 @@ pub fn view<S: TimelineHost>(s: &S, p: &Pal, id: &str, pending: bool) -> Option<
 /// reads about 1 low against the bar, and this puts the text half a point above the bar's
 /// middle, between the two. A wrapped quote sits evenly between the bar's ends already.
 fn behind_bar(p: &Pal, pending: bool, inner: El, single: bool) -> El {
-    let bar = el().key("bar").w(BAR).self_stretch().fill(if pending { p.border } else { p.q.border_strong });
-    let inner = if single { el().key("line").min_w(0.0).shrink().pb(1.0).child(inner) } else { inner };
-    row().key("quote").gap(BAR_GAP).min_w(0.0).child(bar).child(inner)
+    let bar = el().key("bar").w(BAR).self_stretch().fill(if pending {
+        p.border
+    } else {
+        p.q.border_strong
+    });
+    let inner = if single {
+        el().key("line").min_w(0.0).shrink().pb(1.0).child(inner)
+    } else {
+        inner
+    };
+    row()
+        .key("quote")
+        .gap(BAR_GAP)
+        .min_w(0.0)
+        .child(bar)
+        .child(inner)
 }
 
 /// `user-message-quote-text`: the quoted words, muted, clamped to three lines until a press
 /// opens them; only a quote that runs past the clamp is a button. Blank lines around a selection
 /// carry nothing, and a quote of only whitespace shows just its comment.
-fn quote<S: TimelineHost>(s: &S, p: &Pal, id: &str, i: usize, q: &Quote, pending: bool, width: f32) -> Option<El> {
+fn quote<S: TimelineHost>(
+    s: &S,
+    p: &Pal,
+    id: &str,
+    i: usize,
+    q: &Quote,
+    pending: bool,
+    width: f32,
+) -> Option<El> {
     let quoted = q.text.trim();
     if quoted.is_empty() {
         return None;
@@ -82,11 +121,18 @@ fn quote<S: TimelineHost>(s: &S, p: &Pal, id: &str, i: usize, q: &Quote, pending
     // Shutting, it stays a button under the pointer so a press mid-fold springs it back open.
     let expandable = open || shutting || lines > CLAMP;
     let ink = if pending { p.faint } else { p.muted };
-    let mut words = text(quoted.to_owned()).key("text").font(BUBBLE).color(ink).wrap_anywhere();
+    let mut words = text(quoted.to_owned())
+        .key("text")
+        .font(BUBBLE)
+        .color(ink)
+        .wrap_anywhere();
     if let Some(glyph) = glyph {
         // The icon carries its source's name, for assistive technology and as its tooltip
         // (`user-message-quotes.tsx:76`: `title` and `aria-label` on the icon, `role="img"`).
-        let mut mark = rune::InlineIcon::glyph(glyph).size(ICON).gap(ICON_GAP).color(p.icon_muted);
+        let mut mark = rune::InlineIcon::glyph(glyph)
+            .size(ICON)
+            .gap(ICON_GAP)
+            .color(p.icon_muted);
         if let Some(name) = q.source_label() {
             mark = mark.label(name).help(name);
         }
@@ -155,7 +201,10 @@ fn laid_out_lines(text: &str, width: f32, icon: bool) -> usize {
     let led;
     let text = if icon {
         let space = rune::text::measure("\u{a0}", &[], BUBBLE, None).0.max(1.0);
-        led = format!("{}{text}", "\u{a0}".repeat(((ICON + ICON_GAP) / space).ceil() as usize));
+        led = format!(
+            "{}{text}",
+            "\u{a0}".repeat(((ICON + ICON_GAP) / space).ceil() as usize)
+        );
         led.as_str()
     } else {
         text
@@ -175,14 +224,24 @@ fn laid_out_lines(text: &str, width: f32, icon: bool) -> usize {
 /// `user-message-quote-reference` for a file: its icon, then its name and lines (`:118-124`,
 /// `:42`, nothing for a whole file), left to right.
 fn file(p: &Pal, f: &FileComment) -> El {
-    let label = format!("{}{}", crate::user_parts::filename_truncated(&f.path, 40), f.lines_label());
+    let label = format!(
+        "{}{}",
+        crate::user_parts::filename_truncated(&f.path, 40),
+        f.lines_label()
+    );
     row()
         .key("reference")
         .gap(6.0)
         .center_y()
         .min_w(0.0)
         .child(icon(rune_theme_opencode::file_icons::file(&f.path), 14.0))
-        .child(text(label).font(BUBBLE).color(p.muted).dir(rune::Direction::Ltr).truncate())
+        .child(
+            text(label)
+                .font(BUBBLE)
+                .color(p.muted)
+                .dir(rune::Direction::Ltr)
+                .truncate(),
+        )
 }
 
 /// `user-message-quote-reference` for a note (`user-message-quotes.tsx:96-101`, `opencode#67505`):
@@ -192,14 +251,25 @@ fn note(p: &Pal, n: &NoteComment) -> El {
         Some("select-element") => &rune_theme_opencode::icons::SELECT_ELEMENT,
         _ => &rune_theme_opencode::icons::GLOBE,
     };
-    let title = n.title.as_deref().map(str::trim).filter(|t| !t.is_empty()).unwrap_or(&n.label);
+    let title = n
+        .title
+        .as_deref()
+        .map(str::trim)
+        .filter(|t| !t.is_empty())
+        .unwrap_or(&n.label);
     row()
         .key("reference")
         .gap(6.0)
         .center_y()
         .min_w(0.0)
         .child(icon(glyph, 14.0).color(p.muted))
-        .child(text(title.to_owned()).font(BUBBLE).color(p.muted).dir(rune::Direction::Ltr).truncate())
+        .child(
+            text(title.to_owned())
+                .font(BUBBLE)
+                .color(p.muted)
+                .dir(rune::Direction::Ltr)
+                .truncate(),
+        )
 }
 
 /// `user-message-quote-comment`: the comment in the bubble's ink, its `@path` mentions (which
@@ -214,5 +284,13 @@ fn remark(p: &Pal, pending: bool, comment: &str) -> El {
         }
         at += word.len();
     }
-    readable(p, rich(comment.to_owned(), spans).key("comment").font(BUBBLE).color(if pending { p.muted } else { p.text }).wrap_anywhere()).dir_by_paragraph()
+    readable(
+        p,
+        rich(comment.to_owned(), spans)
+            .key("comment")
+            .font(BUBBLE)
+            .color(if pending { p.muted } else { p.text })
+            .wrap_anywhere(),
+    )
+    .dir_by_paragraph()
 }

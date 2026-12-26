@@ -23,54 +23,116 @@ pub(super) struct Options {
 pub(super) fn open(s: &mut App, o: Options, tx: &mut Tx) {
     let st = &s.project_state.customize;
     let multi = o.servers.len() > 1;
-    let grouping = groupings(multi).fold(Menu::new(t!("sidebar.view.grouping")), |m, g| m.item(Item::new(format!("grouping:{}", g.name()), g.label()).checked(g == st.grouping)));
+    let grouping = groupings(multi).fold(Menu::new(t!("sidebar.view.grouping")), |m, g| {
+        m.item(Item::new(format!("grouping:{}", g.name()), g.label()).checked(g == st.grouping))
+    });
     let ordering = Ordering::ALL
         .iter()
-        .fold(Menu::new(t!("sidebar.view.ordering")), |m, o| m.item(Item::new(format!("ordering:{}", o.name()), o.label()).checked(*o == st.ordering)))
+        .fold(Menu::new(t!("sidebar.view.ordering")), |m, o| {
+            m.item(
+                Item::new(format!("ordering:{}", o.name()), o.label()).checked(*o == st.ordering),
+            )
+        })
         .separator()
         .item(Item::new("ordering-hint", t!("sidebar.view.ordering.hint")).detail());
     let show = Menu::new(t!("sidebar.view.show"))
         .item(Item::new("show:recent", t!("sidebar.view.show.recent")).checked(st.show.recent))
-        .item(Item::new("show:subagents", t!("sidebar.view.show.subagents")).checked(st.show.subagents))
-        .item(Item::new("show:serverLabels", t!("sidebar.view.show.serverLabels")).checked(st.show.server_labels));
+        .item(
+            Item::new("show:subagents", t!("sidebar.view.show.subagents"))
+                .checked(st.show.subagents),
+        )
+        .item(
+            Item::new("show:serverLabels", t!("sidebar.view.show.serverLabels"))
+                .checked(st.show.server_labels),
+        );
     let f = &st.filters;
-    let status = Status::ALL.iter().fold(Menu::new(t!("sidebar.view.filter.status")), |m, v| m.item(Item::new(format!("filter:status:{}", v.name()), v.label()).checked(f.status.contains(v))));
-    let servers = o.servers.iter().fold(Menu::new(t!("sidebar.view.filter.server")), |m, (k, l)| m.item(Item::new(format!("filter:server:{k}"), l.clone()).checked(f.server.contains(k))));
+    let status = Status::ALL
+        .iter()
+        .fold(Menu::new(t!("sidebar.view.filter.status")), |m, v| {
+            m.item(
+                Item::new(format!("filter:status:{}", v.name()), v.label())
+                    .checked(f.status.contains(v)),
+            )
+        });
+    let servers =
+        o.servers
+            .iter()
+            .fold(Menu::new(t!("sidebar.view.filter.server")), |m, (k, l)| {
+                m.item(
+                    Item::new(format!("filter:server:{k}"), l.clone())
+                        .checked(f.server.contains(k)),
+                )
+            });
     let projects = o
         .projects
         .iter()
         .cloned()
-        .chain([("none".to_owned(), t!("sidebar.view.project.none").to_owned())])
+        .chain([(
+            "none".to_owned(),
+            t!("sidebar.view.project.none").to_owned(),
+        )])
         .fold(Menu::new(t!("sidebar.view.filter.project")), |m, (k, l)| {
             let on = f.project.contains(&k);
             m.item(Item::new(format!("filter:project:{k}"), l).checked(on))
         })
         .rows_before_scroll(10.0);
-    let count = |n: usize, title: &str| if n > 0 { format!("{title} · {n}") } else { title.to_owned() };
+    let count = |n: usize, title: &str| {
+        if n > 0 {
+            format!("{title} · {n}")
+        } else {
+            title.to_owned()
+        }
+    };
     let mut menu = Menu::new(t!("sidebar.view.options"))
         .min_width(200.0)
         .gap(4.0)
-        .submenu("grouping", format!("{} · {}", t!("sidebar.view.grouping"), st.grouping.label()), grouping)
-        .submenu("ordering", format!("{} · {}", t!("sidebar.view.ordering"), st.ordering.label()), ordering)
+        .submenu(
+            "grouping",
+            format!("{} · {}", t!("sidebar.view.grouping"), st.grouping.label()),
+            grouping,
+        )
+        .submenu(
+            "ordering",
+            format!("{} · {}", t!("sidebar.view.ordering"), st.ordering.label()),
+            ordering,
+        )
         .submenu("show", t!("sidebar.view.show"), show)
         .separator()
-        .submenu("filter-status", count(f.status.len(), t!("sidebar.view.filter.status")), status);
+        .submenu(
+            "filter-status",
+            count(f.status.len(), t!("sidebar.view.filter.status")),
+            status,
+        );
     if multi {
-        menu = menu.submenu("filter-server", count(f.server.len(), t!("sidebar.view.filter.server")), servers);
+        menu = menu.submenu(
+            "filter-server",
+            count(f.server.len(), t!("sidebar.view.filter.server")),
+            servers,
+        );
     }
     menu = menu
-        .submenu("filter-project", count(f.project.len(), t!("sidebar.view.filter.project")), projects)
+        .submenu(
+            "filter-project",
+            count(f.project.len(), t!("sidebar.view.filter.project")),
+            projects,
+        )
         .separator()
         .item(Item::new("reset", t!("sidebar.view.resetFilters")).enabled(f.count() > 0))
         .item(Item::new("read", t!("sidebar.view.markAllRead")).enabled(o.can_mark_read));
     tx.instant();
     let unread = o.unread;
-    popup::open_drawn(s, menu, TRIGGER.to_owned(), tx, move |s: &mut App, picked, tx| {
-        tx.instant();
-        if let Some(id) = picked {
-            pick(s, id, &unread);
-        }
-    });
+    popup::open_drawn(
+        s,
+        menu,
+        TRIGGER.to_owned(),
+        tx,
+        move |s: &mut App, picked, tx| {
+            tx.instant();
+            if let Some(id) = picked {
+                pick(s, id, &unread);
+            }
+        },
+    );
 }
 
 fn pick(s: &mut App, id: &str, unread: &[String]) {

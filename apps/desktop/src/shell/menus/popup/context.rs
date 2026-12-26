@@ -6,6 +6,7 @@
 use rune::{PointerPress, PopupAnchor, Tx};
 use rune_theme_opencode::icons as ic;
 use session_view::images::menu::{self as image_menu, MenuAt};
+use session_view::TimelineHost as _;
 
 use crate::App;
 use crate::popup::{Item, Menu};
@@ -151,6 +152,7 @@ pub fn menu(s: &App, at: &MenuAt) -> Option<Menu> {
 
 fn image_icon(id: &str) -> &'static rune::Icon {
     match id {
+        image_menu::EDIT => &ic::EDIT,
         image_menu::COPY => &ic::OUTLINE_COPY,
         image_menu::SAVE => &ic::DOWNLOAD,
         _ => &ic::SQUARE_ARROW_TOP_RIGHT,
@@ -187,6 +189,14 @@ pub fn show(s: &mut App, at: MenuAt, anchor: PopupAnchor, drawn: bool, tx: &mut 
                 }
             }
             _ => {
+                if id == image_menu::EDIT {
+                    let sid = at.session.clone().or_else(|| s.active_session_id().map(str::to_owned));
+                    if let (Some(d), Some(sid)) = (&at.image, sid)
+                        && s.edit_image(&sid, at.message.as_deref(), d, tx)
+                    {
+                        return;
+                    }
+                }
                 if let Some(d) = &at.image
                     && image_menu::run(s, d, id, tx)
                 {

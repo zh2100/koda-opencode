@@ -304,6 +304,8 @@ pub trait TimelineHost: Sized + 'static {
     fn context_menu(&mut self, at: images::menu::MenuAt, press: rune::PointerPress, tx: &mut Tx) {
         images::menu::open_default(self, at, press, tx);
     }
+    /// Opens Koda's native image editor for a timeline image when the host provides one.
+    fn edit_image(&mut self, _session: &str, _message: Option<&str>, _image: &images::Dragged, _tx: &mut Tx) -> bool { false }
     /// Opens the file at `path` in its default app (an image's Open in Preview).
     fn open_file(&mut self, path: std::path::PathBuf) {
         images::menu::open_with_system(&path);

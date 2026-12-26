@@ -24,7 +24,10 @@ pub const DRAFT: &str = "draft";
 /// A model an agent had, and whether its effort was chosen (`selection-machine.ts`
 /// `ModelChoice`).
 #[derive(Clone, Debug, PartialEq)]
-pub struct Choice { pub model: ModelRef, pub effort: Effort }
+pub struct Choice {
+    pub model: ModelRef,
+    pub effort: Effort,
+}
 
 impl Choice {
     /// Desktop's stored `ModelChoice` (`selection.tsx` `ModelChoiceSchema`).
@@ -44,8 +47,15 @@ impl Choice {
             _ => ("", Effort::Inherited),
         };
         let id = v["modelID"].as_str().filter(|s| !s.is_empty())?.to_owned();
-        let provider = v["providerID"].as_str().filter(|s| !s.is_empty())?.to_owned();
-        let model = ModelRef { id, provider, variant: variant.to_owned() };
+        let provider = v["providerID"]
+            .as_str()
+            .filter(|s| !s.is_empty())?
+            .to_owned();
+        let model = ModelRef {
+            id,
+            provider,
+            variant: variant.to_owned(),
+        };
         Some(Choice { model, effort })
     }
 }
@@ -56,14 +66,27 @@ impl Pickers {
     /// does not run with it, and the model each agent last had. None when it holds neither.
     pub fn stored(&self, scope: &str) -> Option<Value> {
         let pick = self.selections.get(scope);
-        let choices: Map<String, Value> = self.choices.get(scope).into_iter().flatten().map(|(agent, c)| (agent.clone(), c.to_json())).collect();
+        let choices: Map<String, Value> = self
+            .choices
+            .get(scope)
+            .into_iter()
+            .flatten()
+            .map(|(agent, c)| (agent.clone(), c.to_json()))
+            .collect();
         if pick.is_none() && choices.is_empty() {
             return None;
         }
         let mut entry = Map::new();
         if let Some(pick) = pick {
             entry.insert("agent".into(), json!(pick.agent));
-            entry.insert("choice".into(), Choice { model: pick.model.clone(), effort: pick.effort }.to_json());
+            entry.insert(
+                "choice".into(),
+                Choice {
+                    model: pick.model.clone(),
+                    effort: pick.effort,
+                }
+                .to_json(),
+            );
         }
         entry.insert("choices".into(), Value::Object(choices));
         Some(Value::Object(entry))
@@ -71,13 +94,26 @@ impl Pickers {
 
     /// Takes what [`Self::stored`] kept for the session `scope` (`selection.tsx` `readStored`).
     pub fn restore(&mut self, scope: &str, entry: &Value) {
-        let choices: std::collections::HashMap<String, Choice> = entry["choices"].as_object().into_iter().flatten()
-            .filter_map(|(agent, c)| Some((agent.clone(), Choice::from_json(c)?))).collect();
+        let choices: std::collections::HashMap<String, Choice> = entry["choices"]
+            .as_object()
+            .into_iter()
+            .flatten()
+            .filter_map(|(agent, c)| Some((agent.clone(), Choice::from_json(c)?)))
+            .collect();
         if !choices.is_empty() {
             self.choices.insert(scope.to_owned(), choices);
         }
-        if let (Some(agent), Some(choice)) = (entry["agent"].as_str(), Choice::from_json(&entry["choice"])) {
-            self.selections.insert(scope.to_owned(), Selection { model: choice.model, agent: agent.to_owned(), effort: choice.effort });
+        if let (Some(agent), Some(choice)) =
+            (entry["agent"].as_str(), Choice::from_json(&entry["choice"]))
+        {
+            self.selections.insert(
+                scope.to_owned(),
+                Selection {
+                    model: choice.model,
+                    agent: agent.to_owned(),
+                    effort: choice.effort,
+                },
+            );
         }
     }
 
@@ -91,14 +127,25 @@ impl Pickers {
     /// A model was picked for the draft's agent: the draft remembers it, with no effort of its
     /// own (`composer/selection.ts` `remembered`: `variant: INHERIT_VARIANT`).
     pub(crate) fn remember_draft_pick(&mut self, draft: &str, pick: &Selection) {
-        let choice = Choice { model: ModelRef { variant: String::new(), ..pick.model.clone() }, effort: Effort::Inherited };
-        self.choices.entry(draft.to_owned()).or_default().insert(pick.agent.clone(), choice);
+        let choice = Choice {
+            model: ModelRef {
+                variant: String::new(),
+                ..pick.model.clone()
+            },
+            effort: Effort::Inherited,
+        };
+        self.choices
+            .entry(draft.to_owned())
+            .or_default()
+            .insert(pick.agent.clone(), choice);
     }
 
     /// A pick made outside the pickers (a model connected or offered in a dialog) for `scope`,
     /// a `draft`'s or a session's.
     pub fn pick(&mut self, scope: String, pick: Selection, draft: bool) {
-        if draft { self.remember_draft_pick(&scope, &pick); }
+        if draft {
+            self.remember_draft_pick(&scope, &pick);
+        }
         self.selections.insert(scope, pick);
     }
 

@@ -9,8 +9,8 @@ use rune_kit::ScrollBar;
 use crate::TimelineHost;
 use crate::focus::FocusExt;
 use crate::follow::{self, Effect, Event, Follow};
-use crate::returning::{self, Returning};
 use crate::palette::Pal;
+use crate::returning::{self, Returning};
 use crate::style::{DOCK_SIDE, activity_ring};
 
 /// Where the pills over the composer sit (Settings › Preferences › Background activity,
@@ -35,7 +35,13 @@ pub const GAP: f32 = 10.0;
 /// A composer pill's height (`[data-composer-pill]`, `composer-lane.css:7`).
 pub const CHIP_H: f32 = 32.0;
 /// The capsule's lane: its chip and that gap, kept clear under the timeline's last row.
-pub fn chip_height() -> f32 { if crate::style::hover_none() { 44.0 } else { CHIP_H } }
+pub fn chip_height() -> f32 {
+    if crate::style::hover_none() {
+        44.0
+    } else {
+        CHIP_H
+    }
+}
 
 /// The room the pills take over the composer: their lane while any shows.
 pub fn lane(pills: bool) -> f32 {
@@ -103,7 +109,12 @@ impl Look {
             fade: Live::new(if shown { 1.0 } else { 0.0 }),
             rise_in: Live::new([0.0; 2]),
             rise_out: Live::new([0.0, if shown { 0.0 } else { rise }]),
-            moved: std::rc::Rc::new(std::cell::Cell::new(Moved { shown, rise, at: f64::NEG_INFINITY, by_in: false })),
+            moved: std::rc::Rc::new(std::cell::Cell::new(Moved {
+                shown,
+                rise,
+                at: f64::NEG_INFINITY,
+                by_in: false,
+            })),
         }
     }
 
@@ -116,7 +127,12 @@ impl Look {
             self.fade.snap(if shown { 1.0 } else { 0.0 });
             self.rise_in.snap([0.0; 2]);
             self.rise_out.snap([0.0; 2]);
-            self.moved.set(Moved { shown, rise: 0.0, at: f64::NEG_INFINITY, by_in: false });
+            self.moved.set(Moved {
+                shown,
+                rise: 0.0,
+                at: f64::NEG_INFINITY,
+                by_in: false,
+            });
             return;
         }
         let settled = now - was.at >= settle;
@@ -126,7 +142,9 @@ impl Look {
         if settled {
             // At rest, nothing on screen moves: put both layers back on this state's place.
             let rest = |live: &Live<[f32; 2]>, at: [f32; 2]| {
-                if live.get() != at { live.snap(at); }
+                if live.get() != at {
+                    live.snap(at);
+                }
             };
             rest(&self.rise_in, [0.0; 2]);
             rest(&self.rise_out, [0.0, if was.shown { 0.0 } else { rise }]);
@@ -138,9 +156,18 @@ impl Look {
         self.fade.set(if shown { 1.0 } else { 0.0 });
         // The layer that moves lands the pair on this state's offset; the other stays at rest.
         let by_in = if settled { shown } else { was.by_in };
-        let (layer, other) = if by_in { (&self.rise_in, &self.rise_out) } else { (&self.rise_out, &self.rise_in) };
+        let (layer, other) = if by_in {
+            (&self.rise_in, &self.rise_out)
+        } else {
+            (&self.rise_out, &self.rise_in)
+        };
         layer.set([0.0, if shown { 0.0 } else { rise } - other.get()[1]]);
-        self.moved.set(Moved { shown, rise, at: now, by_in });
+        self.moved.set(Moved {
+            shown,
+            rise,
+            at: now,
+            by_in,
+        });
     }
 }
 
@@ -175,15 +202,31 @@ impl Ends {
     pub fn retain_bounded(&mut self, keep: &dyn Fn(&str) -> bool, max_closed: usize) {
         // Every map that holds a session, so a closed one that followed its end (in `looks`,
         // `held` and `recall`, never `follow`) is pruned too.
-        let mut closed: Vec<String> = self.follow.keys().chain(self.saved.keys()).filter(|id| !keep(id)).cloned().collect();
-        closed.extend(self.looks.borrow().keys().chain(self.held.borrow().keys()).filter(|id| !keep(id)).cloned());
+        let mut closed: Vec<String> = self
+            .follow
+            .keys()
+            .chain(self.saved.keys())
+            .filter(|id| !keep(id))
+            .cloned()
+            .collect();
+        closed.extend(
+            self.looks
+                .borrow()
+                .keys()
+                .chain(self.held.borrow().keys())
+                .filter(|id| !keep(id))
+                .cloned(),
+        );
         closed.extend(self.recall.sessions().into_iter().filter(|id| !keep(id)));
         closed.sort();
         closed.dedup();
         if closed.len() <= max_closed {
             return;
         }
-        let keep_closed: std::collections::HashSet<&str> = closed[closed.len() - max_closed..].iter().map(String::as_str).collect();
+        let keep_closed: std::collections::HashSet<&str> = closed[closed.len() - max_closed..]
+            .iter()
+            .map(String::as_str)
+            .collect();
         let kept = |id: &str| keep(id) || keep_closed.contains(id);
         self.follow.retain(|id, _| kept(id));
         self.saved.retain(|id, _| kept(id));
@@ -195,22 +238,36 @@ impl Ends {
     /// Where session `id`'s timeline was read when it last showed, scrolled up: its first row
     /// showing and how far below the top that row's top stood. `None` while it follows its end.
     pub fn place(&self, id: &str) -> Option<(String, f32)> {
-        if self.at_end(id) { return None; }
-        self.recall.place(id).or_else(|| self.saved.get(id).cloned())
+        if self.at_end(id) {
+            return None;
+        }
+        self.recall
+            .place(id)
+            .or_else(|| self.saved.get(id).cloned())
     }
 
     /// Places from an earlier run (`places`): each timeline stands there, not on its end, until
     /// it's drawn and read again.
     pub fn restore(&mut self, places: Vec<Place>) {
         for p in places {
-            self.follow.insert(p.session.clone(), Follow::Detached { far: p.far });
+            self.follow
+                .insert(p.session.clone(), Follow::Detached { far: p.far });
             self.saved.insert(p.session, (p.row, p.at));
         }
     }
 
     /// Where each of `sessions` stands, for those not on their end.
     pub fn places<'a>(&self, sessions: impl Iterator<Item = &'a str>) -> Vec<Place> {
-        sessions.filter_map(|id| self.place(id).map(|(row, at)| Place { session: id.to_owned(), row, at, far: self.far(id) })).collect()
+        sessions
+            .filter_map(|id| {
+                self.place(id).map(|(row, at)| Place {
+                    session: id.to_owned(),
+                    row,
+                    at,
+                    far: self.far(id),
+                })
+            })
+            .collect()
     }
 
     /// Whether session `id`'s place is coming back, waiting for its row (`returning`).
@@ -220,13 +277,19 @@ impl Ends {
 
     /// The row session `id`'s coming place waits for.
     pub fn due_row(&self, id: &str) -> Option<&str> {
-        self.returning.due().filter(|(due, _)| *due == id).map(|(_, row)| row)
+        self.returning
+            .due()
+            .filter(|(due, _)| *due == id)
+            .map(|(_, row)| row)
     }
 
     /// A poll at `now` found session `id`'s row missing: true while its place waits on (read the
     /// page above, and poll again soon), false once it's given up and the timeline follows its end.
     pub fn wait(&mut self, id: &str, now: f64) -> bool {
-        match returning::step(&mut self.returning, returning::Event::Missing { session: id, now }) {
+        match returning::step(
+            &mut self.returning,
+            returning::Event::Missing { session: id, now },
+        ) {
             Some(returning::Effect::ReadOn) => true,
             Some(returning::Effect::GiveUp) => {
                 self.forget(id);
@@ -247,7 +310,13 @@ impl Ends {
     /// its timeline mounts afresh on its end and follows it.
     pub fn reopen(&mut self, id: &str) {
         let place = self.place(id);
-        returning::step(&mut self.returning, returning::Event::Reopen { session: id, place: place.as_ref().map(|(row, at)| (row.as_str(), *at)) });
+        returning::step(
+            &mut self.returning,
+            returning::Event::Reopen {
+                session: id,
+                place: place.as_ref().map(|(row, at)| (row.as_str(), *at)),
+            },
+        );
         if place.is_none() {
             // Like Desktop's retained timeline (`session/timeline/cache.ts`), keep this
             // tab's measured geometry even when it follows the end. Only its scroll
@@ -260,15 +329,23 @@ impl Ends {
     /// so the frame that first draws its rows draws them there, a virtual row out of the mounted
     /// window included (`Tx::scroll_key_to`).
     pub fn land(&mut self, id: &str, tx: &mut Tx) {
-        let Some(returning::Effect::Land { row, at }) = returning::step(&mut self.returning, returning::Event::Here { session: id }) else { return };
-        self.held.borrow_mut().insert(id.to_owned(), (row.clone(), at));
+        let Some(returning::Effect::Land { row, at }) =
+            returning::step(&mut self.returning, returning::Event::Here { session: id })
+        else {
+            return;
+        };
+        self.held
+            .borrow_mut()
+            .insert(id.to_owned(), (row.clone(), at));
         tx.scroll_key_to(row, at);
     }
 
     /// Steps session `id`'s follow state (`follow::step`); `None` steps a timeline that belongs
     /// to no session as a detached one. Returns the hold to make.
     pub fn step(&mut self, id: Option<&str>, event: Event) -> Option<Effect> {
-        let Some(id) = id else { return follow::step(Follow::Detached { far: false }, event).1 };
+        let Some(id) = id else {
+            return follow::step(Follow::Detached { far: false }, event).1;
+        };
         let (next, effect) = follow::step(self.follow.remove(id).unwrap_or_default(), event);
         if next != Follow::Following {
             self.follow.insert(id.to_owned(), next);
@@ -335,12 +412,19 @@ pub fn settle_held(tx: &mut Tx, held: Option<&(String, String, f32)>) {
 /// How far below its place the button stands while hidden (`translate-y-1`); none under
 /// reduced motion.
 fn rise<S: TimelineHost>(s: &S) -> f32 {
-    if s.reduced_motion() { 0.0 } else { s.knobs().get(&crate::knobs::JUMP_RISE) }
+    if s.reduced_motion() {
+        0.0
+    } else {
+        s.knobs().get(&crate::knobs::JUMP_RISE)
+    }
 }
 
 /// Moves session `id`'s button to `shown` through its [`Look`], if it's drawn.
 fn show_look<S: TimelineHost>(s: &S, id: &str, shown: bool) {
-    let settle = s.knobs().get(&crate::knobs::JUMP_IN).max(s.knobs().get(&crate::knobs::JUMP_OUT)) as f64;
+    let settle = s
+        .knobs()
+        .get(&crate::knobs::JUMP_IN)
+        .max(s.knobs().get(&crate::knobs::JUMP_OUT)) as f64;
     if let Some(look) = s.ends().looks.borrow().get(id) {
         look.show(shown, rise(s), s.reduced_motion(), s.clock(), settle);
     }
@@ -370,7 +454,9 @@ fn at_end<S: TimelineHost>(id: &str) -> impl Fn(&mut S, bool) -> bool + 'static 
     let id = id.to_owned();
     move |s: &mut S, at| {
         let moved = s.ends().moves(&id, Event::AtEnd(at));
-        if moved { s.ends_mut().set_at_end(&id, at); }
+        if moved {
+            s.ends_mut().set_at_end(&id, at);
+        }
         moved
     }
 }
@@ -408,7 +494,13 @@ pub fn face(p: &Pal, radius: f32) -> El {
 /// Wraps the timeline's `scroll` with its bottom fade, scroll-edge callbacks, and styled
 /// scrollbar (`timeline-fade`). Callers that keep `pills` in a sibling region can memoize this
 /// subtree independently of pill and job updates (`ours.md` §3.2) and pass it to [`over_scroll`].
-pub fn timeline_scroll<S: TimelineHost>(s: &S, p: &Pal, id: &str, scroll: El, has_pills: bool) -> El {
+pub fn timeline_scroll<S: TimelineHost>(
+    s: &S,
+    p: &Pal,
+    id: &str,
+    scroll: El,
+    has_pills: bool,
+) -> El {
     let edge = fade(s, lane(has_pills));
     col()
         .key("timeline-fade")
@@ -438,11 +530,27 @@ pub fn over<S: TimelineHost>(s: &S, p: &Pal, id: &str, scroll: El, pills: Vec<El
 }
 
 /// [`over`] taking an already-built `timeline-fade` subtree from [`timeline_scroll`].
-pub fn over_scroll<S: TimelineHost>(s: &S, p: &Pal, id: &str, scroll_fade: El, pills: Vec<El>, top: f32) -> El {
+pub fn over_scroll<S: TimelineHost>(
+    s: &S,
+    p: &Pal,
+    id: &str,
+    scroll_fade: El,
+    pills: Vec<El>,
+    top: f32,
+) -> El {
     let shown = s.ends().far(id);
     // Timeline knobs: 0.15 s in, 0.11 s out, rising 4 pt as it shows (`translate-y-1`).
-    let (enter, leave) = (crate::knobs::jump(s.knobs(), true), crate::knobs::jump(s.knobs(), false));
-    let look = s.ends().looks.borrow_mut().entry(id.to_owned()).or_insert_with(|| Look::new(shown, rise(s))).clone();
+    let (enter, leave) = (
+        crate::knobs::jump(s.knobs(), true),
+        crate::knobs::jump(s.knobs(), false),
+    );
+    let look = s
+        .ends()
+        .looks
+        .borrow_mut()
+        .entry(id.to_owned())
+        .or_insert_with(|| Look::new(shown, rise(s)))
+        .clone();
     show_look(s, id, shown);
     let target = format!("scroll-{id}");
     let session = id.to_owned();
@@ -471,26 +579,53 @@ pub fn over_scroll<S: TimelineHost>(s: &S, p: &Pal, id: &str, scroll_fade: El, p
     if !shown {
         button = button.inert();
     }
-    let button = el().key("jump-rise").live_offset(look.rise_in.smooth_with(enter)).child(button);
+    let button = el()
+        .key("jump-rise")
+        .live_offset(look.rise_in.smooth_with(enter))
+        .child(button);
     // A pill's height whatever shows, so the 28 pt button sits where it does beside the 32 pt
     // capsule and doesn't move 2 pt when one comes or goes.
-    let mut lane = row().key("activity-lane").w_full().max_w(crate::style::dock_w()).min_h(chip_height()).center_y();
+    let mut lane = row()
+        .key("activity-lane")
+        .w_full()
+        .max_w(crate::style::dock_w())
+        .min_h(chip_height())
+        .center_y();
     if !s.reduced_motion() {
-        lane = lane.animate_layout().animated_changes().motion(opencode_ui::roll::SLIDE);
+        lane = lane
+            .animate_layout()
+            .animated_changes()
+            .motion(opencode_ui::roll::SLIDE);
     }
     let lane = match s.lane_align() {
         Align::Start => lane.children(pills).child(spacer()),
         Align::End => lane.child(spacer()).children(pills),
         // Centred on the lane whatever sits at its end: over it, out of its flow.
-        Align::Center => lane.child(spacer()).children((!pills.is_empty()).then(|| row().key("activity-centre").pin(Some(0.0), Some(0.0), Some(0.0), Some(0.0)).center().children(pills))),
+        Align::Center => lane.child(spacer()).children((!pills.is_empty()).then(|| {
+            row()
+                .key("activity-centre")
+                .pin(Some(0.0), Some(0.0), Some(0.0), Some(0.0))
+                .center()
+                .children(pills)
+        })),
     };
     // Pills at the right end the lane where Desktop's do, at the composer's end, so the button
     // stands centred above the composer there, as Desktop's always does.
-    let (lane, centred) = if s.knobs().get(&crate::knobs::JUMP_PLACE) as usize == 1 || s.lane_align() == Align::End {
-        (lane, Some(row().key("jump-centre").pin(Some(0.0), None, Some(0.0), Some(LIFT)).center().child(button)))
-    } else {
-        (lane.child(button), None)
-    };
+    let (lane, centred) =
+        if s.knobs().get(&crate::knobs::JUMP_PLACE) as usize == 1 || s.lane_align() == Align::End {
+            (
+                lane,
+                Some(
+                    row()
+                        .key("jump-centre")
+                        .pin(Some(0.0), None, Some(0.0), Some(LIFT))
+                        .center()
+                        .child(button),
+                ),
+            )
+        } else {
+            (lane.child(button), None)
+        };
     col()
         .key("timeline-area")
         .grow(1.0)
@@ -501,9 +636,21 @@ pub fn over_scroll<S: TimelineHost>(s: &S, p: &Pal, id: &str, scroll_fade: El, p
         // Rune's scroll bar, under the jump button and pills, which keep their presses where
         // they overlap it.
         .child(scroll_fade)
-        .child(row().key("jump-lane").pin(Some(0.0), None, Some(0.0), Some(GAP)).px(DOCK_SIDE).center().child(lane))
+        .child(
+            row()
+                .key("jump-lane")
+                .pin(Some(0.0), None, Some(0.0), Some(GAP))
+                .px(DOCK_SIDE)
+                .center()
+                .child(lane),
+        )
         .children(centred)
         // Over the timeline's top edge, not in it: a row there would move what's on screen.
-        .children(s.loading_older(id).then(|| row().key("older-loading").pin(Some(0.0), Some(top + 12.0), Some(0.0), None).center()
-            .child(activity_ring(p))))
+        .children(s.loading_older(id).then(|| {
+            row()
+                .key("older-loading")
+                .pin(Some(0.0), Some(top + 12.0), Some(0.0), None)
+                .center()
+                .child(activity_ring(p))
+        }))
 }

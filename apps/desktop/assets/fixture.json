@@ -104,15 +104,18 @@
    }
   },
   {
-   "id": "gpt-6-astra",
+   "id": "gpt-6.3-astra",
    "provider": "openai",
    "group": "OpenAI",
-   "name": "GPT-6 Astra",
+   "name": "GPT-6.3 Astra",
    "variants": [
-    "low",
-    "medium",
-    "high"
-   ],
+     "low",
+     "medium",
+     "high",
+     "xhigh",
+     "max",
+     "ultra"
+    ],
    "limit": {
     "context": 400000
    }

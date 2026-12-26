@@ -4,7 +4,10 @@
 //! (`cursor <= arrived`), Markdown-safe (never flashes unclosed `*`, `` ` ``, `[label](url`, or
 //! dangling block markers), strictly monotonic, and draining over 80 ms when a turn ends.
 
-use std::{cell::Cell, collections::{HashMap, HashSet}};
+use std::{
+    cell::Cell,
+    collections::{HashMap, HashSet},
+};
 
 use rune::Tx;
 
@@ -37,7 +40,13 @@ pub struct Hold {
 enum Poll {
     #[default]
     Unversioned,
-    Current { session: String, version: u64, live: bool, instant: bool, len: usize },
+    Current {
+        session: String,
+        version: u64,
+        live: bool,
+        instant: bool,
+        len: usize,
+    },
 }
 
 /// Explicit lifecycle phase for one dripping text part.
@@ -70,15 +79,26 @@ const DRAIN: f64 = 0.08;
 
 /// Target drip cadence: 120 Hz on ProMotion displays, 60 Hz otherwise.
 fn drip_step(hz: Option<f64>) -> f64 {
-    let hz = hz.filter(|h| h.is_finite() && *h >= 30.0).unwrap_or(60.0).clamp(60.0, 120.0);
+    let hz = hz
+        .filter(|h| h.is_finite() && *h >= 30.0)
+        .unwrap_or(60.0)
+        .clamp(60.0, 120.0);
     1.0 / hz
 }
 
 impl Drip {
     fn new(len: usize, live: bool, already_seen: bool, reduced: bool, now: f64) -> Self {
-        let start = if live && !already_seen && !reduced && len <= 256 { 0 } else { len };
+        let start = if live && !already_seen && !reduced && len <= 256 {
+            0
+        } else {
+            len
+        };
         Self {
-            phase: if live { DripPhase::Streaming } else { DripPhase::Done },
+            phase: if live {
+                DripPhase::Streaming
+            } else {
+                DripPhase::Done
+            },
             message: 0,
             cursor: start as f64,
             rate: 120.0,
@@ -91,16 +111,28 @@ impl Drip {
     }
 
     /// Advances the drip state against `text` at `now`, returning `(changed, next_wake)`.
-    fn step(&mut self, text: &str, live: bool, instant: bool, now: f64, step_dt: f64) -> (bool, Option<f64>) {
+    fn step(
+        &mut self,
+        text: &str,
+        live: bool,
+        instant: bool,
+        now: f64,
+        step_dt: f64,
+    ) -> (bool, Option<f64>) {
         let len = text.len();
         if instant || len < self.last_len {
-            let changed = self.shown != len || self.last_len != len || self.phase != DripPhase::Done;
+            let changed =
+                self.shown != len || self.last_len != len || self.phase != DripPhase::Done;
             self.cursor = len as f64;
             self.shown = len;
             self.last_len = len;
             self.last_arrival = now;
             self.last_tick = now;
-            self.phase = if live { DripPhase::Streaming } else { DripPhase::Done };
+            self.phase = if live {
+                DripPhase::Streaming
+            } else {
+                DripPhase::Done
+            };
             return (changed, None);
         }
         if len > self.last_len {
@@ -111,8 +143,13 @@ impl Drip {
         }
         self.phase = match (self.phase, live) {
             (_, true) => DripPhase::Streaming,
-            (DripPhase::Streaming, false) if self.shown < len => DripPhase::Draining { started_at: now, from: self.shown },
-            (DripPhase::Draining { started_at, from }, false) if self.shown < len => DripPhase::Draining { started_at, from },
+            (DripPhase::Streaming, false) if self.shown < len => DripPhase::Draining {
+                started_at: now,
+                from: self.shown,
+            },
+            (DripPhase::Draining { started_at, from }, false) if self.shown < len => {
+                DripPhase::Draining { started_at, from }
+            }
             _ => DripPhase::Done,
         };
         let dt = (now - self.last_tick).clamp(0.0, 0.1);
@@ -124,9 +161,17 @@ impl Drip {
                     let tau = (self.ema_batch_dt * 1.15).clamp(0.055, 0.140);
                     let v_target = (backlog / tau).max(60.0);
                     let smooth_tau = if v_target > self.rate { 0.035 } else { 0.11 };
-                    let alpha = if dt > 0.0 { 1.0 - (-dt / smooth_tau).exp() } else { 0.25 };
+                    let alpha = if dt > 0.0 {
+                        1.0 - (-dt / smooth_tau).exp()
+                    } else {
+                        0.25
+                    };
                     self.rate += (v_target - self.rate) * alpha;
-                    let step = if dt > 0.0 { self.rate * dt } else { self.rate * step_dt };
+                    let step = if dt > 0.0 {
+                        self.rate * dt
+                    } else {
+                        self.rate * step_dt
+                    };
                     self.cursor = (self.cursor + step).min(len as f64);
                 }
                 self.cursor.floor() as usize
@@ -135,7 +180,11 @@ impl Drip {
                 let done = ((now - started_at) / DRAIN).clamp(0.0, 1.0);
                 let c = from as f64 + (len.saturating_sub(from) as f64) * done;
                 self.cursor = c.max(self.cursor).min(len as f64);
-                if done >= 1.0 { len } else { self.cursor.floor() as usize }
+                if done >= 1.0 {
+                    len
+                } else {
+                    self.cursor.floor() as usize
+                }
             }
             DripPhase::Done => {
                 self.cursor = len as f64;
@@ -170,7 +219,11 @@ impl Hold {
         if self.drip.is_empty() {
             return None;
         }
-        self.drip.get(session)?.get(message)?.get(&part).map(|d| d.shown)
+        self.drip
+            .get(session)?
+            .get(message)?
+            .get(&part)
+            .map(|d| d.shown)
     }
 
     /// True while Adaptive Drip is still releasing buffered bytes for `message` in `session`, so
@@ -179,7 +232,9 @@ impl Hold {
         if self.drip.is_empty() {
             return false;
         }
-        self.drip.get(session).and_then(|s| s.get(message))
+        self.drip
+            .get(session)
+            .and_then(|s| s.get(message))
             .is_some_and(|parts| parts.values().any(|d| d.shown < d.last_len))
     }
 }
@@ -207,7 +262,13 @@ pub fn poll<S: TimelineHost>(s: &mut S, now: f64, tx: &mut Tx) -> bool {
     let instant = reduced || (!live && stopped);
     let version = s.transcript_version(&sid);
     let prior = match &s.line_hold().poll {
-        Poll::Current { session, version, live: l, instant: i, len } if session == &sid && *l == live && *i == instant => Some((*version, *len)),
+        Poll::Current {
+            session,
+            version,
+            live: l,
+            instant: i,
+            len,
+        } if session == &sid && *l == live && *i == instant => Some((*version, *len)),
         _ => None,
     };
     if prior.is_some_and(|(v, _)| Some(v) == version) && s.line_hold().pending.is_empty() {
@@ -215,7 +276,11 @@ pub fn poll<S: TimelineHost>(s: &mut S, now: f64, tx: &mut Tx) -> bool {
         return false;
     }
     let from = prior.map_or(0, |(v, _)| {
-        if Some(v) == version { usize::MAX } else { s.transcript_changed_from(&sid, v).unwrap_or(0) }
+        if Some(v) == version {
+            usize::MAX
+        } else {
+            s.transcript_changed_from(&sid, v).unwrap_or(0)
+        }
     });
     let step_dt = drip_step(s.display_hz());
     let mut hold = std::mem::take(s.line_hold_mut());
@@ -225,32 +290,74 @@ pub fn poll<S: TimelineHost>(s: &mut S, now: f64, tx: &mut Tx) -> bool {
     let mut checked = None;
     s.with_transcript(&sid, |t| {
         let from = if prior.is_none_or(|(_, len)| t.messages.len() < len)
-            || t.messages.iter().skip(from).any(|m| matches!(m, opencode_kit::model::Message::User { .. }))
-        { 0 } else { from };
+            || t.messages
+                .iter()
+                .skip(from)
+                .any(|m| matches!(m, opencode_kit::model::Message::User { .. }))
+        {
+            0
+        } else {
+            from
+        };
         let mut targets = std::mem::take(&mut hold.pending);
-        if from == 0 { targets.clear(); }
+        if from == 0 {
+            targets.clear();
+        }
         // Only edited/new messages need discovery. A caught-up old part is revisited if its
         // message changes; a part still dripping stays in `pending` until it catches up.
-        for (mi, m) in t.messages.iter().enumerate().skip(from).rev()
+        for (mi, m) in t
+            .messages
+            .iter()
+            .enumerate()
+            .skip(from)
+            .rev()
             .take_while(|(_, m)| !matches!(**m, opencode_kit::model::Message::User { .. }))
         {
-            let opencode_kit::model::Message::Assistant(a) = m else { continue };
-            targets.extend(a.parts.iter().enumerate().filter_map(|(pi, p)| matches!(p, opencode_kit::model::Part::Text { .. }).then_some((mi, pi))));
+            let opencode_kit::model::Message::Assistant(a) = m else {
+                continue;
+            };
+            targets.extend(a.parts.iter().enumerate().filter_map(|(pi, p)| {
+                matches!(p, opencode_kit::model::Part::Text { .. }).then_some((mi, pi))
+            }));
         }
         targets.sort_unstable();
         targets.dedup();
         for (mi, i) in targets {
-            let Some(opencode_kit::model::Message::Assistant(a)) = t.messages.get(mi) else { continue };
-            let Some(opencode_kit::model::Part::Text { text }) = a.parts.get(i) else { continue };
-            if text.trim().is_empty() { continue; }
-            let key = PartKey { session: sid.clone(), message: a.id.clone(), part: i };
-            let existing = hold.drip.get(&sid).and_then(|s| s.get(&a.id)).is_some_and(|p| p.contains_key(&i));
-            if !live && !existing { continue; }
+            let Some(opencode_kit::model::Message::Assistant(a)) = t.messages.get(mi) else {
+                continue;
+            };
+            let Some(opencode_kit::model::Part::Text { text }) = a.parts.get(i) else {
+                continue;
+            };
+            if text.trim().is_empty() {
+                continue;
+            }
+            let key = PartKey {
+                session: sid.clone(),
+                message: a.id.clone(),
+                part: i,
+            };
+            let existing = hold
+                .drip
+                .get(&sid)
+                .and_then(|s| s.get(&a.id))
+                .is_some_and(|p| p.contains_key(&i));
+            if !live && !existing {
+                continue;
+            }
             let already_seen = hold.seen.contains(&key);
-            let d = hold.drip.entry(sid.clone()).or_default().entry(a.id.clone()).or_default().entry(i)
+            let d = hold
+                .drip
+                .entry(sid.clone())
+                .or_default()
+                .entry(a.id.clone())
+                .or_default()
+                .entry(i)
                 .or_insert_with(|| Drip::new(text.len(), live, already_seen, instant, now));
             // Skipped settled parts still experience the same per-frame dt on their next delta.
-            if existing { d.last_tick = hold.last_poll.get(); }
+            if existing {
+                d.last_tick = hold.last_poll.get();
+            }
             d.message = mi;
             let (c, wake) = d.step(text, live, instant, now, step_dt);
             changed |= c;
@@ -259,7 +366,9 @@ pub fn poll<S: TimelineHost>(s: &mut S, now: f64, tx: &mut Tx) -> bool {
                 hold.pending.push((mi, i));
             }
             if d.shown >= d.last_len && d.last_len > 0 {
-                if hold.seen.len() > 256 { hold.seen.clear(); }
+                if hold.seen.len() > 256 {
+                    hold.seen.clear();
+                }
                 hold.seen.insert(key.clone());
             }
             live_keys.insert((mi, i));
@@ -268,7 +377,8 @@ pub fn poll<S: TimelineHost>(s: &mut S, now: f64, tx: &mut Tx) -> bool {
             messages.retain(|_, parts| {
                 let before = parts.len();
                 parts.retain(|&part, d| {
-                    session == &sid && (d.message < from || live_keys.contains(&(d.message, part)))
+                    session == &sid
+                        && (d.message < from || live_keys.contains(&(d.message, part)))
                         && !matches!(d.phase, DripPhase::Done)
                 });
                 changed |= parts.len() != before;
@@ -279,7 +389,13 @@ pub fn poll<S: TimelineHost>(s: &mut S, now: f64, tx: &mut Tx) -> bool {
         checked = Some(t.messages.len());
     });
     hold.poll = match (version, checked) {
-        (Some(version), Some(len)) => Poll::Current { session: sid, version, live, instant, len },
+        (Some(version), Some(len)) => Poll::Current {
+            session: sid,
+            version,
+            live,
+            instant,
+            len,
+        },
         _ => Poll::Unversioned,
     };
     hold.last_poll.set(now);
@@ -355,7 +471,10 @@ fn is_bare_block_prefix(line: &str) -> bool {
     if matches!(line, "-" | "*" | "+" | ">" | "|" | "---" | "***" | "___") {
         return true;
     }
-    let stem = line.strip_suffix('.').or_else(|| line.strip_suffix(')')).unwrap_or(line);
+    let stem = line
+        .strip_suffix('.')
+        .or_else(|| line.strip_suffix(')'))
+        .unwrap_or(line);
     if !stem.is_empty() && stem.len() <= 4 && stem.bytes().all(|b| b.is_ascii_digit()) {
         return true;
     }

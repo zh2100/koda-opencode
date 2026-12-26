@@ -213,9 +213,7 @@ pub fn view(s: &App, p: &Pal) -> El {
     let layout = settings.shown_layout();
     let multi_server = input.servers.len() > 1;
 
-    let home_active = *s.route == Route::Home && !s.settings_open();
     let auto_active = *s.route == Route::Automations && !s.settings_open();
-    let (_, home_glyph) = crate::view::sidebar::pinned_area::home_label(s);
     let actions = col()
         .key("nav-sessions-actions")
         .w_full()
@@ -223,13 +221,6 @@ pub fn view(s: &App, p: &Pal) -> El {
         .child(
             action_btn(p, "nav-new", &ic::EDIT, t!("command.session.new"), false)
                 .on_press_tx(|s: &mut App, tx: &mut Tx| s.new_session(tx)),
-        )
-        // Under New navigation Sessions mode, Home hosts inline search (`homeSearch`, `opencode#67795`).
-        .child(
-            action_btn(p, "nav-home", home_glyph, t!("navigation.allSessions"), home_active)
-                .on_press_tx(|s: &mut App, tx: &mut Tx| {
-                    s.toggle_home(tx);
-                }),
         )
         .child(
             action_btn(p, "nav-automations", &crate::automations::CLOCK, t!("automations.title"), auto_active)

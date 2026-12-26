@@ -168,19 +168,8 @@ const TABLE: &[Entry] = &[
         s.select_nth(8, tx);
         true
     }),
-    // ── Global (checked ahead of field editing in composer/Home search, and after picker_key) ───
-    // Top tabs have no sidebar: the keys pass through, as Desktop registers no command there.
+    // ── Global (checked ahead of field editing and after picker_key) ───
     direct(Bind::Sidebar, Phase::Global, false, |s, tx| s.shows_sidebar() && s.toggle_sidebar(tx)),
-    // Matches Desktop's `home.toggle` (`packages/app/src/shell/titlebar/titlebar.tsx`): opens the
-    // project browser when project navigation is active, toggles back to the previous tab when
-    // already on Home, and focuses Home search when entering Home. Kept direct rather than routed
-    // through the hidden `"home"` command (which currently calls `go_home`) to avoid changing behaviour.
-    direct(Bind::Home, Phase::Global, false, |s, tx| {
-        if s.toggle_home(tx) {
-            s.focus_home_search(tx);
-        }
-        true
-    }),
 ];
 
 // Compile-time check: a `Bind` can appear at most once in `TABLE`.
@@ -242,8 +231,7 @@ pub fn run(s: &mut App, ev: &KeyEvent, tx: &mut Tx) -> bool {
     dispatch(s, entry, tx)
 }
 
-/// Runs `Phase::Global` window commands (`Bind::Sidebar`, `Bind::Home`), trying each matching entry
-/// in order so a disabled `Bind::Sidebar` on top tabs still lets `Bind::Home` match if overridden.
+/// Runs `Phase::Global` window commands, trying each matching entry in order.
 pub(crate) fn run_global(s: &mut App, ev: &KeyEvent, tx: &mut Tx) -> bool {
     for &entry in TABLE {
         if entry.phase == Phase::Global && entry.bind.matches_tx(ev, tx) && dispatch(s, entry, tx) {

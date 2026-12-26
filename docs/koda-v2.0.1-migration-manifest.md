@@ -76,3 +76,25 @@
 阶段 11 的 Koda 变量、路径、服务发现、安装器和发行开关迁移已收口。`opencode-feature-*`、`opencode-desktop` 和 `opencode-kit` 等 crate/package 名称按架构约束保留，并作为显式迁移清单保留项。
 
 最终状态为有条件通过：关键 crate、桌面构建、setup 生成和版本启动均通过。guardrails 因当前工作目录没有 `.git` 元数据无法运行，macOS 原生打包因当前平台不可用，均已登记为环境条件。
+
+### 阶段 15 Git 基线复核补充（2026-12-24）
+
+- `D:\opencode\.git` 已迁移到 V2.0 工作区，并建立 `koda-v2.0-workspace` 本地 V2.0 基线分支。V1.0 `dev` 历史保留，不与当前 V2.0 文件树混用。
+- guardrails 已恢复到可执行状态，8/11 项通过。剩余 arch-check、file-size 和 folder-shape 错误均来自当前 V2.0 设置模块的大文件和目录族结构，列为后续结构收口项。
+
+### 阶段 16 结构收口复核补充（2026-12-24）
+
+- 设置提供商、项目、worktree、任务、搜索和公共控件按职责拆分到子模块，保持既有服务和配置迁移边界不变。
+- `pwsh scripts/guardrails.ps1` 已恢复为 11/11 通过。`arch-check` 报告 0 个 desktop/features/crates 文件超过 800 行硬上限，`folder-shape`、`cursor-allow` 和其他 guardrails 均通过。
+- `cargo check -p opencode-feature-settings --offline -j 1` 和设置 Ghostty-VT 静态库缓存后的 `cargo check -p opencode-desktop --offline -j 1` 均通过。
+- 本批不新增自动化测试，不重复实现阶段 3、4 的提供商或作图功能，图片编辑服务继续不作为发布阻塞项。
+
+阶段 16 结构收口通过，V2.0.1 Windows 发布链路保持可构建。
+
+### macOS 原生验收延期记录（2026-12-24）
+
+macOS 原生构建和 `.app` 运行验收暂因当前 Windows 环境跳过，待 macOS runner 可用后单独执行。Windows V2.0.1 发布链路和 guardrails 结果保持通过。
+
+### 阶段 17 Windows release 回归复核（2026-12-25）
+
+阶段 16 最新源码已重新构建 Windows release 并完成解压启动/退出验收。最终包使用 `OPENCODE_CLI_VERSION=2.6.7` 固定 CLI 版本，桌面端为 `koda 2.0.1 (local)`，CLI 为 `opencode v2.6.7`。第一次 local 渠道打包得到 dev CLI 的问题已登记并修正，最终验收包为 `build/artifacts-stage17-release3/`。

@@ -30,7 +30,12 @@ pub enum GroupBy {
 }
 
 impl GroupBy {
-    pub const GROUPED: [GroupBy; 4] = [GroupBy::Date, GroupBy::Status, GroupBy::Project, GroupBy::Server];
+    pub const GROUPED: [GroupBy; 4] = [
+        GroupBy::Date,
+        GroupBy::Status,
+        GroupBy::Project,
+        GroupBy::Server,
+    ];
 
     pub fn name(self) -> &'static str {
         match self {
@@ -261,7 +266,9 @@ pub fn current(s: &App) -> &RecentView {
 }
 
 pub fn restore(s: &mut App) {
-    let view = crate::storage::json(GLOBAL, KEY).map(|v| RecentView::from_json(&v)).unwrap_or_default();
+    let view = crate::storage::json(GLOBAL, KEY)
+        .map(|v| RecentView::from_json(&v))
+        .unwrap_or_default();
     s.kernel.slots.get_mut(&RECENT_VIEW).view = view;
 }
 
@@ -323,24 +330,41 @@ pub fn build_groups<T>(
             if view.direction == Direction::Asc {
                 order.reverse();
             }
-            let specs: Vec<(String, String)> = order.into_iter().map(|d| (d.id().to_owned(), d.label().to_owned())).collect();
+            let specs: Vec<(String, String)> = order
+                .into_iter()
+                .map(|d| (d.id().to_owned(), d.label().to_owned()))
+                .collect();
             let by = |r: &ViewRow<T>| {
-                let ts = if view.sort_by == SortBy::Created { r.created } else { r.updated };
+                let ts = if view.sort_by == SortBy::Created {
+                    r.created
+                } else {
+                    r.updated
+                };
                 date_bucket(now_ms, ts).id().to_owned()
             };
             fixed_groups(view.group_by, view.empty_groups, &specs, rows, by)
         }
         GroupBy::Status => {
-            let specs: Vec<(String, String)> = RecentStatus::ALL.into_iter().map(|s| (s.id().to_owned(), s.label().to_owned())).collect();
-            fixed_groups(view.group_by, view.empty_groups, &specs, rows, |r| r.status.id().to_owned())
+            let specs: Vec<(String, String)> = RecentStatus::ALL
+                .into_iter()
+                .map(|s| (s.id().to_owned(), s.label().to_owned()))
+                .collect();
+            fixed_groups(view.group_by, view.empty_groups, &specs, rows, |r| {
+                r.status.id().to_owned()
+            })
         }
-        GroupBy::Server => fixed_groups(view.group_by, view.empty_groups, servers, rows, |r| r.server.clone()),
+        GroupBy::Server => fixed_groups(view.group_by, view.empty_groups, servers, rows, |r| {
+            r.server.clone()
+        }),
         GroupBy::Project => {
             let mut projects: BTreeMap<String, String> = BTreeMap::new();
             for row in &rows {
                 let (id, label) = match &row.project {
                     Some((k, l)) => (k.clone(), l.clone()),
-                    None => (NO_PROJECT.to_owned(), t!("sidebar.recent.group.project.none").to_owned()),
+                    None => (
+                        NO_PROJECT.to_owned(),
+                        t!("sidebar.recent.group.project.none").to_owned(),
+                    ),
                 };
                 projects.entry(id).or_insert(label);
             }
@@ -351,7 +375,9 @@ pub fn build_groups<T>(
                 _ => rune::text::compare_names(&a.1, &b.1),
             });
             fixed_groups(view.group_by, false, &specs, rows, |r| {
-                r.project.as_ref().map_or_else(|| NO_PROJECT.to_owned(), |(k, _)| k.clone())
+                r.project
+                    .as_ref()
+                    .map_or_else(|| NO_PROJECT.to_owned(), |(k, _)| k.clone())
             })
         }
     }
@@ -390,8 +416,14 @@ fn compare_rows<T>(view: &RecentView, a: &ViewRow<T>, b: &ViewRow<T>) -> std::cm
         SortBy::Created => b.created.cmp(&a.created),
         SortBy::Updated => b.updated.cmp(&a.updated),
     };
-    let primary = if view.direction == Direction::Asc { primary.reverse() } else { primary };
-    primary.then_with(|| b.updated.cmp(&a.updated)).then_with(|| a.key.cmp(&b.key))
+    let primary = if view.direction == Direction::Asc {
+        primary.reverse()
+    } else {
+        primary
+    };
+    primary
+        .then_with(|| b.updated.cmp(&a.updated))
+        .then_with(|| a.key.cmp(&b.key))
 }
 
 fn date_bucket(now_ms: i64, ts_ms: i64) -> RecentDate {
@@ -413,7 +445,13 @@ fn date_bucket(now_ms: i64, ts_ms: i64) -> RecentDate {
 }
 
 /// Relative time or status metadata shown when `RecentView::metadata` is enabled.
-pub fn meta_label(view: &RecentView, status: RecentStatus, created: i64, updated: i64, now_ms: i64) -> Option<String> {
+pub fn meta_label(
+    view: &RecentView,
+    status: RecentStatus,
+    created: i64,
+    updated: i64,
+    now_ms: i64,
+) -> Option<String> {
     if !view.metadata {
         return None;
     }
@@ -422,7 +460,13 @@ pub fn meta_label(view: &RecentView, status: RecentStatus, created: i64, updated
         RecentStatus::Working => return Some(t!("sidebar.recent.meta.working").to_owned()),
         RecentStatus::Unread | RecentStatus::Read => {}
     }
-    let ts = if view.sort_by == SortBy::Created { created } else if updated > 0 { updated } else { created };
+    let ts = if view.sort_by == SortBy::Created {
+        created
+    } else if updated > 0 {
+        updated
+    } else {
+        created
+    };
     let secs = ((now_ms - ts).max(0)) / 1000;
     if secs < 60 {
         return Some(t!("sidebar.inbox.time.now").to_owned());
@@ -441,31 +485,57 @@ pub fn open_menu(s: &mut App, trigger_key: String, tx: &mut Tx) {
     let view = current(s).clone();
     let mut group_menu = Menu::new(t!("sidebar.recent.view.groupBy")).min_width(160.0);
     for g in GroupBy::GROUPED {
-        group_menu = group_menu.item(Item::new(format!("group:{}", g.name()), g.label()).checked(view.group_by == g));
+        group_menu = group_menu
+            .item(Item::new(format!("group:{}", g.name()), g.label()).checked(view.group_by == g));
     }
-    group_menu = group_menu
-        .separator()
-        .item(Item::new("group:none", GroupBy::None.label()).checked(view.group_by == GroupBy::None));
+    group_menu = group_menu.separator().item(
+        Item::new("group:none", GroupBy::None.label()).checked(view.group_by == GroupBy::None),
+    );
 
     let mut sort_menu = Menu::new(t!("sidebar.recent.view.sortBy")).min_width(160.0);
     for by in SortBy::ALL {
-        sort_menu = sort_menu.item(Item::new(format!("sort:{}", by.name()), by.label()).checked(view.sort_by == by));
+        sort_menu = sort_menu
+            .item(Item::new(format!("sort:{}", by.name()), by.label()).checked(view.sort_by == by));
     }
     sort_menu = sort_menu.separator();
     for dir in Direction::ALL {
-        sort_menu = sort_menu.item(Item::new(format!("dir:{}", dir.name()), dir.label()).checked(view.direction == dir));
+        sort_menu = sort_menu.item(
+            Item::new(format!("dir:{}", dir.name()), dir.label()).checked(view.direction == dir),
+        );
     }
 
     let show_menu = Menu::new(t!("sidebar.recent.view.show"))
         .min_width(160.0)
-        .item(Item::new("show:metadata", t!("sidebar.recent.view.show.metadata")).checked(view.metadata))
-        .item(Item::new("show:empty", t!("sidebar.recent.view.show.emptyGroups")).checked(view.empty_groups));
+        .item(
+            Item::new("show:metadata", t!("sidebar.recent.view.show.metadata"))
+                .checked(view.metadata),
+        )
+        .item(
+            Item::new("show:empty", t!("sidebar.recent.view.show.emptyGroups"))
+                .checked(view.empty_groups),
+        );
 
     let menu = Menu::new(t!("sidebar.recent.view.options"))
         .min_width(200.0)
         .gap(4.0)
-        .submenu("group", format!("{}  ·  {}", t!("sidebar.recent.view.groupBy"), view.group_by.label()), group_menu)
-        .submenu("sort", format!("{}  ·  {}", t!("sidebar.recent.view.sortBy"), view.sort_by.label()), sort_menu)
+        .submenu(
+            "group",
+            format!(
+                "{}  ·  {}",
+                t!("sidebar.recent.view.groupBy"),
+                view.group_by.label()
+            ),
+            group_menu,
+        )
+        .submenu(
+            "sort",
+            format!(
+                "{}  ·  {}",
+                t!("sidebar.recent.view.sortBy"),
+                view.sort_by.label()
+            ),
+            sort_menu,
+        )
         .submenu("show", t!("sidebar.recent.view.show"), show_menu)
         .separator()
         .item(Item::new("reset", t!("sidebar.recent.view.reset")).enabled(!view.is_default()))

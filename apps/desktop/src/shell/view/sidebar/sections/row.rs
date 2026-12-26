@@ -21,12 +21,24 @@ const BADGE_FONT: TextStyle = TextStyle::new(11.0, 560.0).lh(14.0).features("\"t
 
 /// `what` centred in the slot, out of flow: the button that shares the slot can't push it aside.
 pub(super) fn in_slot(what: El) -> El {
-    row().key("mark").absolute(0.0, 0.0).size(SLOT, SLOT).center().a11y_hidden().child(what)
+    row()
+        .key("mark")
+        .absolute(0.0, 0.0)
+        .size(SLOT, SLOT)
+        .center()
+        .a11y_hidden()
+        .child(what)
 }
 
 /// What a status draws in the slot: the busy glyph, or a 7 pt dot.
 pub(super) fn status_mark(p: &Pal, status: TabItemStatus) -> El {
-    let dot = |key: &'static str, c: Color| el().key(key).size(7.0, 7.0).radius(3.5).fill(c).a11y_hidden();
+    let dot = |key: &'static str, c: Color| {
+        el().key(key)
+            .size(7.0, 7.0)
+            .radius(3.5)
+            .fill(c)
+            .a11y_hidden()
+    };
     match status {
         TabItemStatus::Busy => session_view::style::tab_busy_glyph(crate::palette::kit(p), 14.0),
         TabItemStatus::Attention => dot("attention", p.warning),
@@ -36,7 +48,15 @@ pub(super) fn status_mark(p: &Pal, status: TabItemStatus) -> El {
 }
 
 /// `over`: this tab flies above the others (its section was just made).
-pub(super) fn tab_row(s: &App, p: &Pal, t: &crate::tabs::Tab, index: usize, nav_order: &[String], show_hints: bool, over: bool) -> El {
+pub(super) fn tab_row(
+    s: &App,
+    p: &Pal,
+    t: &crate::tabs::Tab,
+    index: usize,
+    nav_order: &[String],
+    show_hints: bool,
+    over: bool,
+) -> El {
     let st = sec::state(s);
     let uid = t.uid();
     let draft = t.is_draft();
@@ -49,23 +69,58 @@ pub(super) fn tab_row(s: &App, p: &Pal, t: &crate::tabs::Tab, index: usize, nav_
     let lifted = matches!(carried, Some(Carried::Lead(_)));
     let drag_count = st.drag.carried_count(&uid);
     let raw_mark = crate::view::tab_strip::status(s, t);
-    let muted = !draft && s.project_navigation() && crate::session_menu::preferences::muted(&t.server, &t.id) && raw_mark != Some(TabItemStatus::Busy);
+    let muted = !draft
+        && s.project_navigation()
+        && crate::session_menu::preferences::muted(&t.server, &t.id)
+        && raw_mark != Some(TabItemStatus::Busy);
     let mark = if muted { None } else { raw_mark };
-    let shortcut = nav_order.iter().position(|u| u == &uid).filter(|&i| i < 9).map(|i| i + 1);
+    let shortcut = nav_order
+        .iter()
+        .position(|u| u == &uid)
+        .filter(|&i| i < 9)
+        .map(|i| i + 1);
     let avatar = match (draft, shortcut) {
         (true, Some(n)) => crate::view::tab_strip::draft_avatar(p, active, n, show_hints),
-        (true, None) => icon(&crate::view::tab_strip::DRAFT_PENCIL, 16.0).color(if active { p.icon } else { p.icon_muted }),
-        (false, _) => crate::icons::tab_badge(s, p, face.project, &project_or_dir(face.project, face.dir), shortcut, show_hints),
+        (true, None) => icon(&crate::view::tab_strip::DRAFT_PENCIL, 16.0).color(if active {
+            p.icon
+        } else {
+            p.icon_muted
+        }),
+        (false, _) => crate::icons::tab_badge(
+            s,
+            p,
+            face.project,
+            &project_or_dir(face.project, face.dir),
+            shortcut,
+            show_hints,
+        ),
     };
-    let status = mark.filter(|m| !active || matches!(m, TabItemStatus::Busy | TabItemStatus::Attention)).map(|m| status_mark(p, m));
+    let status = mark
+        .filter(|m| !active || matches!(m, TabItemStatus::Busy | TabItemStatus::Attention))
+        .map(|m| status_mark(p, m));
     let editing = crate::session_menu_view::field(s, p, &target, UI_MED);
     let is_editing = editing.is_some();
-    let font = TextStyle { weight: UI_MED.weight, tracking: 0.0, ..UI };
+    let font = TextStyle {
+        weight: UI_MED.weight,
+        tracking: 0.0,
+        ..UI
+    };
     let ink = if active || picked { p.text } else { p.faint };
     let title = match editing {
-        Some(field) => row().key("title").grow(1.0).shrink().min_w(0.0).child(field),
+        Some(field) => row()
+            .key("title")
+            .grow(1.0)
+            .shrink()
+            .min_w(0.0)
+            .child(field),
         None if active || status.is_some() || drag_count.is_some() => {
-            let label = text(face.title.clone()).font(font).color(ink).grow(1.0).shrink().a11y_hidden().dir(rune::Direction::Auto);
+            let label = text(face.title.clone())
+                .font(font)
+                .color(ink)
+                .grow(1.0)
+                .shrink()
+                .a11y_hidden()
+                .dir(rune::Direction::Auto);
             row()
                 .key("title")
                 .grow(1.0)
@@ -76,8 +131,21 @@ pub(super) fn tab_row(s: &App, p: &Pal, t: &crate::tabs::Tab, index: usize, nav_
                 .child(label.truncate_fade_width(0.0).mr(-END_CLEAR))
         }
         None => {
-            let make = || text(face.title.clone()).font(font).color(ink).grow(1.0).shrink().a11y_hidden().dir(rune::Direction::Auto);
-            let rest = row().key("rest").pin(Some(0.0), Some(0.0), Some(0.0), Some(0.0)).center_y().child(make().truncate_fade_width(TITLE_FADE / font.size)).group_opacity(1.0, 0.0);
+            let make = || {
+                text(face.title.clone())
+                    .font(font)
+                    .color(ink)
+                    .grow(1.0)
+                    .shrink()
+                    .a11y_hidden()
+                    .dir(rune::Direction::Auto)
+            };
+            let rest = row()
+                .key("rest")
+                .pin(Some(0.0), Some(0.0), Some(0.0), Some(0.0))
+                .center_y()
+                .child(make().truncate_fade_width(TITLE_FADE / font.size))
+                .group_opacity(1.0, 0.0);
             let hov = row()
                 .key("emph")
                 .pin(Some(0.0), Some(0.0), Some(END_CLEAR), Some(0.0))
@@ -85,10 +153,19 @@ pub(super) fn tab_row(s: &App, p: &Pal, t: &crate::tabs::Tab, index: usize, nav_
                 .clip_fade_linear(0.0, 0.0, TITLE_FADE, 0.0)
                 .child(make().truncate_fade_width(0.0).mr(-END_CLEAR))
                 .group_opacity(0.0, 1.0);
-            el().key("title").grow(1.0).shrink().min_w(0.0).h(28.0).child(rest).child(hov)
+            el().key("title")
+                .grow(1.0)
+                .shrink()
+                .min_w(0.0)
+                .h(28.0)
+                .child(rest)
+                .child(hov)
         }
     };
-    let cut = |e: El| e.transition(rune::Transition::none()).motion_intent(rune::MotionIntent::CUT);
+    let cut = |e: El| {
+        e.transition(rune::Transition::none())
+            .motion_intent(rune::MotionIntent::CUT)
+    };
     let tail = (!is_editing).then(|| match drag_count {
         Some(n) => cut(row()
             .key("drag-count")
@@ -117,7 +194,8 @@ pub(super) fn tab_row(s: &App, p: &Pal, t: &crate::tabs::Tab, index: usize, nav_
                 .press(p.pressed)
                 .on_press_tx(move |s: &mut App, tx: &mut Tx| s.close_tab(&close_uid, tx))
                 .child(icon(&ic::XMARK_SMALL, 14.0).color(p.icon_muted));
-            cut(el().key("tail")
+            cut(el()
+                .key("tail")
                 .pin(None, Some((28.0 - SLOT) * 0.5), Some(SLOT_END), None)
                 .size(SLOT, SLOT)
                 .children(status.map(|m| in_slot(m).group_opacity(1.0, 0.0)))
@@ -125,7 +203,13 @@ pub(super) fn tab_row(s: &App, p: &Pal, t: &crate::tabs::Tab, index: usize, nav_
         }
     });
 
-    let (press_uid, middle_uid, hover_uid, drag_uid, menu_uid) = (uid.clone(), uid.clone(), uid.clone(), uid.clone(), uid.clone());
+    let (press_uid, middle_uid, hover_uid, drag_uid, menu_uid) = (
+        uid.clone(),
+        uid.clone(),
+        uid.clone(),
+        uid.clone(),
+        uid.clone(),
+    );
     let anchor = format!("sec-tab-{uid}");
     let hover_anchor = anchor.clone();
     let layout_key = format!("row:{uid}");
@@ -154,22 +238,42 @@ pub(super) fn tab_row(s: &App, p: &Pal, t: &crate::tabs::Tab, index: usize, nav_
         .radius(6.0)
         .focus_inset(p)
         .fill(p.bg_deep)
-        .hover(if picked || active || lifted || marked || is_editing { Color::TRANSPARENT } else { p.hover })
+        .hover(if picked || active || lifted || marked || is_editing {
+            Color::TRANSPARENT
+        } else {
+            p.hover
+        })
         .hover_group_focus()
         .hover_motion(INSTANT, INSTANT)
         .motion(super::GLIDE)
         .on_layout_tx(move |s: &mut App, r: [f32; 4], tx: &mut Tx| {
             tx.live_only();
-            s.kernel.slots.untracked(&LIVE).rects.borrow_mut().insert(layout_key.clone(), r);
+            s.kernel
+                .slots
+                .untracked(&LIVE)
+                .rects
+                .borrow_mut()
+                .insert(layout_key.clone(), r);
         })
-        .child(el().key("wash").pin(Some(0.0), Some(0.0), Some(0.0), Some(0.0)).radius(6.0).fill(fill).motion(super::GLIDE).a11y_hidden())
+        .child(
+            el().key("wash")
+                .pin(Some(0.0), Some(0.0), Some(0.0), Some(0.0))
+                .radius(6.0)
+                .fill(fill)
+                .motion(super::GLIDE)
+                .a11y_hidden(),
+        )
         .child(el().size(16.0, 16.0).center().a11y_hidden().child(avatar))
         .child(title)
         .children(tail);
     r = if lifted {
         r.elevate(p.floating)
     } else {
-        r.box_shadow(Pal::ring_in(p.accent.alpha(if picked { 0.14 } else { 0.0 })))
+        r.box_shadow(Pal::ring_in(p.accent.alpha(if picked {
+            0.14
+        } else {
+            0.0
+        })))
     };
     if !is_editing {
         r = r
@@ -185,8 +289,12 @@ pub(super) fn tab_row(s: &App, p: &Pal, t: &crate::tabs::Tab, index: usize, nav_
                 }
                 s.preview_hover_at(&hover_uid, &hover_anchor, inside, tx);
             })
-            .on_drag(move |s: &mut App, d: &mut Drag, tx: &mut Tx| sec::tab_drag(s, &drag_uid, index, d, tx))
-            .on_secondary_press(move |s: &mut App, press: PointerPress, tx: &mut Tx| super::menu::tab(s, &menu_uid, press, tx));
+            .on_drag(move |s: &mut App, d: &mut Drag, tx: &mut Tx| {
+                sec::tab_drag(s, &drag_uid, index, d, tx)
+            })
+            .on_secondary_press(move |s: &mut App, press: PointerPress, tx: &mut Tx| {
+                super::menu::tab(s, &menu_uid, press, tx)
+            });
     }
 
     let stacked = drag_count.map(|_| {
@@ -212,8 +320,22 @@ pub(super) fn tab_row(s: &App, p: &Pal, t: &crate::tabs::Tab, index: usize, nav_
     }
     slot = if raised { slot.raise() } else { slot };
     match carried {
-        Some(Carried::Lead(dy)) => slot.opacity(1.0).opacity_motion(rune::Spring::NONE).offset(0.0, dy).offset_motion(rune::Anim::INSTANT).motion_intent(rune::MotionIntent::CUT),
-        Some(Carried::Tucked(dy)) => slot.opacity(0.0).opacity_motion(rune::Spring::NONE).offset(0.0, dy).offset_motion(rune::Anim::INSTANT).motion_intent(rune::MotionIntent::CUT),
-        None => slot.opacity(1.0).opacity_motion(rune::Spring::NONE).offset(0.0, st.drag.tab_shift(&uid)).motion_intent(rune::MotionIntent::CUT),
+        Some(Carried::Lead(dy)) => slot
+            .opacity(1.0)
+            .opacity_motion(rune::Spring::NONE)
+            .offset(0.0, dy)
+            .offset_motion(rune::Anim::INSTANT)
+            .motion_intent(rune::MotionIntent::CUT),
+        Some(Carried::Tucked(dy)) => slot
+            .opacity(0.0)
+            .opacity_motion(rune::Spring::NONE)
+            .offset(0.0, dy)
+            .offset_motion(rune::Anim::INSTANT)
+            .motion_intent(rune::MotionIntent::CUT),
+        None => slot
+            .opacity(1.0)
+            .opacity_motion(rune::Spring::NONE)
+            .offset(0.0, st.drag.tab_shift(&uid))
+            .motion_intent(rune::MotionIntent::CUT),
     }
 }
