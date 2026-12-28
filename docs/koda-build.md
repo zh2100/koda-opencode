@@ -12,6 +12,8 @@
 | --- | --- | --- | --- |
 | 桌面应用 | `opencode-desktop` | `opencode-desktop.exe` | 开发和直接运行的桌面程序 |
 | Windows 安装目录 | `apps/installer/scripts/package.ps1` | `koda.exe`、`koda.dll` | 安装包中的 Koda 桌面程序 |
+| Windows 内置浏览器 | `apps/browser-engine/scripts/package-windows.ps1` | `koda-browser.tar.zst` | 与桌面程序配套的浏览器引擎和 CEF 运行库 |
+| Windows Office 预览 | `apps/office-engine/scripts/package-windows.ps1` | `koda-office.tar.zst` | 侧边栏只读预览 `.docx`、`.xlsx`、`.pptx` |
 | Koda CLI 服务 | `scripts/fetch-cli.mjs` 或 `KODA_CLI_SOURCE` | `koda-cli.exe` | 桌面应用启动的 `serve --service` 服务 |
 | Windows 安装器 | `opencode-rune-setup` | `Koda-<版本>-windows-<架构>-setup.exe` | 安装、注册和更新桌面程序 |
 | Web 应用 | `opencode-web` | `target/web/` | 浏览器运行的 WebGPU 页面 |
@@ -21,6 +23,8 @@ Windows release 安装目录应至少包含以下文件。
 ```text
 koda.exe
 koda.dll
+koda-browser.tar.zst
+koda-office.tar.zst
 koda-cli.exe
 koda-cli.version
 notification-icon.png
@@ -72,7 +76,7 @@ cargo install wasm-bindgen-cli --version <Cargo.lock中的版本> --locked
 
 ### 2.3 依赖和网络
 
-首次构建需要下载 crates、Rune git 依赖和可能的 npm CLI 包。先确认 Cargo 能解析整个工作区。
+首次构建需要下载 crates、Rune git 依赖和可能的 npm CLI 包。Windows release 打包还需要 `curl.exe`、支持 Zstandard 的 Windows `tar.exe` 和 MSVC 的 `editbin.exe`。引擎使用独立的 `apps/browser-engine/Cargo.lock`，首次打包会从 `cef-builds.spotifycdn.com` 获取固定版本的 CEF 并校验 SHA-256。离线重建需提前缓存这些依赖。先确认 Cargo 能解析整个工作区。
 
 ```powershell
 Set-Location F:\opencode-rune-dev
@@ -219,6 +223,16 @@ ARM64 构建不能在 x64 机器上执行应用的 `--version` 运行检查。�
 
 ## 6. Windows 安装包构建
 
+`package.ps1 -Profile release` 先按目标架构编译仓库内的浏览器引擎，生成包含 CEF 和引擎程序的完整压缩包。引擎版本来自 `apps/browser-engine/Cargo.lock` 和 `crates/browser-pane/src/installer.rs` 的 `ENGINE_REVISION`，目前为 `156.0.26.36`。本机架构还会通过 `--print-cef-dir` 检查引擎能否加载。交叉打包跳过这一步。
+
+脚本还会按 `apps/office-engine/Cargo.lock` 和 `features/office/src/engine/installer.rs` 中的 `OFFICE_ENGINE_REVISION` 编译独立的 Office 预览引擎，目前为 `0.5.1.2`。首次构建需要获取 BetterOffice、y-crdt 等依赖。本机架构会通过 `--version` 核对引擎版本和通信协议版本。
+
+编译桌面程序时，脚本通过 `KODA_BROWSER_BUNDLE` 和 `KODA_OFFICE_BUNDLE` 分别写入目标架构、引擎版本、字节数和 SHA-256，无需手工设置。安装器、ZIP 和更新包都将 `koda-browser.tar.zst` 和 `koda-office.tar.zst` 放在 `koda.exe` 旁边。`-Profile dev` 和单独执行桌面 `release.ps1` 沿用原来的引擎来源。
+
+Koda 会在后台或首次打开浏览器时准备浏览器引擎，首次预览 Office 文档时准备 Office 引擎。两者从本地归档安装，校验成功后才启用，后续复用版本、信任标记和必要文件均匹配的缓存。两个引擎随桌面版本更新，不查询上游 `stable.json`。缺少可用缓存且压缩包损坏时，请用完整安装包修复。浏览器预计增加约 130～150 MB，Office 引擎和解压缓存另占空间。
+
+Office 预览支持未加密的 `.docx`、`.xlsx` 和 `.pptx`，文件上限为 256 MiB。可选中日韩字体包仍按需下载，离线且未缓存时，部分字符可能无法正确显示。
+
 ### 6.1 使用已验证 CLI 构建本地 release 安装包
 
 下面的流程适合用户验收和离线重建。`KODA_CLI_SOURCE` 指向已经验证过的 CLI 文件，避免构建时从 npm 的 dev tag 取到不同版本。
@@ -255,7 +269,7 @@ local channel 在启用 CLI 捆绑时必须设置 `KODA_CLI_VERSION` 或 `KODA_C
 
 ### 6.2 复用已经构建的桌面程序
 
-桌面 release 输出已经通过独立流程验证时，可以跳过 Cargo 桌面构建，只重新生成安装 payload 和安装器。
+已有一次完整的 release 打包输出时，可以复用配套的桌面程序和两个引擎压缩包，只重新生成安装 payload 和安装器。首次接入任一引擎时必须完整打包一次。
 
 ```powershell
 $env:KODA_VERSION = '2.0.1'
@@ -275,9 +289,11 @@ pwsh apps/installer/scripts/package.ps1 `
 ```text
 target\x86_64-pc-windows-msvc\release\opencode-desktop-thin.exe
 target\x86_64-pc-windows-msvc\release\opencode_desktop_app.dll
+target\koda-browser\package-x64\OpenCode-Browser-Engine-156.0.26.36-windows-x64.tar.zst
+target\koda-office\package-x64\OpenCode-Office-Engine-0.5.1.2-windows-x64.tar.zst
 ```
 
-设置 `KODA_ONE_FILE=1` 或 `KODA_PGO_GENERATE=1` 时，脚本会改为查找 `opencode-desktop.exe`。缺少文件时应取消 `KODA_SKIP_CARGO_BUILD`，不要手工复制不匹配的二进制。
+设置 `KODA_ONE_FILE=1` 或 `KODA_PGO_GENERATE=1` 时，脚本会改为查找 `opencode-desktop.exe`，仍需要两个配套引擎包。设置 `CARGO_TARGET_DIR` 后，上述 `target` 随之改变。缺少文件或桌面内嵌的版本、架构、大小或哈希不匹配时，取消 `KODA_SKIP_CARGO_BUILD` 并重新完整打包。
 
 ### 6.3 ARM64 安装包
 
@@ -309,7 +325,7 @@ pwsh apps/installer/scripts/package.ps1 `
   -Payload 'build\signed\Koda-2.0.1-windows-x64.tar.zst'
 ```
 
-脚本会检查 payload 中是否存在 `koda-cli.exe`。如果 payload 是有意不带 CLI 的开发包，必须明确设置 `KODA_BUNDLE_CLI=0`，不要让缺少 CLI 的文件被误当作 release 包。
+脚本默认检查 payload 中是否存在 `koda-cli.exe`。release 模式还会读取 `koda.exe` 同目录下的浏览器和 Office 引擎压缩包，与 `koda.dll`（单文件版为 `koda.exe`）中的记录核对。签名和重新封装时请保持两个压缩包原样。缺少任一引擎的旧版 payload 需要完整重建。
 
 ### 6.5 安装包输出
 
@@ -404,15 +420,14 @@ Get-ChildItem 'build\artifacts-koda-local' -File |
 
 ### 8.2 使用 setup 安装到指定目录
 
-setup 支持 per-user 安装，不需要管理员权限。`--dir` 可用于隔离验证目录。
+setup 为当前用户安装，不需要管理员权限。请先阅读 `apps/installer/assets/notice.zh-CN.txt`。静默安装仅在已获授权时传入 `--accept-notice 1`。未确认或声明版本不匹配时退出码为 2。`--dir` 只指定文件位置，仍会登记当前用户的快捷方式、协议和卸载信息。请在没有同产品安装的独立账户中验证；升级须使用原安装目录。
 
 ```powershell
 $setup = (Resolve-Path 'build\artifacts-koda-local\Koda-2.0.1-windows-x64-setup.exe').Path
 $dest = 'F:\opencode-rune-dev\build\install-koda-verify'
 $log = 'F:\opencode-rune-dev\build\install-koda-verify.log'
 
-& $setup --silent --dir $dest --log $log
-Start-Sleep -Seconds 5
+Start-Process -Wait -FilePath $setup -ArgumentList "--silent --accept-notice 1 --dir `"$dest`" --log `"$log`""
 Get-Content $log
 ```
 
@@ -422,7 +437,8 @@ setup 可能在启动最后的写盘检查后才完成日志。若日志仍在�
 
 | 参数 | 作用 |
 | --- | --- |
-| `--silent` 或 `/S` | 无界面安装 |
+| `--silent` 或 `/S` | 无界面安装，需先关闭运行中的 Koda |
+| `--accept-notice 1` | 静默模式确认第 1 版软件声明，交互模式仍需手动勾选 |
 | `--dir <目录>` | 指定安装目录 |
 | `--log <文件>` | 写入安装日志 |
 | `--desktop-shortcut` | 创建桌面快捷方式 |
@@ -545,6 +561,9 @@ scripts/clippy.sh
 - `koda.exe --version` 与 `KODA_VERSION`、`KODA_BUILD_CHANNEL` 一致
 - ZIP 和 TAR 都包含 `koda-cli.exe`
 - ZIP 和 TAR 都包含 `koda-cli.version`
+- ZIP、TAR 和安装目录都包含 `koda-browser.tar.zst` 和 `koda-office.tar.zst`，同一引擎的各份 SHA-256 一致
+- 在没有 Office 引擎缓存的环境中，从侧边栏先打开多工作表 `.xlsx` 并切换工作表，再打开 `.docx` 和 `.pptx`，检查分页和幻灯片显示
+- 在没有引擎缓存的环境中断网启动，内置浏览器能打开 `about:blank`，重启后能复用引擎
 - `koda-cli.version` 与 CLI 的 `--version` 一致
 - setup 静默安装成功，日志没有 unpack 或 register 错误
 - 安装目录中的 `koda-cli.exe serve --service` 可以启动
@@ -581,5 +600,3 @@ Remove-Item -Recurse -Force 'target\web' -ErrorAction SilentlyContinue
 ```powershell
 cargo clean
 ```
-
-

@@ -1,14 +1,13 @@
 //! The egg's elements on the new-session page (`apps/desktop/src/shell/view/draft.rs`): the wordmark with the lodger's
 //! grip, the slots the egg draws in, the panel's pointer surface, the game's surface and HUD, and
-//! what the egg does to the composer. At rest it's the plain wordmark and two invisible hit areas
-//! in the "e"; the rest exists only while the egg is out.
+//! what the egg does to the composer. At rest only the host's mark and its two hit areas exist.
 
 use opencode_ui::palette::Pal;
 use rune::{Anim, Cursor, Curve, Easing, El, PointerEvent, Transition, Tx, el, row, text};
 
-use super::lodger::{HOLE, Stage};
+use super::lodger::{GROUND, HOLE, HOME, Stage};
 use super::wordmark::{self, Grip, State};
-use super::{EggHost, Geo, gpu};
+use super::{EggHost, Geo, gpu, mark, pins};
 
 /// The drop hint: the composer gives a little under the carried lodger (`wordmark.css:31-37`).
 pub const SINK: Easing = Easing::cubic(0.34, 1.56, 0.64, 1.0);
@@ -24,15 +23,16 @@ struct WordmarkParts {
 
 fn wordmark_parts(
     s: &dyn EggHost,
-    p: &Pal,
     width: f32,
     top: Option<f32>,
     dark: bool,
+    render: impl FnOnce(f32) -> El,
 ) -> WordmarkParts {
     let geo = rest_geo(width, top, dark);
     s.egg().rest.set(geo);
-    let stage = geo.stage();
     let live = s.egg().live.as_deref();
+    let state = live.map_or(State::Hidden, |l| l.state);
+    let stage = geo.stage(state);
     if let Some(live) = live {
         live.geo.set(read_geo(geo));
     }
@@ -45,11 +45,9 @@ fn wordmark_parts(
         .w(bw as f32)
         .h(bh as f32)
         .instant_changes();
-    let (stem, weak) = letter_colors(p);
-    let (stem, weak) = (stem.alpha(stem.a * 0.16), weak.alpha(weak.a * 0.16));
-    let still = logo_at(k, stem, weak)
+    let still = render(bw as f32 / MARK_WIDTH as f32)
         .key("wordmark")
-        .absolute(at[0], at[1]);
+        .size(bw as f32, bh as f32);
     // While the egg draws the letters (or the board stands in for them), the page's own hide at
     // once, in the frame the egg's show: never both, never a fade between.
     boxed = boxed.child(match live {
@@ -67,12 +65,11 @@ fn wordmark_parts(
             el().key("egg-mid")
                 .transition(Transition::none())
                 .absolute(at[0], at[1])
-                .size(234.0 * k, 42.0 * k)
+                .size(mark::WIDTH as f32 * k, mark::HEIGHT as f32 * k)
                 .effect(gpu::MID)
                 .a11y_hidden(),
         );
     }
-    let state = live.map_or(State::Hidden, |l| l.state);
     // The eyes peek when the pointer comes within 24 units of the hole: a box around that reach,
     // until the egg is out and the panel takes the pointer.
     let near = live
@@ -89,9 +86,9 @@ fn wordmark_parts(
     let grip = wordmark::grip(state);
     let grip = (grip != Grip::None).then(|| {
         let (gx, gy, gw, gh) = if grip == Grip::Hidden {
-            (213.0, 8.0, 18.0, 14.0)
+            (HOLE[0] - 9.0, HOLE[1] - 7.0, 18.0, 14.0)
         } else {
-            (234.0, 18.0, 24.0, 24.0)
+            (HOME - 12.0, GROUND - 18.0, 24.0, 24.0)
         };
         let el = el()
             .key("egg-grip")
@@ -107,7 +104,7 @@ fn wordmark_parts(
             .preserve_focus_on_press(true)
             // Desktop's grip is inside the panel that hears the pointer (`wordmark.tsx:1177-1179`):
             // over it the eyes still follow, and the pointer hasn't left. Here it's a layer over
-            // the "e"'s reach and the panel's surface: hover passes through it to them, and it
+            // the "a"'s reach and the panel's surface: hover passes through it to them, and it
             // sends on the moves it takes (`wordmark`).
             .hover_passes_below()
             // No `.cursor`: the arrow stays over the grip and through a pull, by the owner's word
@@ -136,16 +133,14 @@ fn wordmark_row(boxed: El, lifted: bool) -> El {
         .child(boxed)
 }
 
-/// The new-session wordmark (`view.tsx:105-113`): its box spans 80% of up to 720 pt at the logo's
-/// 234:42; the logo inside is 78x14 whole-point pitches, `max(3, round(box / 78))`, its origin
-/// rounded in the panel (`fitStage`). `width` and `height` are the panel's, from the last layout;
-/// `top` is the box's top in the panel.
+/// The host draws the still wordmark at the supplied scale. The egg owns hit testing and
+/// the transition to the pin board. `width` and `top` are in panel points.
 pub fn wordmark<H: EggHost + 'static>(
     s: &H,
-    p: &Pal,
     width: f32,
     top: Option<f32>,
     dark: bool,
+    render: impl FnOnce(f32) -> El,
 ) -> El {
     let WordmarkParts {
         mut boxed,
@@ -154,7 +149,7 @@ pub fn wordmark<H: EggHost + 'static>(
         near,
         grip,
         lifted,
-    } = wordmark_parts(s, p, width, top, dark);
+    } = wordmark_parts(s, width, top, dark, render);
     if let Some((near, zone)) = near {
         boxed = boxed.child(
             near.on_pointer_move_local(move |s: &mut H, e: PointerEvent, tx: &mut Tx| {
@@ -182,7 +177,7 @@ pub fn wordmark<H: EggHost + 'static>(
         };
         boxed = boxed.child(
             grip.on_key(|s: &mut H, ev, tx| super::grip_key(s, ev, tx))
-                // A pointer over the grip is over the "e"'s reach (or the panel) too: the eyes
+                // A pointer over the grip is over the "a"'s reach (or the panel) too: the eyes
                 // keep looking at it.
                 .on_pointer_move_local(move |s: &mut H, e: PointerEvent, tx: &mut Tx| {
                     let (x, y) = at(e.x, e.y);
@@ -204,73 +199,45 @@ pub fn wordmark<H: EggHost + 'static>(
     wordmark_row(boxed, lifted)
 }
 
-/// The logo's blocks at `k` points a unit (234 x 42 units): letters in `stem`, the counters'
-/// lower halves in `weak`.
-pub fn logo_at(k: f32, stem: rune::Color, weak: rune::Color) -> El {
-    // x, y, w, h in the logo's 234x42 units; `true` for a counter's lower half.
-    const RECTS: [(f32, f32, f32, f32, bool); 31] = [
-        // k
-        (0., 0., 6., 42., false),
-        (6., 18., 12., 6., false),
-        (12., 12., 12., 6., false),
-        (12., 24., 12., 6., false),
-        (24., 6., 12., 6., false),
-        (24., 30., 12., 6., false),
-        // o
-        (60., 6., 24., 6., false),
-        (60., 30., 24., 6., false),
-        (60., 12., 6., 18., false),
-        (78., 12., 6., 18., false),
-        (66., 12., 12., 18., true),
-        // d
-        (120., 0., 6., 42., false),
-        (132., 6., 24., 6., false),
-        (132., 30., 24., 6., false),
-        (132., 12., 6., 18., false),
-        (150., 12., 6., 18., false),
-        (138., 12., 12., 18., true),
-        // a
-        (180., 6., 24., 6., false),
-        (180., 12., 6., 30., false),
-        (198., 12., 6., 30., false),
-        (186., 18., 12., 6., false),
-        (186., 36., 12., 6., false),
-        (186., 24., 12., 12., true),
-        // rounded joins keep the block mark legible at small sizes
-        (36., 12., 6., 6., false),
-        (36., 24., 6., 6., false),
-        (84., 12., 6., 18., false),
-        (156., 12., 6., 18., false),
-        (204., 12., 6., 18., false),
-        (204., 30., 6., 6., false),
-        (174., 12., 6., 18., false),
-        (174., 30., 6., 6., false),
-    ];
-    // A picture, as Desktop's SVG and canvas are: right to left doesn't mirror it.
-    let mut logo = el()
-        .size(78.0 * 3.0 * k, 14.0 * 3.0 * k)
-        .dir(rune::Direction::Ltr);
-    for (x, y, w, h, counter) in RECTS {
-        logo = logo.child(
-            el().absolute(x * k, y * k)
-                .size(w * k, h * k)
-                .fill(if counter { weak } else { stem }),
-        );
+const MARK_WIDTH: f64 = 270.0;
+const MARK_HEIGHT: f64 = 72.0;
+
+impl Geo {
+    /// Anchor the eyes and grip to the final 'a' until the board takes over. The board's
+    /// whole-point grid must also drive the perch, pin slot and paddle interactions.
+    pub(super) fn stage(&self, state: State) -> Stage {
+        if matches!(state, State::Hidden | State::Drag | State::Snap) {
+            let [x, y, w, _] = self.logo;
+            let k = w / MARK_WIDTH;
+            return Stage { x: x + (248.5 - HOLE[0]) * k, y: y + (42.0 - HOLE[1]) * k, k };
+        }
+        let [x, y, w, h] = self.board_rect();
+        let pitch = (w / pins::COLS).round().max(3.0);
+        Stage {
+            x: (x + (w - pitch * pins::COLS) / 2.0).round(),
+            y: (y + (h - pitch * pins::ROWS) / 2.0).round(),
+            k: pitch / mark::CELL,
+        }
     }
-    logo
+
+    /// Keep the game and its bricks at their original width independently of the host mark.
+    pub(super) fn board_rect(&self) -> [f64; 4] {
+        let [x, y, w, h] = self.logo;
+        let span = 0.8 * (self.panel[2] - 48.0).clamp(0.0, 720.0);
+        [x + (w - span) / 2.0, y, span, h]
+    }
 }
 
 /// The panel's geometry from arithmetic on its size, as the draft page lays it out: what the egg
 /// starts from before a layout of its own has been read.
 fn rest_geo(width: f32, top: Option<f32>, dark: bool) -> Geo {
     let width = f64::from(if width > 0.0 { width } else { 1280.0 });
-    let span = 0.8 * (width - 48.0).min(720.0);
-    let content = (width - 48.0).min(880.0);
-    let x = 24.0 + (width - 48.0 - content) / 2.0 + (content - span) / 2.0;
+    let span = (width - 48.0).clamp(1.0, MARK_WIDTH);
+    let x = (width - span) / 2.0;
     let y = f64::from(top.unwrap_or(0.0));
     Geo {
         panel: [0.0, 0.0, width, 0.0],
-        logo: [x, y, span, span * 42.0 / 234.0],
+        logo: [x, y, span, span * MARK_HEIGHT / MARK_WIDTH],
         composer: None,
         wrap: None,
         radius: f64::from(opencode_ui::style::COMPOSER_RADIUS),

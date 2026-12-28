@@ -1,11 +1,12 @@
 # OFFICE_ENGINE_REVISION: 2
 # Inputs: apps/office-engine, crates/office-preview, crates/office-protocol
+# Same revision: Windows packaging accepts desktop Cargo prefixes and writes UTF-8 on PowerShell 5.1. Engine and protocol unchanged.
 
 f970a65bee76ab8feb256786635ba806ca7d47d0 apps/office-engine/Cargo.lock
 3be5b4688aa04b86f6145b2900c4ab49eec19e7f apps/office-engine/Cargo.toml
 8b6896ce94f3900b5b88eb14083cdc7c3d78d4d0 apps/office-engine/scripts/package-linux.sh
 a5fa130ea2ecbab9a786780dba631ff15c3b2f41 apps/office-engine/scripts/package-macos.sh
-827df3223276ae1ccfa81a294e774884d7e4251f apps/office-engine/scripts/package-windows.ps1
+e70147076496524d7eb4a801557bdccbed722f47 apps/office-engine/scripts/package-windows.ps1
 facc3a61d3d7bc2978a332d519028b9fe79e44da apps/office-engine/scripts/serve.ts
 5a01c3a0c46401b9ef12b88a2a6a0df4d692f1a2 apps/office-engine/src/main.rs
 40fdd4ce70761d5b1c1350fd7684ef00fe5a6d12 apps/office-engine/src/raster.rs

@@ -26,19 +26,21 @@ impl BrowserHost {
         if let Ok(msg) = self.inbox_rx.try_recv() {
             self.held.borrow_mut().push_back(msg);
         }
-        #[cfg(feature = "engine")]
-        let needs_fresh = self.shared.lock().unwrap_or_else(PoisonError::into_inner).needs_fresh_spawn();
-        #[cfg(not(feature = "engine"))]
-        let needs_fresh = false;
-        self.held.borrow().is_empty()
-            && self.pending_opens.is_empty()
-            && !needs_fresh
-            && self.status() == self.last_polled_status
-            && self
-                .extensions
-                .filter_gate
-                .deadline()
-                .is_none_or(|d| rune::time::Instant::now() < d)
+        if !self.held.borrow().is_empty() || !self.pending_opens.is_empty() {
+            return false;
+        }
+        // Read the spawn decision and status from the same engine snapshot.
+        {
+            let engine = self.shared.lock().unwrap_or_else(PoisonError::into_inner);
+            #[cfg(feature = "engine")]
+            if engine.needs_fresh_spawn() {
+                return false;
+            }
+            if engine.status() != self.last_polled_status {
+                return false;
+            }
+        }
+        self.extensions.filter_gate.deadline().is_none_or(|d| rune::time::Instant::now() < d)
     }
 
     pub fn poll(&mut self) -> bool {

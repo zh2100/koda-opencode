@@ -206,7 +206,8 @@ fn project_rail(s: &App, p: &Pal) -> El {
         .child(open_project);
     let help = button("rail-help", t!("sidebar.help").to_string(), &ic::HELP, false)
         .on_press_tx(|_: &mut App, tx: &mut Tx| {
-            crate::open_in::open_external(tx, "https://opencode.ai/desktop-feedback");
+            // Keep the external Help action from packages/app/src/home/projects/controller.tsx, targeting Koda's issue forms.
+            crate::open_in::open_external(tx, "https://github.com/zh2100/koda-opencode/issues/new/choose");
         });
     col()
         .key("project-rail")
@@ -388,12 +389,12 @@ fn contents(s: &App, p: &Pal, top: f32, peek_shown: bool, inputs: impl std::hash
     let header_standalone = !has_native_header && !header_slots.is_empty();
     let mut header_slots_iter = Some(header_slots);
     let body = col()
-        .key("sidebar-contents")
+        .key("sidebar-body")
         .grow(1.0)
         .min_w(0.0)
         .min_h(0.0)
         .pt(top)
-        // The project rail is a sibling in `sidebar-layout`, so its width is already consumed.
+        // The project rail is a sibling in `sidebar-contents`, so its width is already consumed.
         // Keep only the panel's own inset here, matching the reference flex layout.
         .pl(INSET_START)
         .pr(if peek_shown { INSET_END + GAP_ROOM } else { INSET_END })
@@ -456,7 +457,7 @@ fn contents(s: &App, p: &Pal, top: f32, peek_shown: bool, inputs: impl std::hash
         }))
         .children(crate::plugin_host::sidebar_items(s, p));
     row()
-        .key("sidebar-layout")
+        .key("sidebar-contents")
         .w_full()
         .grow(1.0)
         .min_w(0.0)

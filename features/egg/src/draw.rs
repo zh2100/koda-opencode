@@ -6,7 +6,7 @@ use opencode_ui::palette::Pal;
 
 use super::gpu::{BACK, FRONT, MID, Shape};
 use super::lodger::render::Affine;
-use super::{Live, SHIMMER, Shimmer};
+use super::{Live, SHIMMER, Shimmer, lodger, mark};
 
 /// A pin layer's region in panel points, its texture's pixels and scale, and where it lands.
 #[derive(Clone, Copy, Debug, PartialEq)]
@@ -24,19 +24,6 @@ const PIN: f32 = 3.0;
 const SHIMMER_KIND: f32 = 4.0;
 const SHADOW: f32 = 5.0;
 const RING: f32 = 6.0;
-
-/// The logo's blocks (`ui/logo.tsx`), in its 234x42 units: x, y, w, h, and whether it's a
-/// counter's lower half (`--icon-weak-base`).
-const RECTS: [(f64, f64, f64, f64, bool); 40] = [
-    (0., 6., 24., 6., false), (0., 12., 6., 24., false), (18., 12., 6., 24., false), (6., 30., 12., 6., false), (6., 18., 12., 12., true),
-    (30., 6., 24., 6., false), (30., 12., 6., 30., false), (48., 12., 6., 24., false), (36., 30., 12., 6., false), (36., 18., 12., 12., true),
-    (60., 6., 24., 6., false), (60., 12., 6., 24., false), (78., 12., 6., 12., false), (66., 18., 12., 6., false), (66., 30., 18., 6., false), (66., 24., 18., 6., true),
-    (90., 6., 18., 6., false), (90., 12., 6., 24., false), (108., 12., 6., 24., false), (96., 18., 12., 18., true),
-    (120., 6., 24., 6., false), (120., 12., 6., 18., false), (120., 30., 24., 6., false), (126., 18., 18., 12., true),
-    (150., 6., 24., 6., false), (150., 12., 6., 24., false), (168., 12., 6., 24., false), (156., 30., 12., 6., false), (156., 18., 12., 12., true),
-    (180., 6., 18., 6., false), (198., 0., 6., 36., false), (180., 12., 6., 24., false), (186., 30., 12., 6., false), (186., 18., 12., 12., true),
-    (210., 6., 24., 6., false), (210., 12., 6., 24., false), (228., 12., 6., 12., false), (216., 18., 12., 6., false), (216., 30., 18., 6., false), (216., 24., 18., 6., true),
-];
 
 /// sRGB-encoded channels, 0 to 1, of a colour.
 fn enc(c: Color) -> [f64; 3] {
@@ -89,7 +76,7 @@ pub fn scene(scene: &mut super::gpu::Scene, live: &Live, p: &Pal, slots: &[(u32,
         let stage = live.lodger.stage;
         let rect = if geo.panel[3] > 0.0 {
             let [x, y] = origin(rect, scale);
-            [(x + stage.x * scale) as f32, (y + stage.y * scale) as f32, (234.0 * stage.k * scale) as f32, rect[3]]
+            [(x + stage.x * scale) as f32, (y + stage.y * scale) as f32, (mark::WIDTH * stage.k * scale) as f32, rect[3]]
         } else {
             rect
         };
@@ -110,7 +97,7 @@ fn layer(origin: [f64; 2], r: [f64; 4], scale: f64) -> LayerAt {
 /// The wordmark's box: the flat letters (while shown), the notch, the shimmer, then the lodger.
 fn mid(out: &mut Vec<Shape>, live: &Live, p: &Pal, rect: [f32; 4], now: f64) {
     out.clear();
-    let kd = f64::from(rect[2]) / 234.0;
+    let kd = f64::from(rect[2]) / mark::WIDTH;
     let stage = Affine([kd, 0.0, 0.0, kd, f64::from(rect[0]), f64::from(rect[1])]);
     let d = &live.lodger.drawn;
     let dark = live.geo.get().dark;
@@ -118,28 +105,30 @@ fn mid(out: &mut Vec<Shape>, live: &Live, p: &Pal, rect: [f32; 4], now: f64) {
     if live.page.flat == super::Flat::Egg {
         let (stem, weak) = super::view::letter_colors(p);
         let (weak_a, stem, weak) = (f64::from(weak.a), enc(stem), enc(weak));
-        for &(x, y, w, h, counter) in &RECTS {
-            let i = ((x / 30.0) as usize).min(7);
-            let (opacity, m) = d.letters[i];
+        for run in mark::RUNS.iter() {
+            let (opacity, m) = d.letters[run.part];
             let a = opacity * 0.16;
-            let color = if counter { premul(weak, a * weak_a) } else { premul(stem, a) };
-            out.push(axis_rect(stage.then(m), [x, y, w, h], color, RECT, [0.0; 4]));
+            let color = match usize::from(run.level) {
+                1 => premul(weak, a * weak_a),
+                lv if lv >= mark::FIRST_RIBBON => premul(mark::RIBBON[lv - mark::FIRST_RIBBON].map(|v| v / 255.0), a),
+                _ => premul(stem, a),
+            };
+            out.push(axis_rect(stage.then(m), run.rect(), color, RECT, [0.0; 4]));
         }
-        let (opacity, m) = d.letters[7];
+        let (opacity, m) = d.letters[mark::LAST];
         if d.notch * opacity > 0.0 {
-            out.push(axis_rect(stage.then(m), [224.6, 8.6, 3.8, 3.8], premul(enc(p.bg_base), d.notch * opacity), RECT, [0.0; 4]));
+            let [x, y] = lodger::PIN_SLOT;
+            out.push(axis_rect(stage.then(m), [x - 1.9, y - 1.9, 3.8, 3.8], premul(enc(p.bg_base), d.notch * opacity), RECT, [0.0; 4]));
         }
         if let Shimmer::Running { since } = live.shimmer {
             let t = ((now - since) / SHIMMER).clamp(0.0, 1.0);
             let peak = if dark { 0.0672 } else { 0.45 };
             let o = if t < 0.2 { peak * t / 0.2 } else if t <= 0.8 { peak } else { peak * (1.0 - t) / 0.2 };
-            let w = 234.0 * kd;
+            let w = mark::WIDTH * kd;
             let x50 = f64::from(rect[0]) + (-0.5 + 2.0 * t) * w;
             let mask = [(x50 - 0.3 * w) as f32, x50 as f32, (x50 + 0.3 * w) as f32, 0.0];
-            for &(x, y, ww, h, counter) in &RECTS {
-                if !counter {
-                    out.push(axis_rect(stage, [x, y, ww, h], premul([1.0; 3], o), SHIMMER_KIND, mask));
-                }
+            for run in mark::RUNS.iter().filter(|r| r.level != 1) {
+                out.push(axis_rect(stage, run.rect(), premul([1.0; 3], o), SHIMMER_KIND, mask));
             }
         }
     }

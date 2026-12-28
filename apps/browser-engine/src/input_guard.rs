@@ -4,6 +4,9 @@
 //! scale verification, scoped frame revisions, inherited-grant checks, and deadlock-free
 //! crash/detach/timeout cleanup.
 
+mod dispatch;
+pub(crate) use dispatch::pump;
+
 use std::collections::{HashMap, VecDeque};
 use std::sync::Mutex;
 use std::sync::atomic::{AtomicI32, AtomicU32, Ordering};
@@ -25,8 +28,10 @@ use crate::wire::{EngineMsg, TabSnapshot};
 const MAX_QUEUED: usize = 64;
 const MAX_FRAME_DEPTH: usize = 64;
 const PROBE_TIMEOUT: Duration = Duration::from_secs(5);
-const CHANGED: &str = "Input target changed or could not be verified. Take a fresh snapshot and use the page outside extension UI.";
-const COVERED: &str = "The user is answering a prompt over this page. Wait for them, or use another tab; no input was sent.";
+const CHANGED: &str =
+    "Input target changed or could not be verified. Take a fresh snapshot and use the page outside extension UI.";
+const COVERED: &str =
+    "The user is answering a prompt over this page. Wait for them, or use another tab; no input was sent.";
 const WHOLE_TAB: &str = "Agent browser tools cannot read or act on extension pages or tabs with extension frames.";
 const UNSUPPORTED_INPUT: &str = "Unsupported Input DevTools method.";
 
@@ -244,15 +249,11 @@ impl InputGuard {
 
     /// Aborts an in-flight `Stage::Describe` targeting an OOPIF `session_id` that just detached
     /// (`Target.detachedFromTarget`, READER-12 #444 Blocker #5).
-    pub(crate) fn abort_session(
-        &mut self,
-        tab_id: u64,
-        detached_sid: &str,
-        out_tx: &Output,
-    ) -> (Vec<i32>, bool) {
-        let hit = self.active.as_ref().is_some_and(|op| {
-            matches!(&op.stage, Stage::Describe { session: Some(s), .. } if s == detached_sid)
-        });
+    pub(crate) fn abort_session(&mut self, tab_id: u64, detached_sid: &str, out_tx: &Output) -> (Vec<i32>, bool) {
+        let hit = self
+            .active
+            .as_ref()
+            .is_some_and(|op| matches!(&op.stage, Stage::Describe { session: Some(s), .. } if s == detached_sid));
         if !hit {
             return (Vec::new(), false);
         }
@@ -378,8 +379,13 @@ impl InputGuard {
                     let l = ledger.lock().unwrap();
                     let sid = l.session_for_frame(&frame_id);
                     let g = is_grant_gated(isolated, is_preview, prompts)
-                        && (l.granted_origin(&Reach::WholeTab, &|o| permissions.has_inherited_default_grant(o)).is_some()
-                            || l.granted_origin(&Reach::Frames(vec![frame_id.clone()]), &|o| permissions.has_inherited_default_grant(o)).is_some());
+                        && (l
+                            .granted_origin(&Reach::WholeTab, &|o| permissions.has_inherited_default_grant(o))
+                            .is_some()
+                            || l.granted_origin(&Reach::Frames(vec![frame_id.clone()]), &|o| {
+                                permissions.has_inherited_default_grant(o)
+                            })
+                            .is_some());
                     (l.access(&frame_id), sid, l.frame_chain_rev(&frame_id), g)
                 };
                 match access {
@@ -402,7 +408,8 @@ impl InputGuard {
                     return !self.queue.is_empty();
                 };
                 let id = next_cdp_id.fetch_add(1, Ordering::Relaxed);
-                let mut req = json!({ "id": id, "method": "DOM.describeNode", "params": { "backendNodeId": backend_id } });
+                let mut req =
+                    json!({ "id": id, "method": "DOM.describeNode", "params": { "backendNodeId": backend_id } });
                 if let Some(ref sid) = session {
                     req["sessionId"] = Value::String(sid.clone());
                 }
@@ -448,7 +455,8 @@ impl InputGuard {
                 // so scroll shifts between `Metrics1` and `Hit2` are caught at zero extra RT cost.
                 let metrics2_id = next_cdp_id.fetch_add(1, Ordering::Relaxed);
                 let hit2_id = next_cdp_id.fetch_add(1, Ordering::Relaxed);
-                let raw_metrics = json!({ "id": metrics2_id, "method": "Page.getLayoutMetrics", "params": {} }).to_string();
+                let raw_metrics =
+                    json!({ "id": metrics2_id, "method": "Page.getLayoutMetrics", "params": {} }).to_string();
                 let raw_hit = json!({
                     "id": hit2_id,
                     "method": "DOM.getNodeForLocation",
@@ -494,12 +502,7 @@ impl InputGuard {
                     metrics2 = Some(ok.then(|| ViewportMetrics::parse(&val)).flatten().ok_or(()));
                 } else if msg_id == hit2_id {
                     let parsed = ok
-                        .then(|| {
-                            Some((
-                                val.get("backendNodeId")?.as_i64()?,
-                                val.get("frameId")?.as_str()?.to_owned(),
-                            ))
-                        })
+                        .then(|| Some((val.get("backendNodeId")?.as_i64()?, val.get("frameId")?.as_str()?.to_owned())))
                         .flatten();
                     hit2 = Some(parsed.ok_or(()));
                 }
@@ -540,8 +543,13 @@ impl InputGuard {
                         && l.access(&frame_id) == Access::Frame
                         && l.main_frame_input_ok();
                     let g = is_grant_gated(isolated, is_preview, prompts)
-                        && (l.granted_origin(&Reach::WholeTab, &|o| permissions.has_inherited_default_grant(o)).is_some()
-                            || l.granted_origin(&Reach::Frames(vec![frame_id.clone()]), &|o| permissions.has_inherited_default_grant(o)).is_some());
+                        && (l
+                            .granted_origin(&Reach::WholeTab, &|o| permissions.has_inherited_default_grant(o))
+                            .is_some()
+                            || l.granted_origin(&Reach::Frames(vec![frame_id.clone()]), &|o| {
+                                permissions.has_inherited_default_grant(o)
+                            })
+                            .is_some());
                     (ok, g)
                 };
                 if granted {
@@ -569,226 +577,6 @@ impl InputGuard {
                 true
             }
         }
-    }
-}
-
-/// Flushes a queued probe/dispatch batch, enforces probe timeout, or starts the next queued
-/// `Input.*` call outside any CEF DevTools observer callback.
-#[allow(clippy::too_many_arguments)]
-pub(crate) fn pump(
-    tab_id: u64,
-    guard: &Mutex<InputGuard>,
-    browser: &Browser,
-    host: &BrowserHost,
-    is_popup: bool,
-    isolated: bool,
-    is_preview: bool,
-    snap: &Mutex<TabSnapshot>,
-    prompts: &TabPrompts,
-    permissions: &PermissionTracker,
-    ledger: &Mutex<EngineCdpLedger>,
-    emulation_scale: &AtomicU32,
-    cdp_id_map: &Mutex<HashMap<i32, CdpPending>>,
-    next_cdp_id: &AtomicI32,
-    out_tx: &Output,
-) {
-    loop {
-        let next = {
-            let mut g = guard.lock().unwrap();
-            if let Some(ref op) = g.active
-                && op.stage.is_probe()
-                && op.started_at.elapsed() >= PROBE_TIMEOUT
-            {
-                let timed_out = g.active.take().unwrap();
-                let req_id = timed_out.stage.request_id();
-                let gid = timed_out.stage.group_id();
-                g.drop_group(gid);
-                drop(g);
-                {
-                    let mut map = cdp_id_map.lock().unwrap();
-                    for mid in timed_out.msg_ids {
-                        map.remove(&mid);
-                    }
-                }
-                let _ = out_tx.send(EngineMsg::CdpResponse {
-                    tab_id,
-                    request_id: req_id,
-                    ok: false,
-                    result: json!({ "message": CHANGED }),
-                });
-                continue;
-            }
-            if let Some(batch) = g.pending_send.take() {
-                let msg_ids: Vec<i32> = batch.messages.iter().map(|(id, _)| *id).collect();
-                let req_id = batch.stage.request_id();
-                let gid = batch.stage.group_id();
-                g.active = Some(ActiveOp { msg_ids, started_at: Instant::now(), stage: batch.stage });
-                Some((req_id, gid, batch.messages))
-            } else if g.active.is_some() {
-                return;
-            } else {
-                let Some(mut call) = g.queue.pop_front() else { return };
-                match prepare_call(
-                    &mut call,
-                    browser,
-                    is_popup,
-                    isolated,
-                    is_preview,
-                    snap,
-                    prompts,
-                    permissions,
-                    ledger,
-                    emulation_scale,
-                    next_cdp_id,
-                ) {
-                    Ok(batch) => {
-                        let msg_ids: Vec<i32> = batch.messages.iter().map(|(id, _)| *id).collect();
-                        let req_id = batch.stage.request_id();
-                        let gid = batch.stage.group_id();
-                        g.active = Some(ActiveOp { msg_ids, started_at: Instant::now(), stage: batch.stage });
-                        Some((req_id, gid, batch.messages))
-                    }
-                    Err(msg) => {
-                        let req_id = call.request_id;
-                        let gid = call.group_id;
-                        g.drop_group(gid);
-                        drop(g);
-                        let _ = out_tx.send(EngineMsg::CdpResponse {
-                            tab_id,
-                            request_id: req_id,
-                            ok: false,
-                            result: json!({ "message": msg }),
-                        });
-                        continue;
-                    }
-                }
-            }
-        };
-        if let Some((request_id, group_id, messages)) = next {
-            {
-                let mut map = cdp_id_map.lock().unwrap();
-                for (mid, _) in &messages {
-                    map.insert(*mid, CdpPending::InputGuard);
-                }
-            }
-            let mut send_failed = false;
-            for (_, raw) in &messages {
-                if host.send_dev_tools_message(Some(raw.as_bytes())) != 1 {
-                    send_failed = true;
-                    break;
-                }
-            }
-            if send_failed {
-                {
-                    let mut map = cdp_id_map.lock().unwrap();
-                    for (mid, _) in &messages {
-                        map.remove(mid);
-                    }
-                }
-                {
-                    let mut g = guard.lock().unwrap();
-                    g.active = None;
-                    g.drop_group(group_id);
-                }
-                let _ = out_tx.send(EngineMsg::CdpResponse {
-                    tab_id,
-                    request_id,
-                    ok: false,
-                    result: json!({ "message": "send_dev_tools_message rejected" }),
-                });
-                continue;
-            }
-            return;
-        }
-    }
-}
-
-#[allow(clippy::too_many_arguments)]
-fn prepare_call(
-    call: &mut InputCall,
-    browser: &Browser,
-    is_popup: bool,
-    isolated: bool,
-    is_preview: bool,
-    snap: &Mutex<TabSnapshot>,
-    prompts: &TabPrompts,
-    permissions: &PermissionTracker,
-    ledger: &Mutex<EngineCdpLedger>,
-    emulation_scale: &AtomicU32,
-    next_cdp_id: &AtomicI32,
-) -> Result<QueuedBatch, &'static str> {
-    if prompts.is_covered() {
-        return Err(COVERED);
-    }
-    if classify_surface(Some(browser), is_popup, snap, prompts, ledger) == Surface::WholeTab {
-        return Err(WHOLE_TAB);
-    }
-    let (unprepared, start_excl_rev, whole_tab_granted) = {
-        let l = ledger.lock().unwrap();
-        let g = is_grant_gated(isolated, is_preview, prompts)
-            && l.granted_origin(&Reach::WholeTab, &|o| permissions.has_inherited_default_grant(o)).is_some();
-        (l.is_unprepared(), l.exclusion_revision, g)
-    };
-    if whole_tab_granted {
-        return Err(INHERITED_PERMISSION_MSG);
-    }
-    if unprepared {
-        return Err(UNPREPARED);
-    }
-    if !browser_main_input_ok(Some(browser), ledger) {
-        return Err(CHANGED);
-    }
-    match call.method.as_str() {
-        "Input.dispatchMouseEvent" | "Input.dispatchDragEvent" => {
-            let (Some(x), Some(y)) = (
-                call.params.get("x").and_then(Value::as_f64).filter(|v| v.is_finite()),
-                call.params.get("y").and_then(Value::as_f64).filter(|v| v.is_finite()),
-            ) else {
-                return Err(CHANGED);
-            };
-            let (rx, ry) = (x.round(), y.round());
-            let scale1 = read_emulation_scale(emulation_scale);
-            let id = next_cdp_id.fetch_add(1, Ordering::Relaxed);
-            let raw = json!({ "id": id, "method": "Page.getLayoutMetrics", "params": {} }).to_string();
-            let owned = InputCall {
-                request_id: call.request_id,
-                method: std::mem::take(&mut call.method),
-                params: call.params.take(),
-                silent: call.silent,
-                group_id: call.group_id,
-            };
-            Ok(QueuedBatch {
-                messages: vec![(id, raw)],
-                stage: Stage::Metrics1 { call: owned, start_excl_rev, rx, ry, scale1 },
-            })
-        }
-        "Input.dispatchKeyEvent" | "Input.insertText" => {
-            check_focused_frame(browser, ledger, prompts)?;
-            prompts.agent_input();
-            let id = next_cdp_id.fetch_add(1, Ordering::Relaxed);
-            let raw = json!({ "id": id, "method": call.method, "params": call.params }).to_string();
-            Ok(QueuedBatch {
-                messages: vec![(id, raw)],
-                stage: Stage::Dispatched {
-                    request_id: call.request_id,
-                    silent: call.silent,
-                    group_id: call.group_id,
-                },
-            })
-        }
-        "Input.setInterceptDrags" => {
-            let id = next_cdp_id.fetch_add(1, Ordering::Relaxed);
-            let raw = json!({ "id": id, "method": call.method, "params": call.params }).to_string();
-            Ok(QueuedBatch {
-                messages: vec![(id, raw)],
-                stage: Stage::Dispatched {
-                    request_id: call.request_id,
-                    silent: call.silent,
-                    group_id: call.group_id,
-                },
-            })
-        }
-        _ => Err(UNSUPPORTED_INPUT),
     }
 }
 
@@ -853,9 +641,7 @@ fn check_focused_frame(
         match cur.parent() {
             Some(parent) => cur = parent,
             None => {
-                return (CefString::from(&cur.identifier()).to_string() == main_id)
-                    .then_some(())
-                    .ok_or(CHANGED);
+                return (CefString::from(&cur.identifier()).to_string() == main_id).then_some(()).ok_or(CHANGED);
             }
         }
     }

@@ -50,7 +50,7 @@ impl Lodger {
         c.pin_rot = (c.x - REST[0]) * 2.5;
         c.pin_scale = 1.0 + stress * 0.35;
         let (x, y) = (c.x, c.y);
-        let p = &mut self.poses[7];
+        let p = &mut self.poses[mark::LAST];
         p.x = (x - REST[0]) * 0.12;
         p.y = (y - REST[1]) * 0.12;
         p.sx = 1.0 + stress * 0.05;
@@ -108,7 +108,7 @@ impl Lodger {
         self.wake(now);
     }
 
-    /// Pulling one pin out of the "e" sets off an elastic 3D pull-wave that pops every pin out
+    /// Pulling one pin out of the "a" sets off an elastic 3D pull-wave that pops every pin out
     /// toward the viewer from right to left; then the lodger hops up to slot its starter pin back in.
     pub(super) fn show(&mut self, t: f64, cue: u8, s: &mut Sender) {
         let mut land = [false; 5];
@@ -144,7 +144,7 @@ impl Lodger {
         c.notch = if t < 1.35 { 1.0 } else { 0.0 };
         c.pin_opacity = if t < 1.35 { 1.0 } else { 0.0 };
         for (i, p) in self.poses.iter_mut().enumerate() {
-            let start = (7 - i) as f64 * 0.08;
+            let start = (mark::LAST - i) as f64 / mark::LAST as f64 * 0.56;
             p.opacity = 1.0 - seg(t, start, start + 0.28);
             p.x = 0.0;
             p.y = 0.0;
@@ -174,8 +174,8 @@ impl Lodger {
         }
         if t < 1.35 {
             let u = seg(t, 1.05, 1.35);
-            c.x = lerp(HOME, 233.0, ease_in_out(u));
-            c.y = lerp(GROUND, 18.0, ease_out(u)) - (pi * u).sin() * 7.0;
+            c.x = lerp(HOME, W - 1.0, ease_in_out(u));
+            c.y = lerp(GROUND, PIN_SLOT[1] + 7.5, ease_out(u)) - (pi * u).sin() * 7.0;
             c.pin_x = lerp(HOME, PIN_SLOT[0], ease_in_out(u));
             c.pin_y = lerp(GROUND - 12.5, PIN_SLOT[1], ease_in_out(u));
             c.pin_rot = 0.0;
@@ -183,8 +183,8 @@ impl Lodger {
             return;
         }
         let u = seg(t, 1.35, 1.72);
-        c.x = lerp(233.0, HOME, ease_in_out(u));
-        c.y = lerp(18.0, GROUND, u) - (pi * u).sin() * 10.0;
+        c.x = lerp(W - 1.0, HOME, ease_in_out(u));
+        c.y = lerp(PIN_SLOT[1] + 7.5, GROUND, u) - (pi * u).sin() * 10.0;
         c.squint = if t > 1.72 { 0.35 } else { 1.0 };
     }
 
@@ -195,7 +195,7 @@ impl Lodger {
         self.render();
     }
 
-    /// Carrying the lodger from its perch: it dangles under the pointer and looks toward the "e" hole.
+    /// Carrying the lodger from its perch: it dangles under the pointer and looks toward the "a" hole.
     pub(super) fn drag_carry(&mut self, dt: f64, was_over: bool, s: &mut Sender) {
         let dx = self.pointer.x - self.pointer.down_x;
         let dy = self.pointer.y - self.pointer.down_y;
@@ -278,8 +278,7 @@ impl Lodger {
         self.wake(now);
     }
 
-    /// The reverse: the lodger hops into the "e" hole, grabs the corner pin, and reels all 800
-    /// pins from the "o" back into the "e" before tucking itself back inside.
+    /// The reverse: the lodger hops into the "a", grabs the corner pin, and reels the pins in.
     pub(super) fn pack(&mut self, t: f64, cue: u8, s: &mut Sender) {
         let mut ran = [false; 2];
         let reached = run_cues(&SLOT_PACK, cue, t, |i| ran[i] = true);
@@ -297,13 +296,13 @@ impl Lodger {
             return self.rest_hidden();
         }
         for (i, p) in self.poses.iter_mut().enumerate() {
-            let start = 0.32 + (i as f64 / 7.0) * 0.48;
+            let start = 0.32 + (i as f64 / mark::LAST as f64) * 0.48;
             p.opacity = seg(t, start, start + 0.32);
             p.x = 0.0;
             p.y = 0.0;
         }
         let c = &mut self.c;
-        // Hops from the pointer into the "e" counter and grabs the corner starter pin while any
+        // Hops from the pointer into the "a" counter and grabs the corner starter pin while any
         // loose pins fly home.
         if t < 0.3 {
             let u = t / 0.3;
@@ -323,7 +322,7 @@ impl Lodger {
             c.pin_scale = 1.3;
             return;
         }
-        // Reels the wave in from "o" to "e" while holding the corner pin.
+        // Reels the wave in from the ribbon to the "a" while holding the corner pin.
         if t < 0.9 {
             let u = seg(t, 0.3, 0.9);
             let tug = (u * std::f64::consts::PI * 3.0).sin();
@@ -343,7 +342,7 @@ impl Lodger {
             c.pin_scale = lerp(1.3, 1.0, u);
             return;
         }
-        // Slots the corner pin flush and sinks back into the "e" hole.
+        // Slots the corner pin flush and sinks back into the "a" hole.
         let u = seg(t, 0.9, 1.14);
         c.x = REST[0];
         c.y = lerp(REST[1] - 1.0, REST[1], ease_out(u));

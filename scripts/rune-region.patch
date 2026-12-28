@@ -1,0 +1,140 @@
+diff --git a/crates/rune/src/memo/region.rs b/crates/rune/src/memo/region.rs
+--- a/crates/rune/src/memo/region.rs
++++ b/crates/rune/src/memo/region.rs
+@@ -62,4 +62,7 @@ fn region_inner(key: String, version: u64, build: &mut dyn FnMut() -> El) -> El
+                 build().key(check.clone())
+             };
++            if same_tree(&el, &fresh, &mut Default::default()) {
++                return el;
++            }
+             let (mut a, mut b) = (Vec::new(), Vec::new());
+             print_el(&el, "", &mut a);
+@@ -96,2 +99,128 @@ pub fn region_warnings() -> Vec<String> {
++/// Prove the two `print_el` traversals would agree. A mismatch still goes through the
++/// original diagnostic, including its path, first differing index and text redaction.
++#[cfg(debug_assertions)]
++fn same_tree(a: &El, b: &El, scratch: &mut [String; 2]) -> bool {
++    use crate::cold::Cold;
++
++    if a.key != b.key || a.role_name() != b.role_name() {
++        return false;
++    }
++    // CompactStyle equality compares every inline field. With extra storage it compares
++    // logical styles instead, which need not have the same debug representation.
++    if a.style.heap_bytes() == 0 && b.style.heap_bytes() == 0 {
++        if a.style != b.style {
++            return false;
++        }
++    } else if !same_debug(&a.style, &b.style, scratch) {
++        return false;
++    }
++    let (x, y) = (&a.vis, &b.vis);
++    let crate::el::Visual { fill, radius, opacity, box_paint, cold } = y;
++    if !same_color(x.fill, *fill)
++        || x.radius.to_bits() != radius.to_bits()
++        || x.opacity.to_bits() != opacity.to_bits()
++        || (!Cold::ptr_eq(&x.box_paint, box_paint) && !same_box(x, y))
++        || (!Cold::ptr_eq(&x.cold, cold) && !same_paint(&x.cold, cold, scratch))
++    {
++        return false;
++    }
++    match (&a.text, &b.text) {
++        (None, None) => {}
++        (Some(x), Some(y)) => {
++            if x.redacted != y.redacted
++                || (!x.redacted && x.content != y.content)
++                || !same_color(x.color, y.color)
++                || x.style.size.to_bits() != y.style.size.to_bits()
++                || x.style.weight.to_bits() != y.style.weight.to_bits()
++                || x.spans.len() != y.spans.len()
++            {
++                return false;
++            }
++        }
++        _ => return false,
++    }
++    let mut other = b.all_children();
++    for child in a.all_children() {
++        if !other.next().is_some_and(|peer| same_tree(child, peer, scratch)) {
++            return false;
++        }
++    }
++    other.next().is_none()
++}
++
++// Debug distinguishes positive and negative zero.
++#[cfg(debug_assertions)]
++fn same_color(a: crate::Color, b: crate::Color) -> bool {
++    let crate::Color { r, g, b: blue, a: alpha } = b;
++    a.r.to_bits() == r.to_bits()
++        && a.g.to_bits() == g.to_bits()
++        && a.b.to_bits() == blue.to_bits()
++        && a.a.to_bits() == alpha.to_bits()
++}
++
++#[cfg(debug_assertions)]
++fn same_box(a: &crate::el::Visual, b: &crate::el::Visual) -> bool {
++    let (a, b) = (&a.box_paint, &b.box_paint);
++    same_color(a.border, b.border)
++        && same_color(a.hover, b.hover)
++        && same_color(a.press, b.press)
++        && a.corners.map(f32::to_bits) == b.corners.map(f32::to_bits)
++        && a.border_width.to_bits() == b.border_width.to_bits()
++}
++
++// Setting even one property allocates a VisualCold. Compare the common fields in place
++// and format just the populated complex values. Destructure exhaustively so a new field
++// requires an explicit choice of comparison when updating Rune.
++#[cfg(debug_assertions)]
++fn same_paint(a: &crate::el::VisualCold, b: &crate::el::VisualCold, scratch: &mut [String; 2]) -> bool {
++    macro_rules! fields {
++        (eq: $($eq:ident),*; bits: $($bits:ident),*; optional: $($opt:ident),*;) => {{
++            let crate::el::VisualCold {
++                $($eq,)* $($bits,)* $($opt,)* offset, icon, shadows, cutouts,
++            } = b;
++            $(a.$eq == *$eq &&)*
++            $(a.$bits.to_bits() == $bits.to_bits() &&)*
++            a.offset.map(f32::to_bits) == offset.map(f32::to_bits)
++                && match (&a.icon, icon) {
++                    (None, None) => true,
++                    (Some((i, x)), Some((j, y))) => std::ptr::eq(*i, *j) && same_color(*x, *y),
++                    _ => false,
++                }
++                && ((a.shadows.is_empty() && shadows.is_empty()) || same_debug(&a.shadows, shadows, scratch))
++                && ((a.cutouts.is_empty() && cutouts.is_empty()) || same_debug(&a.cutouts, cutouts, scratch))
++                $(&& match (&a.$opt, $opt) {
++                    (None, None) => true,
++                    (Some(x), Some(y)) => same_debug(x, y, scratch),
++                    _ => false,
++                })*
++        }};
++    }
++    // AnimPlayback normalizes signed zero in its constructors.
++    fields! {
++        eq: surface_place, border_layout, clip_in_scroll, icon_inked, icon_one_color, icon_anim_rate,
++            icon_playback, pixels_fit, image_filter, hover_motion_default, hover_alone, hover_share,
++            hover_pointer_only, group_focus, cache_key, motion_intent, instant_motion, clip_to_content,
++            flight_crop, flight_in_place, hold_landing, row_face, motion_snaps, hairline, mark, mirror_rtl, paint_order;
++        bits: border_dash_phase, icon_stroke_scale, backdrop_blur, icon_turn, enter_delay, brightness,
++            paint_alpha, layer_opacity, blur, rotate;
++        optional: surface, border_bottom, border_sides, border_dash, blur_motion, clip, clip_radius,
++            clip_corners, gradient, radial, outline, shape, shape_builder, grid, pixels, pixels_wrap,
++            pixels_tint, web_image, image_menu, effect, shader, hover_motion, hover_within, press_motion,
++            group_opacity, group_color, group_motion, offset_motion, scale_motion, origin, rotate_motion,
++            child_exit, press_color, hover_fill, press_fill, hover_border, press_border, hover_brightness,
++            press_brightness, brightness_motion, paint_contain, growth_card;
++    }
++}
++
++/// Rare extended styles and independently allocated paint data keep the exact old
++/// comparison. Reuse two buffers for the traversal, never retaining them across frames.
++#[cfg(debug_assertions)]
++fn same_debug<T: std::fmt::Debug>(a: &T, b: &T, [left, right]: &mut [String; 2]) -> bool {
++    use std::fmt::Write;
++    left.clear();
++    right.clear();
++    write!(left, "{a:?}").is_ok() && write!(right, "{b:?}").is_ok() && left == right
++}
++
+ /// One line per element of `el`'s subtree, in order: its place, role, style, visuals and text,
+ /// without its handlers. What a region's debug check compares.

@@ -45,11 +45,13 @@ const plugin = async (name: string, id: string) => {
 }
 
 for (const id of ids) {
-  const messages = {
+  const messages: Record<string, string> = {
     ...(await import(path.join(app, `${id}.ts`))).dict,
     ...(await import(path.join(ui, `${id}.ts`))).dict,
     ...Object.assign({}, ...(await Promise.all(builtIn.map((name) => plugin(name, id))))),
   }
+  // Upstream branding does not apply to Koda. Keep all third-party notices intact.
+  for (const key of ["trademark", "typeset", "website", "copyright"]) delete messages[`settings.about.${key}`]
   await Bun.write(path.join(official, `${id}.json`), JSON.stringify(sorted(messages), null, 2) + "\n")
 }
 // Number and date patterns as Desktop's Intl calls show them. They come from Desktop's own

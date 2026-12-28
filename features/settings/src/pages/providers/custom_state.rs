@@ -338,4 +338,3 @@ pub fn provider_id_from_name(name: &str) -> String {
         format!("custom-{slug}")
     }
 }
-

@@ -2,7 +2,7 @@
 //! and opacity, in logo units. The compositor draws it (`gpu.rs`), with the blink, which Desktop
 //! runs as its own animation, applied on top.
 
-use super::{GROUND, HOLE, LETTER_CX, Lodger};
+use super::{GROUND, HOLE, Lodger, mark};
 
 /// A 2D affine transform, SVG's `matrix(a b c d e f)`: x' = a x + c y + e, y' = b x + d y + f.
 #[derive(Clone, Copy, Debug, PartialEq)]
@@ -59,7 +59,7 @@ pub struct Drawn {
     pub notch: f64,
     pub pin: f64,
     pub pin_at: Affine,
-    pub letters: [(f64, Affine); 8],
+    pub letters: [(f64, Affine); mark::PARTS],
 }
 
 impl Lodger {
@@ -100,7 +100,7 @@ impl Lodger {
             d.pin_at = Affine::translate(c.pin_x, c.pin_y).then(Affine::rotate_about(c.pin_rot, 0.0, 0.0)).then(Affine::scale(c.pin_scale, c.pin_scale));
         }
         for (i, p) in self.poses.iter().enumerate() {
-            let cx = LETTER_CX[i];
+            let cx = mark::CENTRES[i];
             d.letters[i] = (p.opacity, Affine::translate(cx + p.x, GROUND + p.y).then(Affine::scale(p.sx, p.sy)).then(Affine::translate(-cx, -GROUND)));
         }
     }

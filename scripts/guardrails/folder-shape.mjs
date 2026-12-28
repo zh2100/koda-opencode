@@ -1,4 +1,4 @@
-// Checks folder shape for tracked sources (prefix families and folder breadth).
+// Checks folder shape for tracked sources and new Rust modules (prefix families and folder breadth).
 // Runs on Bun or Node >= 18 (no Python dependency).
 // Usage: scripts/folder-shape.sh [--warn-only] [--update-exceptions [--allow-raise]]
 import { existsSync, readFileSync, writeFileSync } from "node:fs";

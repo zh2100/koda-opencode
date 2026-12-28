@@ -250,6 +250,3 @@ pub fn active_index(list: &[Entry], highlighted: Option<&str>) -> usize {
         .and_then(|id| list.iter().position(|e| e.id == id))
         .unwrap_or(0)
 }
-
-
-

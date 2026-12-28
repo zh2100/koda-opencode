@@ -1,13 +1,18 @@
 // Shared low-level helpers for guardrail scripts (plain ESM; runs on Bun or Node >= 18).
 import { execFileSync } from "node:child_process";
+import { existsSync } from "node:fs";
+import { join } from "node:path";
 
 export function gitLsFiles(root, ...patterns) {
-  const args = ["ls-files", "-z", ...patterns];
-  const out = execFileSync("git", args, {
-    cwd: root,
-    maxBuffer: 32 * 1024 * 1024,
-  }).toString("utf8");
-  return out.split("\0").filter(Boolean);
+  const list = (...args) => execFileSync("git", ["ls-files", "-z", ...args], {
+    cwd: root, encoding: "utf8", maxBuffer: 32 * 1024 * 1024,
+  }).split("\0").filter(Boolean);
+  // Scan Rust modules where Cargo sees them, including moves before staging. Keep other
+  // file types index-only and avoid enumerating unrelated untracked build trees.
+  const tracked = list("--", ...patterns).filter((f) => !f.endsWith(".rs") || existsSync(join(root, f)));
+  const paths = patterns.length ? patterns : ["apps/*.rs", "crates/*.rs", "features/*.rs"];
+  const added = list("--others", "--exclude-standard", "--", ...paths).filter((f) => f.endsWith(".rs"));
+  return [...tracked, ...added].sort();
 }
 
 export function countLines(text) {

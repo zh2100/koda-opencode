@@ -416,6 +416,7 @@ fn read_files(r: &mut R<'_>) -> Option<Vec<Attachment>> {
 }
 
 fn tokens(w: &mut W, t: Option<&Tokens>) {
+    let t = t.filter(|t| !t.invalid_input);
     w.b(t.is_some());
     if let Some(t) = t {
         for v in [t.input, t.output, t.cache_read, t.cache_write, t.reasoning] {
@@ -429,7 +430,7 @@ fn read_tokens(r: &mut R<'_>) -> Option<Option<Tokens>> {
         return Some(None);
     }
     let mut n = || r.n().map(|v| v as u64);
-    Some(Some(Tokens { input: n()?, output: n()?, cache_read: n()?, cache_write: n()?, reasoning: n()? }))
+    Some(Some(Tokens { input: n()?, output: n()?, cache_read: n()?, cache_write: n()?, reasoning: n()?, invalid_input: false }))
 }
 
 fn model(w: &mut W, m: Option<&ModelRef>) {

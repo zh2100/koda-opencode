@@ -2,7 +2,7 @@
 
 #![forbid(unsafe_code)]
 
-use std::cell::RefCell;
+use std::cell::{OnceCell, RefCell};
 use std::collections::HashMap;
 use std::rc::{Rc, Weak};
 use std::sync::atomic::{AtomicU64, Ordering};
@@ -33,7 +33,8 @@ pub struct Proc {
 #[derive(Default)]
 pub struct Procs {
     procs: RefCell<HashMap<u64, Proc>>,
-    inbox: Inbox,
+    // Only Spawn produces events. Keep its queue even after reap for late exits.
+    inbox: OnceCell<Inbox>,
     runs: RefCell<Vec<(u64, bool, Control)>>,
 }
 
@@ -51,7 +52,8 @@ impl Procs {
     /// What the host fires for this half's processes since the last poll: `(signal, args)`, and
     /// the waiters to resume. Exited processes are forgotten.
     pub fn drain(&self, vm: u64) -> Vec<(JsVal, Data)> {
-        let events = match self.inbox.lock() {
+        let Some(inbox) = self.inbox.get() else { return Vec::new() };
+        let events = match inbox.lock() {
             Ok(mut q) if !q.is_empty() => std::mem::take(&mut *q),
             _ => return Vec::new(),
         };
@@ -183,7 +185,7 @@ fn spawn(
     let spec = decode(ctx, spec_val, false)?;
     let detached = spec.detached;
     let id = NEXT.fetch_add(1, Ordering::Relaxed);
-    let inbox = procs.inbox.clone();
+    let inbox = procs.inbox.get_or_init(Inbox::default).clone();
     let waker = get_waker();
     let control = launch(spec, move |event| {
         if let Ok(mut q) = inbox.lock() {

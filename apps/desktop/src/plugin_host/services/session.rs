@@ -183,16 +183,6 @@ fn last_usage_for<'a>(
     session_view::usage::at(t, at?)
 }
 
-/// Session `id`'s step whose tokens fill the context window (`session_view::usage`).
-fn last_usage<'a>(
-    app: &'a App,
-    id: &str,
-) -> Option<(&'a opencode_kit::model::Assistant, &'a opencode_kit::model::Tokens)> {
-    let info = app.session(id)?;
-    let t = rune::Tracked::untracked(&app.transcripts).get(&info.id);
-    last_usage_for(app, info, t)
-}
-
 /// Session `info`'s project ID as Desktop's `MountedSession.project` resolves it
 /// (`mounted-session.ts:297-301`, `session/model.ts:129-137`): a listed project matching the
 /// session (`project_for_session`), else a non-`"global"` raw `projectID`.
@@ -305,12 +295,6 @@ pub(super) fn resolve_project_id_fast<'a>(
 /// What moves when session `id`'s newest messages or its inbox do, and not as Rune reads older
 /// pages or the reader scrolls: its newest message and whether it finished, the inbox's waiting
 /// input, and the server's last change.
-fn messages_version(app: &App, id: &str) -> u64 {
-    let updated = app.session(id).map(|i| i.updated);
-    let t = rune::Tracked::untracked(&app.transcripts).get(id);
-    messages_version_for(app, updated, t, id)
-}
-
 fn messages_version_for(
     app: &App,
     updated: Option<i64>,
@@ -334,14 +318,13 @@ fn messages_version_for(
 
 /// Session `id` as a `Session` record, kept per VM while its version and the server hold.
 fn session_value(ctx: &mut HostCtx<'_>, app: &App, id: &str) -> JsResult<Val> {
+    // The snapshot and its JS version field describe the same read. Reuse it on
+    // a miss instead of walking the session family and hashing the inbox again.
+    let version = session_version(app, id);
     let mut h = std::hash::DefaultHasher::new();
-    (session_version(app, id), &app.server_key()).hash(&mut h);
-    snapshot(
-        ctx,
-        &format!("session:{}:{id}", server_id(crate::servers::runtime::active(app))),
-        h.finish(),
-        |ctx| build_session(ctx, app, id),
-    )
+    (version, &app.server_key()).hash(&mut h);
+    let slot = format!("session:{}:{id}", server_id(crate::servers::runtime::active(app)));
+    snapshot(ctx, &slot, h.finish(), |ctx| build_session(ctx, app, id, version))
 }
 
 /// A server's key as plugins name it (`ServerInfo.key`): `local` for the app's own (its
@@ -382,13 +365,12 @@ pub(super) fn other_server_session(
     })
 }
 
-fn build_session(ctx: &mut HostCtx<'_>, app: &App, id: &str) -> JsResult<Val> {
+fn build_session(ctx: &mut HostCtx<'_>, app: &App, id: &str, version: u64) -> JsResult<Val> {
     let Some(info) = app.session(id) else { return Ok(Val::NULL) };
     let t = rune::Tracked::untracked(&app.transcripts).get(&info.id);
-    let last = last_usage(app, id);
+    let last = last_usage_for(app, info, t);
     let busy = app.subtree_running(&info.id);
     let status = session_status_for(app, info, busy, has_assistant_failure(t));
-    let version = (session_version(app, id) >> 11) as f64;
     let cost = app.session_cost(id);
     let held = app.held(id);
     Ok(record(ctx, 26, |s| {
@@ -406,8 +388,8 @@ fn build_session(ctx: &mut HostCtx<'_>, app: &App, id: &str) -> JsResult<Val> {
         );
         s.bool("busy", busy);
         s.str("status", status);
-        s.num("version", version);
-        s.num("messagesVersion", (messages_version(app, &info.id) >> 11) as f64);
+        s.num("version", (version >> 11) as f64);
+        s.num("messagesVersion", (messages_version_for(app, Some(info.updated), t, &info.id) >> 11) as f64);
         s.num("cost", cost);
         if let Some((a, k)) = last {
             s.record("usage", 5, |u| {

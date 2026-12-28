@@ -319,6 +319,25 @@ pub fn read(dep: Dep) {
     });
 }
 
+/// Only a nested surface has a parent recording. On both hits and rebuilds, forward
+/// its latest dependencies in order, cloning only entries the parent still needs.
+pub(crate) fn inherit_surface(half: &crate::plugin_host::Half, surface: &str) {
+    READS.with_borrow_mut(|reads| {
+        let Some(parent) = reads else { return };
+        if let Some(deps) = half.reads.borrow().get(surface) {
+            for dep in deps {
+                if !parent.contains(dep) {
+                    parent.push(dep.clone());
+                }
+            }
+        }
+        let plugin = Dep::Plugin(half.id.clone());
+        if !parent.contains(&plugin) {
+            parent.push(plugin);
+        }
+    });
+}
+
 /// Runs `f`, returning what it read alongside its result. Nested recordings each get their own.
 pub fn recording<R>(f: impl FnOnce() -> R) -> (R, Vec<Dep>) {
     struct Restore(Option<Vec<Dep>>);

@@ -18,6 +18,11 @@
 
 #![deny(unsafe_code)]
 
+mod actions;
+
+mod events;
+mod tabs;
+
 mod cdp;
 pub mod context_menus;
 pub mod integrity;
@@ -41,9 +46,7 @@ use serde::{Deserialize, Serialize};
 use serde_json::{Value, json};
 
 use self::integrity::{StartupExtensions, VerifiedExtension, verify_extension_dir_and_stage};
-use self::manifest::{
-    ExtensionManifest, extension_label, extension_page_url, is_extension_scheme, is_private_url,
-};
+use self::manifest::{ExtensionManifest, extension_label, extension_page_url, is_extension_scheme, is_private_url};
 use self::pipe::{CdpPipe, PipeInbound};
 
 pub(super) const WINDOW_ID: i32 = 1;
@@ -59,11 +62,7 @@ pub(super) struct RateWindow {
 
 impl RateWindow {
     pub(super) fn allow(&mut self, now: Instant, window: Duration, max: usize) -> bool {
-        while self
-            .stamps
-            .front()
-            .is_some_and(|t| now.saturating_duration_since(*t) >= window)
-        {
+        while self.stamps.front().is_some_and(|t| now.saturating_duration_since(*t) >= window) {
             self.stamps.pop_front();
         }
         if self.stamps.len() >= max {
@@ -77,27 +76,71 @@ impl RateWindow {
 /// Effects the extension host asks `EngineManager` to perform on CEF browsers or the wire.
 #[derive(Debug)]
 pub enum ExtEffect {
-    OpenTab { ext_id: String, url: String, active: bool, reply_to: Option<(String, i64, String)> },
-    NavigateTab { engine_tab_id: u64, url: String },
-    FocusTab { engine_tab_id: u64 },
-    CloseTab { engine_tab_id: u64 },
-    ReloadTab { engine_tab_id: u64, ignore_cache: bool },
-    OpenSeedProbe { url: String },
+    OpenTab {
+        ext_id: String,
+        url: String,
+        active: bool,
+        reply_to: Option<(String, i64, String)>,
+    },
+    NavigateTab {
+        engine_tab_id: u64,
+        url: String,
+    },
+    FocusTab {
+        engine_tab_id: u64,
+    },
+    CloseTab {
+        engine_tab_id: u64,
+    },
+    ReloadTab {
+        engine_tab_id: u64,
+        ignore_cache: bool,
+    },
+    OpenSeedProbe {
+        url: String,
+    },
     CloseSeedProbe,
     ActionUpdated(ExtensionActionSnapshot),
     ExtensionsSynced(Vec<ExtensionActionSnapshot>),
     FiltersReady,
-    IntegrityFailed { ext_id: String },
-    PopupResized { ext_id: String, width: u32, height: u32 },
-    OpenPopup { ext_id: String, url: String },
-    ExtensionUninstalled { ext_id: String, ok: bool, error: Option<String> },
-    ExtensionReloaded { ext_id: String, ok: bool, error: Option<String> },
-    NotificationShow { ext_id: String, ext_name: String, notif_id: String, body: String },
-    NotificationClear { ext_id: String, notif_id: String },
+    IntegrityFailed {
+        ext_id: String,
+    },
+    PopupResized {
+        ext_id: String,
+        width: u32,
+        height: u32,
+    },
+    OpenPopup {
+        ext_id: String,
+        url: String,
+    },
+    ExtensionUninstalled {
+        ext_id: String,
+        ok: bool,
+        error: Option<String>,
+    },
+    ExtensionReloaded {
+        ext_id: String,
+        ok: bool,
+        error: Option<String>,
+    },
+    NotificationShow {
+        ext_id: String,
+        ext_name: String,
+        notif_id: String,
+        body: String,
+    },
+    NotificationClear {
+        ext_id: String,
+        notif_id: String,
+    },
     /// Wakes a Chromium-suspended MV3 service worker via `ServiceWorker.startWorker` so queued
     /// user-initiated events (`action.onClicked`, `contextMenus.onClicked`, `notifications.*`)
     /// deliver reliably after >30 s idle (`worker-events.ts:48`).
-    WakeExtensionWorker { ext_id: String },
+    WakeExtensionWorker {
+        ext_id: String,
+    },
 }
 
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
@@ -221,13 +264,27 @@ impl ActionState {
         if let Some(tid) = tab_id
             && let Some(ov) = self.tabs.get(&tid)
         {
-            if ov.title.is_some() { out.title = ov.title.clone(); }
-            if ov.popup.is_some() { out.popup = ov.popup.clone(); }
-            if ov.badge_text.is_some() { out.badge_text = ov.badge_text.clone(); }
-            if ov.badge_color.is_some() { out.badge_color = ov.badge_color.clone(); }
-            if ov.badge_text_color.is_some() { out.badge_text_color = ov.badge_text_color.clone(); }
-            if ov.icon.is_some() { out.icon = ov.icon.clone(); }
-            if ov.enabled.is_some() { out.enabled = ov.enabled; }
+            if ov.title.is_some() {
+                out.title = ov.title.clone();
+            }
+            if ov.popup.is_some() {
+                out.popup = ov.popup.clone();
+            }
+            if ov.badge_text.is_some() {
+                out.badge_text = ov.badge_text.clone();
+            }
+            if ov.badge_color.is_some() {
+                out.badge_color = ov.badge_color.clone();
+            }
+            if ov.badge_text_color.is_some() {
+                out.badge_text_color = ov.badge_text_color.clone();
+            }
+            if ov.icon.is_some() {
+                out.icon = ov.icon.clone();
+            }
+            if ov.enabled.is_some() {
+                out.enabled = ov.enabled;
+            }
         }
         out
     }
@@ -362,9 +419,8 @@ impl ExtensionHost {
         stub_root: Option<PathBuf>,
         menu_storage_dir: Option<PathBuf>,
     ) -> Self {
-        let listener_storage_dir = menu_storage_dir
-            .as_deref()
-            .and_then(|d| d.parent().map(|p| p.join("opencode-ext-listeners")));
+        let listener_storage_dir =
+            menu_storage_dir.as_deref().and_then(|d| d.parent().map(|p| p.join("opencode-ext-listeners")));
         let catalog = match menu_storage_dir {
             Some(dir) => context_menus::ExtensionContextMenuCatalog::with_storage_dir(dir),
             None => context_menus::ExtensionContextMenuCatalog::default(),
@@ -538,103 +594,6 @@ impl ExtensionHost {
         self.pipe.close();
     }
 
-    pub fn list_actions(&self) -> Vec<ExtensionActionSnapshot> {
-        self.extensions
-            .keys()
-            .filter_map(|id| self.action_snapshot(id))
-            .collect()
-    }
-
-    pub fn has_clipboard_write(&self, ext_id: &str) -> bool {
-        self.extensions.get(ext_id).is_some_and(|e| e.manifest.has_permission("clipboardWrite"))
-    }
-
-    pub fn clipboard_write_ext_ids(&self) -> std::collections::HashSet<String> {
-        self.extensions
-            .iter()
-            .filter(|(_, e)| e.manifest.has_permission("clipboardWrite"))
-            .map(|(id, _)| id.clone())
-            .collect()
-    }
-
-    pub fn registered_ext_ids(&self) -> std::collections::HashSet<String> {
-        self.extensions.keys().cloned().collect()
-    }
-
-    pub fn action_snapshot(&self, ext_id: &str) -> Option<ExtensionActionSnapshot> {
-        let ext = self.extensions.get(ext_id)?;
-        let active_tid = self.active_chromium_tab_id_for(ext_id);
-        let vals = self.actions.get(ext_id).map(|s| s.for_tab(active_tid)).unwrap_or_default();
-        let def_title = ext
-            .manifest
-            .action
-            .as_ref()
-            .and_then(|a| a.default_title.clone())
-            .unwrap_or_else(|| ext.manifest.name.clone());
-        let def_popup = ext.manifest.action.as_ref().and_then(|a| a.default_popup.clone());
-        let popup = vals.popup.or(def_popup).as_deref().and_then(|f| extension_page_url(ext_id, f));
-        let options = ext.manifest.options_page.as_deref().and_then(|f| extension_page_url(ext_id, f));
-        Some(ExtensionActionSnapshot {
-            ext_id: ext_id.to_owned(),
-            name: ext.manifest.name.clone(),
-            version: ext.manifest.version.clone(),
-            title: extension_label(vals.title.as_deref().unwrap_or(&def_title)),
-            popup,
-            options,
-            icon: vals.icon.or_else(|| ext.manifest.icon_data_url.clone()),
-            badge_text: extension_label(vals.badge_text.as_deref().unwrap_or("")),
-            badge_color: vals.badge_color,
-            badge_text_color: vals.badge_text_color,
-            enabled: vals.enabled.unwrap_or(true),
-        })
-    }
-
-    pub fn click_extension(&mut self, ext_id: &str) -> Vec<ExtEffect> {
-        if self.is_uninstalling(ext_id) {
-            return Vec::new();
-        }
-        let Some(ext_entry) = self.extensions.get(ext_id) else {
-            return Vec::new();
-        };
-        if !ext_entry.loaded {
-            if !self.queued_clicks.iter().any(|id| id == ext_id) {
-                self.queued_clicks.push(ext_id.to_owned());
-            }
-            return Vec::new();
-        }
-        // As official's `click`: the tab the click is about counts as activated before the popup
-        // opens or the extension hears the click.
-        self.announce_active_tab_for(ext_id);
-        let Some(snap) = self.action_snapshot(ext_id) else {
-            return Vec::new();
-        };
-        if !snap.enabled {
-            return Vec::new();
-        }
-        if let Some(popup_url) = snap.popup {
-            return vec![ExtEffect::OpenPopup { ext_id: ext_id.to_owned(), url: popup_url }];
-        }
-        let active_tab = self
-            .tabs
-            .iter()
-            .find(|t| t.active)
-            .or_else(|| self.tabs.iter().rev().find(|t| !t.agent_driven));
-        if let Some(tab) = active_tab.filter(|t| !t.agent_driven).cloned()
-            && !is_private_url(&tab.url)
-            && let Some(ext) = self.extensions.get(ext_id).cloned()
-        {
-            // Reveal active tab URL/title on toolbar click ONLY if the extension has `activeTab`
-            // (and never reveal another extension's `chrome-extension://` page; `review-rd274.md` §6).
-            let reveal_via_active_tab =
-                ext.manifest.has_permission("activeTab") && !is_extension_scheme(&tab.url);
-            let info = self.tab_json(ext_id, &tab, &ext.manifest, reveal_via_active_tab);
-            if let Some(wake) = self.emit_or_wake_event("action.onClicked", vec![info], ext_id) {
-                return vec![wake];
-            }
-        }
-        Vec::new()
-    }
-
     /// Runtime disable / uninstall with ZERO engine restart.
     pub fn uninstall_extension(&mut self, ext_id: &str) -> Vec<ExtEffect> {
         // Immediately drop any queued clicks, wake events & listener records so a disable-in-flight
@@ -652,12 +611,9 @@ impl ExtensionHost {
             let id = self.send_cdp("Extensions.uninstall", json!({ "id": ext_id }), None);
             self.pending_uninstall_cmd.insert(id, ext_id.to_owned());
         } else {
-            let Some((_, load_dir)) = verify_extension_dir_and_stage(
-                &ext.dir,
-                ext_id,
-                &ext.sha256,
-                self.stub_root.as_deref(),
-            ) else {
+            let Some((_, load_dir)) =
+                verify_extension_dir_and_stage(&ext.dir, ext_id, &ext.sha256, self.stub_root.as_deref())
+            else {
                 return vec![ExtEffect::ExtensionUninstalled {
                     ext_id: ext_id.to_owned(),
                     ok: false,
@@ -713,12 +669,9 @@ impl ExtensionHost {
                 error: Some("Extension was not exempted at engine startup; restart required.".into()),
             }];
         };
-        let Some((manifest, load_dir)) = verify_extension_dir_and_stage(
-            &item.dir,
-            &item.id,
-            &item.sha256,
-            self.stub_root.as_deref(),
-        ) else {
+        let Some((manifest, load_dir)) =
+            verify_extension_dir_and_stage(&item.dir, &item.id, &item.sha256, self.stub_root.as_deref())
+        else {
             self.sw_wake.remove_extension(ext_id, true);
             return vec![ExtEffect::ExtensionReloaded {
                 ext_id: ext_id.to_owned(),
@@ -752,666 +705,6 @@ impl ExtensionHost {
         self.pending_reload_cmd.insert(id, item.id);
         Vec::new()
     }
-
-    pub fn expect_web_tab(&mut self) {
-        self.expected_targets.push_back(ExpectedTarget::WebTab);
-    }
-
-    pub fn expect_isolated_tab(&mut self) {
-        self.expected_targets.push_back(ExpectedTarget::IsolatedTab);
-    }
-
-    pub fn expect_popup(&mut self, ext_id: &str) {
-        self.expected_targets.push_back(ExpectedTarget::Popup { ext_id: ext_id.to_owned() });
-    }
-
-    pub fn expect_extension_page(&mut self, ext_id: &str) {
-        self.expected_targets.push_back(ExpectedTarget::ExtensionPage { ext_id: ext_id.to_owned() });
-    }
-
-    /// Pops the last pushed expected target if `cef::browser_host_create_browser_sync` returned
-    /// `None` or `browser.host()` failed, keeping the target queue synchronized.
-    pub fn cancel_expected_target(&mut self) {
-        let _ = self.expected_targets.pop_back();
-    }
-
-    pub fn set_tab_agent_driven(&mut self, engine_tab_id: u64, agent_driven: bool) {
-        let Some(tab) = self.tabs.iter_mut().find(|t| t.engine_tab_id == engine_tab_id) else {
-            return;
-        };
-        let was = tab.agent_driven;
-        tab.agent_driven = agent_driven;
-        if !was && agent_driven {
-            let removed: Vec<(String, i32)> = self
-                .ext_tab_ids
-                .iter_mut()
-                .filter_map(|(ext_id, map)| map.remove(&engine_tab_id).map(|cid| (ext_id.clone(), cid)))
-                .collect();
-            let closing = self.visible_tabs().next().is_none();
-            for (ext_id, cid) in removed {
-                self.emit_event(
-                    "tabs.onRemoved",
-                    vec![json!(cid), json!({ "windowId": WINDOW_ID, "isWindowClosing": closing })],
-                    Some(&ext_id),
-                );
-            }
-            self.maybe_emit_window_removed();
-        }
-    }
-
-    pub fn on_tab_opened(
-        &mut self,
-        engine_tab_id: u64,
-        url: &str,
-        width: i32,
-        height: i32,
-        active: bool,
-        agent_driven: bool,
-    ) -> Vec<ExtEffect> {
-        let visible_active = active && !agent_driven;
-        if visible_active {
-            for t in &mut self.tabs {
-                t.active = false;
-            }
-        }
-        let woke_tab = if let Some(existing) = self.tabs.iter_mut().find(|t| t.engine_tab_id == engine_tab_id) {
-            let was_discarded = existing.lifecycle.is_discarded();
-            existing.url = url.to_owned();
-            existing.loading = true;
-            existing.active = visible_active;
-            existing.agent_driven = agent_driven;
-            existing.width = width;
-            existing.height = height;
-            existing.audible = false;
-            existing.lifecycle = ExtTabLifecycle::Live;
-            was_discarded.then(|| existing.clone())
-        } else {
-            self.tabs.push(ExtTab {
-                engine_tab_id,
-                url: url.to_owned(),
-                title: String::new(),
-                loading: true,
-                active: visible_active,
-                agent_driven,
-                width,
-                height,
-                muted: false,
-                audible: false,
-                lifecycle: ExtTabLifecycle::Live,
-            });
-            None
-        };
-        if let Some(tab) = woke_tab {
-            if !tab.agent_driven {
-                self.emit_tab_updated(&tab, json!({ "discarded": false }), false);
-            }
-            // Clear stale Chromium tab ID now that a new browser was spawned so probing binds the fresh ID.
-            for map in self.ext_tab_ids.values_mut() {
-                map.remove(&engine_tab_id);
-            }
-        }
-        if !agent_driven {
-            if !self.window_created {
-                if width > 0 && height > 0 {
-                    self.window_width = width;
-                    self.window_height = height;
-                }
-                self.window_created = true;
-                if active {
-                    self.window_focused = true;
-                }
-                self.emit_window_event("windows.onCreated");
-                if active {
-                    self.emit_event("windows.onFocusChanged", vec![json!(WINDOW_ID)], None);
-                }
-            } else if active {
-                self.emit_window_focus(true);
-            }
-        }
-        let effects = self.maybe_start_seed_probe();
-        self.trigger_tab_id_probes_all();
-        effects
-    }
-
-    pub fn on_tab_closed(&mut self, engine_tab_id: u64) {
-        self.web_nav.remove_tab(engine_tab_id);
-        if let Some(pos) = self.tabs.iter().position(|t| t.engine_tab_id == engine_tab_id) {
-            let tab = self.tabs.remove(pos);
-            let removed: Vec<(String, i32)> = self
-                .ext_tab_ids
-                .iter_mut()
-                .filter_map(|(ext_id, map)| map.remove(&engine_tab_id).map(|cid| (ext_id.clone(), cid)))
-                .collect();
-            if !tab.agent_driven {
-                let closing = self.visible_tabs().next().is_none();
-                for (ext_id, cid) in removed {
-                    self.emit_event(
-                        "tabs.onRemoved",
-                        vec![json!(cid), json!({ "windowId": WINDOW_ID, "isWindowClosing": closing })],
-                        Some(&ext_id),
-                    );
-                }
-                self.maybe_emit_window_removed();
-            }
-        }
-    }
-
-    pub fn on_tab_focused(&mut self, engine_tab_id: u64) {
-        let mut newly_active_visible = false;
-        let mut has_visible = false;
-        for t in &mut self.tabs {
-            let is_this = t.engine_tab_id == engine_tab_id;
-            if is_this && !t.active && !t.agent_driven {
-                newly_active_visible = true;
-            }
-            if is_this && !t.agent_driven {
-                has_visible = true;
-            }
-            t.active = is_this;
-        }
-        if has_visible && self.window_created {
-            self.emit_window_focus(true);
-        }
-        if newly_active_visible {
-            let pairs: Vec<(String, i32)> = self
-                .ext_tab_ids
-                .iter()
-                .filter_map(|(ext_id, map)| map.get(&engine_tab_id).copied().map(|cid| (ext_id.clone(), cid)))
-                .collect();
-            for (ext_id, cid) in pairs {
-                self.broadcast_active_tab_for(&ext_id, cid);
-            }
-        }
-        if has_visible {
-            self.announce_active_tab_all();
-        }
-    }
-
-    /// Tells `ext_id` which visible tab is the active one, once per activation, through
-    /// `tabs.onActivated`: official does when a pane tab takes focus and when the user picks the
-    /// extension in the toolbar menu (`extension-api/tabs.ts` `activate`), the first tab included.
-    /// A tab's Chromium id is known here only after a probe bound it, and the extension may start
-    /// listening after that, so the announcement waits for both instead of being dropped: an
-    /// extension that tracks the selected tab from this event (PayPal Honey) otherwise never learns
-    /// it and its popup stays blank.
-    pub(super) fn announce_active_tab_for(&mut self, ext_id: &str) {
-        let Some(cid) = self.active_chromium_tab_id_for(ext_id) else {
-            return;
-        };
-        if self.announced_active.get(ext_id) == Some(&cid) {
-            return;
-        }
-        let listening = self
-            .subscribers
-            .get("tabs.onActivated")
-            .and_then(|by_ext| by_ext.get(ext_id))
-            .is_some_and(|sids| !sids.is_empty());
-        if !listening {
-            return;
-        }
-        self.announced_active.insert(ext_id.to_owned(), cid);
-        self.emit_event(
-            "tabs.onActivated",
-            vec![json!({ "tabId": cid, "windowId": WINDOW_ID })],
-            Some(ext_id),
-        );
-    }
-
-    fn announce_active_tab_all(&mut self) {
-        let ext_ids: Vec<String> = self.ext_tab_ids.keys().cloned().collect();
-        for ext_id in ext_ids {
-            self.announce_active_tab_for(&ext_id);
-        }
-    }
-
-    pub fn on_window_blurred(&mut self) {
-        if self.window_created {
-            self.emit_window_focus(false);
-        }
-    }
-
-    pub fn on_tab_resized(&mut self, engine_tab_id: u64, width: i32, height: i32) {
-        if width <= 0 || height <= 0 {
-            return;
-        }
-        let Some(tab) = self.tabs.iter_mut().find(|t| t.engine_tab_id == engine_tab_id) else {
-            return;
-        };
-        tab.width = width;
-        tab.height = height;
-        if tab.active && !tab.agent_driven && (self.window_width != width || self.window_height != height) {
-            self.window_width = width;
-            self.window_height = height;
-            if self.window_created {
-                self.emit_window_event("windows.onBoundsChanged");
-            }
-        }
-    }
-
-    fn maybe_emit_window_removed(&mut self) {
-        if self.window_created && self.visible_tabs().next().is_none() {
-            self.emit_window_focus(false);
-            self.window_created = false;
-            self.emit_event("windows.onRemoved", vec![json!(WINDOW_ID)], None);
-        }
-    }
-
-    fn emit_window_focus(&mut self, focused: bool) {
-        if self.window_focused == focused {
-            return;
-        }
-        self.window_focused = focused;
-        let id = if focused { WINDOW_ID } else { WINDOW_ID_NONE };
-        self.emit_event("windows.onFocusChanged", vec![json!(id)], None);
-    }
-
-    fn emit_window_event(&mut self, event: &str) {
-        let subscribed: Vec<(String, ExtensionManifest)> = self
-            .subscribers
-            .get(event)
-            .map(|by_ext| {
-                by_ext
-                    .keys()
-                    .filter_map(|eid| self.extensions.get(eid).map(|e| (eid.clone(), e.manifest.clone())))
-                    .collect()
-            })
-            .unwrap_or_default();
-        for (ext_id, manifest) in subscribed {
-            let win = self.window_json(&ext_id, &manifest, false);
-            self.emit_event(event, vec![win], Some(&ext_id));
-        }
-    }
-
-    pub fn on_tab_url_changed(&mut self, engine_tab_id: u64, url: &str) {
-        let Some(tab) = self.tabs.iter_mut().find(|t| t.engine_tab_id == engine_tab_id) else {
-            return;
-        };
-        if tab.url == url {
-            return;
-        }
-        tab.url = url.to_owned();
-        if tab.agent_driven {
-            return;
-        }
-        let tab_clone = tab.clone();
-        if !is_private_url(url) {
-            self.emit_tab_updated(&tab_clone, json!({ "url": url }), true);
-        }
-    }
-
-    pub fn on_tab_title_changed(&mut self, engine_tab_id: u64, title: &str) {
-        let Some(tab) = self.tabs.iter_mut().find(|t| t.engine_tab_id == engine_tab_id) else {
-            return;
-        };
-        if tab.title == title {
-            return;
-        }
-        tab.title = title.to_owned();
-        if tab.agent_driven {
-            return;
-        }
-        let tab_clone = tab.clone();
-        if !is_private_url(&tab_clone.url) {
-            self.emit_tab_updated(&tab_clone, json!({ "title": title }), true);
-        }
-    }
-
-    pub fn on_tab_loading_changed(&mut self, engine_tab_id: u64, loading: bool) {
-        let Some(tab) = self.tabs.iter_mut().find(|t| t.engine_tab_id == engine_tab_id) else {
-            return;
-        };
-        if tab.loading == loading {
-            return;
-        }
-        tab.loading = loading;
-        if tab.agent_driven {
-            return;
-        }
-        let tab_clone = tab.clone();
-        let status = if loading { "loading" } else { "complete" };
-        self.emit_tab_updated(&tab_clone, json!({ "status": status }), false);
-    }
-
-    /// Processes a CEF frame navigation signal and emits full `chrome.webNavigation` events
-    /// (main frame + subframes) to subscribed extensions (`web-navigation.ts:28-126`).
-    pub fn on_web_navigation(&mut self, sig: web_nav::WebNavSignal) {
-        let tab_id = sig.tab_id;
-        let Some(tab) = self.tabs.iter().find(|t| t.engine_tab_id == tab_id && !t.agent_driven) else {
-            return;
-        };
-        let tab_url = tab.url.clone();
-        let events = self.web_nav.ingest(&tab_url, sig, now_ms());
-        if events.is_empty() {
-            return;
-        }
-        let pairs: Vec<(String, i32)> = self
-            .ext_tab_ids
-            .iter()
-            .filter_map(|(ext_id, map)| map.get(&tab_id).copied().map(|cid| (ext_id.clone(), cid)))
-            .collect();
-        for (ev_name, base_details) in events {
-            for (ext_id, cid) in &pairs {
-                let mut details = base_details.clone();
-                if let Some(obj) = details.as_object_mut() {
-                    obj.insert("tabId".into(), json!(cid));
-                }
-                self.emit_event(ev_name, vec![details], Some(ext_id));
-            }
-        }
-    }
-
-    pub fn finish_tab_create(&mut self, sid: &str, req_id: i64, ext_id: &str, engine_tab_id: u64) {
-        if let (Some(ext), Some(tab)) = (
-            self.extensions.get(ext_id),
-            self.tabs.iter().find(|t| t.engine_tab_id == engine_tab_id && !t.agent_driven),
-        ) {
-            let val = self.tab_json(ext_id, tab, &ext.manifest, false);
-            self.reply_ok(sid, req_id, val);
-        } else {
-            self.reply_ok(sid, req_id, Value::Null);
-        }
-    }
-
-    pub fn fail_tab_create(&mut self, sid: &str, req_id: i64, error: &str) {
-        self.reply_err(sid, req_id, error);
-    }
-
-    pub(super) fn emit_tab_updated(&mut self, tab: &ExtTab, change: Value, needs_access: bool) {
-        if tab.agent_driven {
-            return;
-        }
-        let exts: Vec<(String, ExtensionManifest, i32)> = self
-            .extensions
-            .iter()
-            .filter_map(|(id, e)| {
-                let cid = self.ext_chromium_tab_id(id, tab.engine_tab_id)?;
-                Some((id.clone(), e.manifest.clone(), cid))
-            })
-            .collect();
-        for (ext_id, manifest, cid) in exts {
-            if needs_access && !manifest.reveals_tab(&tab.url) {
-                continue;
-            }
-            let info = self.tab_json(&ext_id, tab, &manifest, false);
-            self.emit_event("tabs.onUpdated", vec![json!(cid), change.clone(), info], Some(&ext_id));
-        }
-    }
-
-    pub(super) fn is_uninstalling(&self, ext_id: &str) -> bool {
-        self.pending_uninstall_upgrade.values().any(|id| id == ext_id)
-            || self.pending_uninstall_cmd.values().any(|id| id == ext_id)
-    }
-
-    pub fn is_loaded_extension(&self, ext_id: &str) -> bool {
-        self.extensions.get(ext_id).is_some_and(|e| e.loaded) && !self.is_uninstalling(ext_id)
-    }
-
-    fn emit_event(&mut self, event: &str, args: Vec<Value>, only_ext: Option<&str>) {
-        let Some(by_ext) = self.subscribers.get(event) else {
-            return;
-        };
-        let targets: Vec<String> = by_ext
-            .iter()
-            .filter(|(eid, _)| only_ext.is_none_or(|wanted| wanted == eid.as_str()))
-            .flat_map(|(_, sids)| sids.iter().cloned())
-            .collect();
-        let msg = json!({ "kind": "event", "name": event, "args": args });
-        for sid in targets {
-            self.push_to_session(&sid, &msg);
-        }
-    }
-
-    /// Delivers a user-initiated event to `ext_id` immediately when a live subscriber exists, or
-    /// queues it (bounded to 16 entries / 64 KiB / 10 s TTL) ONLY if `ext_id` is currently loaded
-    /// AND its service worker is known to listen for `event`, returning `WakeExtensionWorker`.
-    fn emit_or_wake_event(&mut self, event: &str, args: Vec<Value>, ext_id: &str) -> Option<ExtEffect> {
-        if !self.is_loaded_extension(ext_id) {
-            return None;
-        }
-        let has_live = self
-            .subscribers
-            .get(event)
-            .and_then(|by_ext| by_ext.get(ext_id))
-            .is_some_and(|sids| !sids.is_empty());
-        if has_live {
-            self.emit_event(event, args, Some(ext_id));
-            return None;
-        }
-        if self.sw_wake.enqueue_if_listening(ext_id, event, args) {
-            self.metrics.sw_wakes += 1;
-            Some(ExtEffect::WakeExtensionWorker { ext_id: ext_id.to_owned() })
-        } else {
-            None
-        }
-    }
-
-    pub(super) fn broadcast_active_tab_for(&mut self, ext_id: &str, cid: i32) {
-        let sids: Vec<String> = self
-            .sessions
-            .iter()
-            .filter(|(_, s)| {
-                s.ext_id == ext_id
-                    && s.shimmed
-                    && !matches!(s.kind, SessionKind::SeedProbe | SessionKind::FileGuardOnly)
-            })
-            .map(|(sid, _)| sid.clone())
-            .collect();
-        let msg = json!({ "kind": "active_tab", "tabId": cid });
-        for sid in sids {
-            self.push_to_session(&sid, &msg);
-        }
-    }
-
-    pub(super) fn reply_ok(&mut self, sid: &str, req_id: i64, value: Value) {
-        self.push_to_session(sid, &json!({ "kind": "reply", "reqId": req_id, "ok": true, "value": value }));
-    }
-
-    pub(super) fn reply_err(&mut self, sid: &str, req_id: i64, error: &str) {
-        self.push_to_session(sid, &json!({ "kind": "reply", "reqId": req_id, "ok": false, "error": error }));
-    }
-
-    pub(super) fn push_to_session(&mut self, sid: &str, msg: &Value) {
-        let expr = format!("globalThis.__ocExtRecv?.({msg})");
-        let id = self.alloc_id();
-        self.pipe.send_rpc(&json!({
-            "id": id,
-            "sessionId": sid,
-            "method": "Runtime.evaluate",
-            "params": { "expression": expr }
-        }));
-    }
-
-    pub(super) fn visible_tabs(&self) -> impl Iterator<Item = &ExtTab> {
-        self.tabs.iter().filter(|t| !t.agent_driven)
-    }
-
-    pub(super) fn ext_chromium_tab_id(&self, ext_id: &str, engine_tab_id: u64) -> Option<i32> {
-        self.ext_tab_ids.get(ext_id)?.get(&engine_tab_id).copied()
-    }
-
-    pub(super) fn find_visible_tab_by_ext_cid(&self, ext_id: &str, cid: i32) -> Option<&ExtTab> {
-        let map = self.ext_tab_ids.get(ext_id)?;
-        let (&engine_tab_id, _) = map.iter().find(|&(_, &v)| v == cid)?;
-        self.tabs.iter().find(|t| t.engine_tab_id == engine_tab_id && !t.agent_driven)
-    }
-
-    pub(super) fn find_tab_pos_by_ext_cid(&self, ext_id: &str, cid: i32) -> Option<usize> {
-        let map = self.ext_tab_ids.get(ext_id)?;
-        let (&engine_tab_id, _) = map.iter().find(|&(_, &v)| v == cid)?;
-        self.tabs.iter().position(|t| t.engine_tab_id == engine_tab_id)
-    }
-
-    pub(super) fn active_chromium_tab_id_for(&self, ext_id: &str) -> Option<i32> {
-        let tab = self.tabs.iter().find(|t| t.active && !t.agent_driven)?;
-        self.ext_chromium_tab_id(ext_id, tab.engine_tab_id)
-    }
-
-    pub(super) fn has_unbound_visible_tab_for(&self, ext_id: &str) -> bool {
-        let map = self.ext_tab_ids.get(ext_id);
-        self.visible_tabs()
-            .filter(|t| !t.lifecycle.is_discarded())
-            .any(|t| map.is_none_or(|m| !m.contains_key(&t.engine_tab_id)))
-    }
-
-    pub(super) fn register_extension(
-        &mut self,
-        id: String,
-        dir: PathBuf,
-        staged_dir: Option<PathBuf>,
-        sha256: String,
-        manifest: ExtensionManifest,
-        is_unpacked: bool,
-        loaded: bool,
-    ) {
-        self.context_menus.lock().unwrap().configure_extension(
-            &id,
-            &manifest.name,
-            &manifest.version,
-            manifest.has_permission("contextMenus"),
-        );
-        self.sw_wake.configure_extension(&id, &manifest.version);
-        if let Some(prev) = self.extensions.insert(
-            id,
-            LoadedExt { dir, staged_dir, sha256, manifest, is_unpacked, loaded, boot_count: 0 },
-        ) && let Some(old_staged) = prev.staged_dir
-        {
-            integrity::cleanup_staged_dir(&old_staged);
-        }
-    }
-
-    pub fn context_menu_catalog(&self) -> Arc<std::sync::Mutex<context_menus::ExtensionContextMenuCatalog>> {
-        self.context_menus.clone()
-    }
-
-    /// Dispatches a user click on a page context-menu extension item (`context-menus.ts:206-233`).
-    pub fn on_context_menu_clicked(
-        &mut self,
-        engine_tab_id: u64,
-        ext_id: &str,
-        item_id: &str,
-        target: &context_menus::MenuTarget,
-    ) -> Vec<ExtEffect> {
-        if !self.is_loaded_extension(ext_id) {
-            return Vec::new();
-        }
-        let Some(ext) = self.extensions.get(ext_id).cloned() else {
-            return Vec::new();
-        };
-        if !ext.manifest.has_permission("contextMenus") {
-            return Vec::new();
-        }
-        let Some(tab) = self.tabs.iter().find(|t| t.engine_tab_id == engine_tab_id && !t.agent_driven).cloned() else {
-            return Vec::new();
-        };
-        if is_private_url(&tab.url) || is_extension_scheme(&tab.url) || target.has_private_url() {
-            return Vec::new();
-        }
-        let Some(info) = self
-            .context_menus
-            .lock()
-            .unwrap()
-            .choose_and_build_click_info(ext_id, item_id, target)
-        else {
-            return Vec::new();
-        };
-        let reveal_via_active_tab =
-            ext.manifest.has_permission("activeTab") && target.page_url == tab.url && !is_extension_scheme(&tab.url);
-        let tab_info = self.tab_json(ext_id, &tab, &ext.manifest, reveal_via_active_tab);
-        self.emit_or_wake_event("contextMenus.onClicked", vec![info, tab_info], ext_id)
-            .into_iter()
-            .collect()
-    }
-
-    pub(super) fn allow_open_tab(&mut self, ext_id: &str) -> bool {
-        self.open_tab_rates
-            .entry(ext_id.to_owned())
-            .or_default()
-            .allow(Instant::now(), Duration::from_secs(10), 8)
-    }
-
-    pub(super) fn allow_action_update(&mut self, ext_id: &str) -> bool {
-        self.action_rates
-            .entry(ext_id.to_owned())
-            .or_default()
-            .allow(Instant::now(), Duration::from_secs(1), 30)
-    }
-
-    pub(super) fn allow_popup_resize(&mut self, ext_id: &str) -> bool {
-        self.popup_resize_rates
-            .entry(ext_id.to_owned())
-            .or_default()
-            .allow(Instant::now(), Duration::from_secs(1), 30)
-    }
-
-    pub(super) fn allow_notification(&mut self, ext_id: &str) -> bool {
-        self.notification_rates
-            .entry(ext_id.to_owned())
-            .or_default()
-            .allow(Instant::now(), Duration::from_secs(10), 10)
-    }
-
-    pub fn set_notifications_enabled(&mut self, enabled: bool) {
-        self.notifications_enabled = enabled;
-    }
-
-    /// Drops extension `ext_id`'s notifications, for the app to take its toasts down.
-    pub(super) fn forget_notifications(&mut self, ext_id: &str) -> Vec<ExtEffect> {
-        self.notifications
-            .remove(ext_id)
-            .unwrap_or_default()
-            .into_iter()
-            .map(|notif_id| ExtEffect::NotificationClear { ext_id: ext_id.to_owned(), notif_id })
-            .collect()
-    }
-
-    /// Delivers a desktop OS notification click or dismissal back to the owning extension
-    /// (`extension-api/notifications.ts:43-48`).
-    pub fn on_notification_event(&mut self, ext_id: &str, notif_id: &str, clicked: bool, by_user: bool) -> Vec<ExtEffect> {
-        if !self.is_loaded_extension(ext_id) {
-            return Vec::new();
-        }
-        let Some(ext) = self.extensions.get(ext_id) else {
-            return Vec::new();
-        };
-        if !ext.manifest.has_permission("notifications") {
-            return Vec::new();
-        }
-        let existed = self
-            .notifications
-            .get_mut(ext_id)
-            .is_some_and(|list| {
-                let before = list.len();
-                list.retain(|id| id != notif_id);
-                list.len() != before
-            });
-        let mut wake = None;
-        if clicked {
-            wake = self.emit_or_wake_event("notifications.onClicked", vec![json!(notif_id)], ext_id);
-        }
-        if existed || clicked {
-            let w2 = self.emit_or_wake_event("notifications.onClosed", vec![json!(notif_id), json!(by_user)], ext_id);
-            if wake.is_none() {
-                wake = w2;
-            }
-        }
-        wake.into_iter().collect()
-    }
-
-    pub(super) fn alloc_id(&mut self) -> i64 {
-        let id = self.next_cdp_id;
-        self.next_cdp_id += 1;
-        id
-    }
-
-    pub(super) fn send_cdp(&mut self, method: &str, params: Value, session_id: Option<&str>) -> i64 {
-        let id = self.alloc_id();
-        let mut payload = json!({ "id": id, "method": method, "params": params });
-        if let Some(sid) = session_id {
-            payload["sessionId"] = Value::String(sid.to_owned());
-        }
-        self.pipe.send(&payload);
-        id
-    }
 }
 
 pub(super) fn shim_source(is_popup: bool, declared_perms: &[String]) -> String {
@@ -1422,7 +715,5 @@ pub(super) fn shim_source(is_popup: bool, declared_perms: &[String]) -> String {
 }
 
 fn now_ms() -> f64 {
-    std::time::SystemTime::now()
-        .duration_since(std::time::UNIX_EPOCH)
-        .map_or(0.0, |d| d.as_secs_f64() * 1000.0)
+    std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).map_or(0.0, |d| d.as_secs_f64() * 1000.0)
 }

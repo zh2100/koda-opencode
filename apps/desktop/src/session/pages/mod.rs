@@ -21,6 +21,7 @@ mod bridge;
 mod cache_ref;
 mod early;
 mod machines;
+mod navigation;
 mod shown;
 mod sync;
 mod worker;
@@ -51,6 +52,9 @@ pub struct State {
     gaps: std::collections::HashMap<String, String>,
     /// The newest pages read again that do not reach what is loaded yet (`bridge`).
     bridges: HashMap<String, bridge::Held>,
+    history_generations: HashMap<String, u64>,
+    /// Exact version pair and shift of the last pure prepend. Versions are unique across sessions.
+    pub(crate) prepended: Option<(u64, u64, usize)>,
 }
 
 /// How long the server may stay silent before the app says so.
@@ -69,6 +73,7 @@ impl State {
         self.sync.clear();
         *self.wake.borrow_mut() = pages.wake.clone();
         self.histories.clear();
+        self.history_generations.clear();
         self.pool = Some(pages);
     }
 
@@ -82,6 +87,7 @@ impl State {
         self.histories.retain(&server, keep);
         self.gaps.retain(|id, _| keep(id));
         self.bridges.retain(|id, _| keep(id));
+        self.history_generations.retain(|id, _| keep(id));
     }
 
     /// Drops one closed session's prefetched page, history, gap, and bridge immediately.
@@ -94,6 +100,7 @@ impl State {
         self.histories.forget(&server, id);
         self.gaps.remove(id);
         self.bridges.remove(id);
+        self.history_generations.remove(id);
     }
 
     /// The user messages of the pages in the reader's cache, which a tab shows when it opens.
@@ -156,6 +163,21 @@ impl State {
     /// Whether session `id`'s history state is awaiting a `Before(cursor)` page.
     pub(super) fn awaits_history(&self, id: &str, cursor: &str) -> bool {
         self.histories.awaits(self.server(), id, cursor)
+    }
+
+    pub(crate) fn history_generation(&self, id: &str) -> u64 {
+        self.history_generations.get(id).copied().unwrap_or(0)
+    }
+
+    pub(crate) fn history_failed(&self,id:&str)->bool {
+        matches!(self.histories.get(self.server(),id),Some(History::Failed{..}))
+    }
+
+    pub(crate) fn history_loading(&self, id: &str) -> bool {
+        matches!(
+            self.histories.get(self.server(), id),
+            Some(History::Expanding { .. } | History::Filling { .. } | History::Loading { .. })
+        )
     }
 
 }
@@ -558,10 +580,12 @@ impl crate::App {
         let stale = self.page_key(id).updated > page.key.updated;
         let added = page.messages.iter().filter(|m| !self.transcripts.get(id).is_some_and(|t| t.messages.iter().any(|old| old.id() == m.id()))).count();
         let cold = self.launch.cold_transcript.as_ref().is_some_and(|c| c.id == *id);
+        let prefix = (page.history && !self.pages.gaps.contains_key(id) && added > 0)
+            .then(|| self.own_transcript_version(id));
         let echoes = &mut self.composer_ext.attach.echoes;
         let gaps = &mut self.pages.gaps;
         let stream_gaps = &mut self.kernel.slots.get_mut(&crate::events::STREAM_GAPS).0;
-        let (first, delivered) = self.transcript_edits.edit_or_insert(&mut self.transcripts, id, |t, first| {
+        let (first, delivered, echo_dropped) = self.transcript_edits.edit_or_insert(&mut self.transcripts, id, |t, first| {
             let mut messages = page.messages.clone();
             // Memory and older history must never rewind a live delta or local echo.
             if page.history || stale { messages.retain(|m| !t.messages.iter().any(|old| old.id() == m.id())); }
@@ -600,8 +624,11 @@ impl crate::App {
                 }
             };
             let dirty = if echo_dropped { 0 } else { dirty };
-            ((dirty != usize::MAX).then_some(dirty), (first, delivered))
+            ((dirty != usize::MAX).then_some(dirty), (first, delivered, echo_dropped))
         });
+        if let Some(before) = prefix.filter(|_| !first && !echo_dropped) {
+            self.pages.prepended = Some((before, self.own_transcript_version(id), delivered.len()));
+        }
         self.settle_inbox(id, &delivered);
         if cold { self.launch.cold_transcript = None; }
         // A timeline read up from its end (a place kept from the last run) isn't carried to it.
@@ -644,7 +671,13 @@ impl crate::App {
     /// Steps `id`'s history and carries out what it asks for. True when what shows changed.
     pub(super) fn step_history(&mut self, id: &str, event: HistoryEvent<'_>, tx: &mut rune::Tx) -> bool {
         let server = self.pages.server().to_owned();
+        let before = self.pages.histories.get(&server, id).cloned();
         let effects = self.pages.histories.step(&server, id, event);
+        let after = self.pages.histories.get(&server, id).cloned();
+        if before != after {
+            let generation = self.pages.history_generations.entry(id.to_owned()).or_insert(0);
+            *generation = generation.wrapping_add(1);
+        }
         let mut changed = false;
         for effect in effects {
             match effect {
@@ -752,38 +785,4 @@ impl crate::App {
         }
     }
 
-    /// The event stream is back: the silence is over, whatever the open session's read says.
-    pub(crate) fn stream_back(&mut self) {
-        if let Some(pool) = &self.pages.pool { pool.forgive(); }
-        self.tell_stall();
-    }
-
-    pub(crate) fn stream_lost(&self) {
-        if let Some(pool) = &self.pages.pool { pool.clear_ready(); }
-    }
-
-    /// A place coming back whose row is older than what's loaded (`session_view::returning`)
-    /// reads on up to it, a page at a time, as a reader scrolling up would.
-    pub(crate) fn read_toward_place(&mut self, id: &str, tx: &mut rune::Tx) {
-        if self.pages.pool.is_some() {
-            self.step_history(id, HistoryEvent::NearTop { now: Instant::now() }, tx);
-        }
-    }
-
-    /// Reads the page before the open session's oldest message once its timeline nears the
-    /// top. It lands above what's on screen without moving it: the virtual list holds its
-    /// first visible row (Rune `VirtualList::anchor_delta`).
-    /// Reads the page before `id`'s oldest loaded message, as the reader's scroll to the top
-    /// would (Find opened on a message not loaded yet). Nothing while one is on its way.
-    pub(crate) fn read_older(&mut self, id: &str, tx: &mut rune::Tx) -> bool {
-        if self.pages.pool.is_none() { return false; }
-        self.step_history(id, HistoryEvent::NearTop { now: Instant::now() }, tx)
-    }
-
-    fn load_older(&mut self, tx: &mut rune::Tx) -> bool {
-        let crate::Route::Session { id, .. } = &*self.route else { return false };
-        if *self.pages.near_top.borrow() != *id || self.pages.pool.is_none() { return false; }
-        let id = id.clone();
-        self.step_history(&id, HistoryEvent::NearTop { now: Instant::now() }, tx)
-    }
 }

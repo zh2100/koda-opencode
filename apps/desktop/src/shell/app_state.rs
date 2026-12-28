@@ -93,6 +93,8 @@ pub struct TimelineFx {
     pub agent_hover: rune::Tracked<Option<String>>,
     /// When each run started, for the Working label's rhythm (`working.rs`).
     pub working: rune::Tracked<working::Working>,
+    /// Per-window conversation rail navigation state (`session-view::node_navigation`).
+    pub navigation: rune::Tracked<session_view::node_navigation::NavigationStore>,
 }
 
 /// Theme, motion, text rendering, background, locale, project icons, and window frame state.

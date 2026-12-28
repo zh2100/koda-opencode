@@ -167,22 +167,6 @@ impl ServerEntry {
     }
 }
 
-/// Version and contributor count shown on Settings › About.
-#[derive(Clone, Debug, PartialEq, Eq)]
-pub struct AboutInfo {
-    pub version: String,
-    pub other_contributors: u32,
-}
-
-impl Default for AboutInfo {
-    fn default() -> Self {
-        Self {
-            version: build_version().to_owned(),
-            other_contributors: pages::about::FALLBACK_OTHERS,
-        }
-    }
-}
-
 /// Object-safe host boundary for the Settings screen, preferences, search, and all built-in pages.
 pub trait SettingsHost:
     opencode_kernel::AppEnv + opencode_kernel::AppFeedback + opencode_kernel::AppOverlays
@@ -332,17 +316,11 @@ pub trait SettingsHost:
 
     // ── About & copy feedback ─────────────────────────────────────────────────────────────────
 
-    fn about_info(&self) -> AboutInfo {
-        AboutInfo::default()
+    fn about_version(&self) -> String {
+        build_version().to_owned()
     }
-    /// Optional host-provided random value in `[0, 1)` so About's wordmark can share a seeded
-    /// proof-run RNG stream; `None` uses the crate's local xorshift64* stream.
-    fn about_random_unit(&self, seed: u64) -> Option<f64> {
-        let _ = seed;
+    fn about_logo(&self) -> Option<&'static rune::Pixels> {
         None
-    }
-    fn on_wordmark_tick(&mut self, now: f64, letters: &str) {
-        let _ = (now, letters);
     }
     fn is_copied(&self, key: &str) -> bool {
         let _ = key;

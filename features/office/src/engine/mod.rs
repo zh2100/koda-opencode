@@ -308,6 +308,9 @@ pub fn check_ready() -> Result<String, String> {
             let sidecar = process::Sidecar::spawn(&found.bin, tx, Arc::new(|| {})).map_err(|f| f.to_string())?;
             sidecar.shutdown();
             Ok(format!("installed sidecar verified ({})", found.bin.display()))
+        } else if source::bundled() {
+            let release = source::latest().map_err(|fault| fault.to_string())?;
+            Ok(format!("bundled Office engine {} ({})", release.version, release.url))
         } else if source::configured() {
             Ok(format!("lazy engine configured ({})", source::source_url()))
         } else {

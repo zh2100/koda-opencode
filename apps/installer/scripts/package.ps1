@@ -1,7 +1,7 @@
 # Builds Koda's Windows artifacts into -Out:
 #
-#   Koda-<version>-windows-<arch>.tar.zst    the install folder (koda.exe, koda.dll,
-#                                                     the toasts' icon, the licences), the updater's windows-<arch>-zst target
+#   Koda-<version>-windows-<arch>.tar.zst    the install folder (koda.exe, koda.dll, koda-browser.tar.zst,
+#                                                     koda-office.tar.zst, the toasts' icon, the licences), the updater's windows-<arch>-zst target
 #   Koda-<version>-windows-<arch>.zip        legacy DEFLATE zip of the same folder (windows-<arch> target)
 #   Koda-<version>-windows-<arch>-setup.exe  the setup, with the .tar.zst payload embedded
 #
@@ -38,6 +38,7 @@ param(
     [string] $Payload = ''
 )
 $ErrorActionPreference = 'Stop'
+. (Join-Path $PSScriptRoot 'engines.ps1')
 
 $version = if ($env:KODA_VERSION) { $env:KODA_VERSION } else { $env:OPENCODE_RUNE_VERSION }
 $channel = if ($env:KODA_BUILD_CHANNEL) { $env:KODA_BUILD_CHANNEL } else { $env:OPENCODE_RUNE_BUILD_CHANNEL }
@@ -86,8 +87,17 @@ $root = (Resolve-Path (Join-Path $PSScriptRoot '../../..')).Path
 $target = if ($env:CARGO_TARGET_DIR) { $env:CARGO_TARGET_DIR } else { Join-Path $root 'target' }
 $hostArch = if ([Runtime.InteropServices.RuntimeInformation]::OSArchitecture -eq 'Arm64') { 'arm64' } else { 'x64' }
 if (-not $Arch) { $Arch = $hostArch }
+$Arch = $Arch.ToLowerInvariant()
 $cross = $Arch -ne $hostArch
 $triple = @{ x64 = 'x86_64-pc-windows-msvc'; arm64 = 'aarch64-pc-windows-msvc' }[$Arch]
+if ($Profile -eq 'release') {
+    $browserVersion = Get-BrowserVersion $root
+    $engineTarget = $ExecutionContext.SessionState.Path.GetUnresolvedProviderPathFromPSPath((Join-Path $target 'koda-browser'))
+    $browserArchive = Join-Path $engineTarget "package-$Arch/OpenCode-Browser-Engine-$browserVersion-windows-$Arch.tar.zst"
+    $officeVersion = Get-OfficeVersion $root
+    $officeTarget = $ExecutionContext.SessionState.Path.GetUnresolvedProviderPathFromPSPath((Join-Path $target 'koda-office'))
+    $officeArchive = Join-Path $officeTarget "package-$Arch/OpenCode-Office-Engine-$officeVersion-windows-$Arch.tar.zst"
+}
 if ($cross) { $target = Join-Path $target $triple }
 $bin = Join-Path $target ($(if ($Profile -eq 'release') { 'release' } else { 'debug' }))
 $flags = @(if ($Profile -eq 'release') { '--release' }) + @(if ($cross) { '--target', $triple })
@@ -101,20 +111,20 @@ function Invoke-Cargo([string[]] $Arguments) {
     if ($LASTEXITCODE -ne 0) { throw "cargo $($Arguments -join ' ') failed" }
 }
 
-function Assert-PayloadCli([string] $Archive) {
-    if ($bundleCli -eq '0') { return }
-    $tar = Join-Path ($env:SystemRoot ?? 'C:\Windows') 'System32\tar.exe'
+function Assert-Payload([string] $Archive) {
+    $tar = Join-Path $env:SystemRoot 'System32\tar.exe'
     $entries = @(& $tar -tf $Archive 2>$null)
     $code = $LASTEXITCODE
     if ($code -ne 0) { throw "could not inspect payload archive $Archive" }
-    if (-not ($entries | Where-Object { "$_" -match '(^|[\\/])koda-cli\.exe$' })) {
+    if ($bundleCli -ne '0' -and -not ($entries | Where-Object { "$_" -match '(^|[\\/])koda-cli\.exe$' })) {
         throw "payload archive $Archive does not contain koda-cli.exe. Build the install folder with KODA_BUNDLE_CLI=1 or set KODA_BUNDLE_CLI=0 explicitly."
     }
+    if ($Profile -eq 'release') { Assert-EnginePayload $Archive $entries $Arch $browserVersion $officeVersion }
 }
 
 if ($Payload) {
     $embed = (Resolve-Path $Payload).Path
-    Assert-PayloadCli $embed
+    Assert-Payload $embed
 } else {
     # A release app is the shipped build: its profile-guided optimisation profile comes with it.
     if ($Profile -eq 'release') {
@@ -134,6 +144,11 @@ if ($Payload) {
         $thin = -not ($pgoGenerate -eq '1' -or $env:GITHUB_HEAD_REF -match '^pgo-train/' -or $oneFile -eq '1' -or $env:GITHUB_HEAD_REF -match 'one-file')
         if ($skipCargoBuild -eq '1') {
             $appBin = if ($cross) { $bin } else { Join-Path $target "$triple/release" }
+            foreach ($archive in $browserArchive, $officeArchive) {
+                if (-not (Test-Path -LiteralPath $archive -PathType Leaf)) {
+                    throw "KODA_SKIP_CARGO_BUILD=1 requires $archive from a full release package."
+                }
+            }
             $required = if ($thin) { @('opencode-desktop-thin.exe', 'opencode_desktop_app.dll') } else { @('opencode-desktop.exe') }
             foreach ($file in $required) {
                 if (-not (Test-Path (Join-Path $appBin $file))) {
@@ -141,8 +156,19 @@ if ($Payload) {
                 }
             }
         } else {
-            & (Join-Path $root 'apps/desktop/scripts/release.ps1') -Cargo $Cargo -Target $triple -Package $(if ($thin) { 'opencode-desktop-library' } else { 'opencode-desktop' })
-            if ($LASTEXITCODE -ne 0) { throw 'the release build failed' }
+            Build-BrowserArchive $root $engineTarget $Arch $Cargo
+            Build-OfficeArchive $root $officeTarget $Arch $Cargo $officeVersion
+            $oldPin = $env:KODA_BROWSER_BUNDLE
+            $oldOfficePin = $env:KODA_OFFICE_BUNDLE
+            try {
+                $env:KODA_BROWSER_BUNDLE = Get-EnginePin browser $browserArchive $Arch $browserVersion
+                $env:KODA_OFFICE_BUNDLE = Get-EnginePin office $officeArchive $Arch $officeVersion
+                & (Join-Path $root 'apps/desktop/scripts/release.ps1') -Cargo $Cargo -Target $triple -Package $(if ($thin) { 'opencode-desktop-library' } else { 'opencode-desktop' })
+                if ($LASTEXITCODE -ne 0) { throw 'the release build failed' }
+            } finally {
+                $env:KODA_BROWSER_BUNDLE = $oldPin
+                $env:KODA_OFFICE_BUNDLE = $oldOfficePin
+            }
             if ($thin) { Invoke-Cargo @('build', '--release', '-p', 'opencode-desktop-thin', '--target', $triple) }
         }
         # release.ps1 always names the target, so the app is under target/<triple>/ even when native.
@@ -153,8 +179,7 @@ if ($Payload) {
         $appBin = $bin
     }
 
-    # The install folder: the app, Koda service runtime and its toasts' icon, which the setup registers from there
-    # (`win_install::register`). The browser engine downloads in the background.
+    # Both updater archives and setup take the same desktop and engines.
     $stage = Join-Path $Out 'stage'
     Remove-Item -Recurse -Force $stage -ErrorAction SilentlyContinue
     New-Item -ItemType Directory $stage | Out-Null
@@ -164,6 +189,12 @@ if ($Payload) {
         Copy-Item (Join-Path $appBin 'opencode_desktop_app.dll') (Join-Path $stage 'koda.dll')
     } else {
         Copy-Item (Join-Path $appBin 'opencode-desktop.exe') $exe
+    }
+    if ($Profile -eq 'release') {
+        Copy-Item -LiteralPath $browserArchive -Destination (Join-Path $stage 'koda-browser.tar.zst')
+        Copy-Item -LiteralPath $officeArchive -Destination (Join-Path $stage 'koda-office.tar.zst')
+        Assert-EnginePair browser $stage $Arch $browserVersion
+        Assert-EnginePair office $stage $Arch $officeVersion
     }
     if (-not $cross) {
         $reported = (& $exe --version | Out-String).Trim()

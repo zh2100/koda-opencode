@@ -206,8 +206,6 @@ pub struct State {
     pub fonts: appearance::Fields,
     /// Appearance's theme picker popover with swatches and live preview (`opencode#67752`).
     pub theme_picker: theme_picker::State,
-    /// About's wordmark, which scrambles each time the page shows.
-    pub wordmark: about::Wordmark,
     /// About's third-party notices dialog state.
     pub about_notices: about::NoticesState,
     pub shortcuts: shortcuts::State,
@@ -233,6 +231,7 @@ impl State {
         self.accounts.blur();
         self.custom_provider.blur();
         self.image_generation.blur();
+        self.timeline.blur();
         self.find.query.focused = false;
         self.fonts.blur();
         self.theme_picker.blur();
@@ -333,22 +332,17 @@ pub fn show_page(host: &mut dyn SettingsHost, page: Page) {
         host.settings_pages_mut().models_paint.reset();
     }
     if host.settings_pages().page == Page::About {
-        host.settings_pages_mut().wordmark.activate(false);
         about::close_notices(host);
     }
     host.settings_pages_mut().page = page;
 }
 
-/// Navigates to `page` inside Settings, scrolling to top and starting the About scramble when appropriate.
+/// Navigates to `page` inside Settings, scrolling to the top.
 pub fn open_page(host: &mut dyn SettingsHost, page: Page, tx: &mut Tx) {
     tx.instant();
     tx.scroll_to_instant("settings", 0.0, 0.0);
     crate::search::leave(host);
-    let about = page == Page::About;
     show_page(host, page);
-    if about {
-        host.settings_pages_mut().wordmark.activate(true);
-    }
 }
 
 /// `.settings-tab-header`: the title and its description, an action at the end.

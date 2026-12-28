@@ -377,7 +377,7 @@ mod native {
         }
 
         /// The browser tab strip `sid` (a panel session) has selected, if one is.
-        fn strip_browser_tab(&self, sid: &str) -> Option<u64> {
+        pub(super) fn strip_browser_tab(&self, sid: &str) -> Option<u64> {
             let side = self.kernel.slots.get(&crate::panels::SIDE);
             let st = side.sessions.get(sid)?;
             let act = st.tab_state.tabs.active.as_deref()?;

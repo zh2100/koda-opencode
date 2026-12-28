@@ -3,7 +3,9 @@
 
 mod data;
 mod data_ext;
+mod data_extra;
 mod enums;
+mod enums_ext;
 mod manifest;
 mod nodes;
 mod registry;
@@ -12,7 +14,9 @@ mod tokens;
 
 pub use data::*;
 pub use data_ext::*;
+pub use data_extra::*;
 pub use enums::*;
+pub use enums_ext::*;
 pub use manifest::*;
 pub use nodes::*;
 pub use registry::*;

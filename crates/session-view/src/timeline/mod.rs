@@ -1,6 +1,9 @@
 //! Shared virtualized session timeline: message rows, assistant turn folding, streamed line
 //! reveal, disclosure glides, scroll follower, and edge fades (`p255`).
 
+mod turn_rows;
+pub use turn_rows::{part_gap, turn_rows};
+
 use opencode_kit::model::{self, InboxItem, Message, Part, Transcript};
 use rune::{El, GrowthSpec, ScrollSpec, col, el, row, text};
 
@@ -9,7 +12,7 @@ use crate::compaction::Run;
 use crate::fold::Fold;
 use crate::palette::Pal;
 use crate::style::UI;
-use crate::turns::{self, Block, Entry, Step};
+use crate::turns::{self, Entry};
 
 pub mod attachments;
 mod delivery;
@@ -341,8 +344,7 @@ pub fn timeline<S: TimelineHost>(
             marks.shown(
                 (shown.start.min(keys.len())..shown.end.min(keys.len()))
                     .filter_map(|i| keys.get(i).map(|r| r.key.as_str())),
-            );
-            false
+            )
         });
     }
     let latest_copy = t.and_then(|t| parts::latest_copy_message(s, t));
@@ -368,7 +370,7 @@ pub fn timeline<S: TimelineHost>(
         let marks = marks.clone();
         // A projection kept from the last build has the keys it had: the list needn't ask each
         // row's again.
-        let version = specs.generation;
+        let version = specs.generation.wrapping_add(s.navigation_store().highlight_version());
         stack = stack
             .virtual_rows(
                 n,
@@ -393,7 +395,7 @@ pub fn timeline<S: TimelineHost>(
                             )
                         })
                         .unwrap_or_else(|| (col(), None));
-                    let row_el = if s.timeline_highlighted_row(&id) == Some(r.key.as_str()) {
+                    let row_el = if s.timeline_highlighted_row(&id) == Some(r.key.as_str()) || s.navigation_store().highlighted(&id, &r.key) {
                         row_el.fill(p.accent.alpha(0.12)).radius(8.0)
                     } else {
                         row_el
@@ -521,8 +523,7 @@ pub fn timeline<S: TimelineHost>(
             .with_end(bottom_fade),
         None => bottom_fade.end_only(),
     };
-    let mut scroll = marks
-        .view(col())
+    let mut scroll = col()
         .key(format!("scroll-{id}"))
         .grow(1.0)
         .shrink()
@@ -553,7 +554,7 @@ pub fn timeline<S: TimelineHost>(
     if let Some(top) = s.watch_scroll_top(id) {
         scroll = scroll.on_scroll_offset(top);
     }
-    scroll
+    marks.view(scroll.chain_scroll_offset(s.navigation_store().watch_scroll()))
 }
 
 /// Transcript `t`'s rows, top to bottom, projected afresh ([`rows`] keeps them while what they
@@ -567,7 +568,19 @@ pub(crate) fn project<S: TimelineHost>(s: &S, t: &Transcript) -> Vec<RowSpec> {
 /// The first message of transcript `t`'s row keyed `key`, if it has one.
 pub fn row_message<S: TimelineHost>(s: &S, t: &Transcript, key: &str) -> Option<usize> {
     let rows = rows(s, t);
-    let r = rows.iter().find(|r| r.key == key)?;
+    row_message_from_projection(t, &rows, key)
+}
+
+pub(crate) fn row_message_from_projection(
+    t: &Transcript,
+    projection: &Projection,
+    key: &str,
+) -> Option<usize> {
+    let r = projection.lookup(key)?;
+    row_message_spec(r, |id| t.messages.iter().position(|m| m.id() == id))
+}
+
+fn row_message_spec(r: &RowSpec, image_owner: impl FnOnce(&str) -> Option<usize>) -> Option<usize> {
     match &r.content {
         RowContent::User { message, .. }
         | RowContent::Error { message, .. }
@@ -579,13 +592,51 @@ pub fn row_message<S: TimelineHost>(s: &S, t: &Transcript, key: &str) -> Option<
         RowContent::Notice { message, .. } => Some(*message),
         RowContent::Turn { start, .. } | RowContent::ToolImages { start, .. } => Some(*start),
         RowContent::TurnDiff { idle, .. } => Some(*idle),
-        RowContent::UserImages { id, .. } => t.messages.iter().position(|m| m.id() == id),
+        RowContent::UserImages { id, .. } => image_owner(id),
         RowContent::Pending { .. }
         | RowContent::PendingFooter
         | RowContent::PendingNotice(..)
         | RowContent::CompactionQueued(_)
         | RowContent::TurnDivider(_) => None,
     }
+}
+
+/// One target row for every user prompt in the current projection. The first row belonging to a
+/// prompt is used because attachments may precede its bubble and are still part of that turn.
+pub fn user_row_targets<S: TimelineHost>(s: &S, t: &Transcript) -> Vec<(usize, String)> {
+    let projection = rows(s, t);
+    user_row_targets_from_projection(t, &projection).1
+}
+
+/// Find the earliest projected message and the first row of each prompt in one pass.
+/// Only image rows need a lookup by message id. Preserve the first match for duplicate ids.
+pub(crate) fn user_row_targets_from_projection(
+    t: &Transcript,
+    projection: &Projection,
+) -> (Option<usize>, Vec<(usize, String)>) {
+    let mut first: Option<usize> = None;
+    let mut owners = None;
+    let mut seen = std::collections::HashSet::new();
+    let mut targets = Vec::new();
+    for row in projection.iter() {
+        let Some(message) = row_message_spec(row, |id| {
+            let index = owners.get_or_insert_with(|| {
+                let mut index = std::collections::HashMap::new();
+                for (i, message) in t.messages.iter().enumerate() {
+                    index.entry(message.id()).or_insert(i);
+                }
+                index
+            });
+            index.get(id).copied()
+        }) else {
+            continue;
+        };
+        first = Some(first.map_or(message, |old| old.min(message)));
+        if matches!(t.messages.get(message), Some(Message::User { .. })) && seen.insert(message) {
+            targets.push((message, row.key.clone()));
+        }
+    }
+    (first, targets)
 }
 
 /// Whether transcript `t` has a row keyed `key`.
@@ -628,215 +679,6 @@ pub(super) fn prompt_images_in(out: &mut Vec<RowSpec>, id: &str, older: bool, ab
         8.0
     } else {
         16.0
-    }
-}
-
-/// Space above a turn's row (`rhythm` respaces it under a row it knows), as Desktop spaces assistant parts (`session-timeline-row.tsx:696-700`):
-/// none under the prompt but a text part's own 24 (`message-part.css:569-571`), 8 between two
-/// tools, 16 before anything else.
-pub fn part_gap(prev: Option<bool>, tool: bool) -> f32 {
-    match prev {
-        None if !tool => 24.0,
-        None => 0.0,
-        Some(true) if tool => 8.0,
-        Some(_) => 16.0,
-    }
-}
-
-/// A turn's rows, `steps` being its messages `start..end` one for one. `live`: these steps end
-/// the transcript and the last one is still running.
-#[allow(clippy::too_many_arguments)]
-pub fn turn_rows(
-    out: &mut Vec<RowSpec>,
-    steps: &[Entry],
-    start: usize,
-    end: usize,
-    live: bool,
-    detail: &crate::detail::Detail,
-    script_diffs: bool,
-    flatten_cm: bool,
-) {
-    let blocks = turns::fold_with_flags(steps, live, detail, script_diffs, flatten_cm);
-    let script_links = turns::script_placement_locs(&blocks);
-    let direct = end - start == steps.len();
-    // Whether the row above was a tool; `None` above the turn's first row.
-    let mut prev: Option<bool> = None;
-    for (i, b) in blocks.into_iter().enumerate() {
-        let tool = !matches!(b, Block::Text { .. });
-        let pt = part_gap(prev, tool);
-        let shimmers = match &b {
-            Block::Thought {
-                live: thinking,
-                steps,
-                ..
-            } => {
-                *thinking
-                    || (live
-                        && steps
-                            .iter()
-                            .any(|st| matches!(st, Step::Thought { secs: None, .. })))
-            }
-            Block::Group { steps, .. } => {
-                live && !steps.is_empty()
-                    && steps.iter().all(|st| matches!(st, Step::Thought { .. }))
-                    && steps
-                        .iter()
-                        .any(|st| matches!(st, Step::Thought { secs: None, .. }))
-            }
-            _ => false,
-        };
-        let (after_changes, script_loc) = script_links.get(i).copied().unwrap_or((false, None));
-        let (kind, loc, group) = if direct {
-            match &b {
-                Block::Group { at, .. } => (
-                    TurnRowKind::Group { after_changes },
-                    None,
-                    Some(std::rc::Rc::new(at.clone())),
-                ),
-                Block::Events { at, .. } => (
-                    TurnRowKind::Events,
-                    None,
-                    Some(std::rc::Rc::new(at.clone())),
-                ),
-                Block::Subagent { at, .. } => (TurnRowKind::Subagent, Some(*at), None),
-                Block::Question { at, .. } => (TurnRowKind::Question, Some(*at), None),
-                Block::Thought {
-                    at, live: thinking, ..
-                } => (
-                    TurnRowKind::Thought {
-                        thinking: *thinking,
-                    },
-                    None,
-                    Some(std::rc::Rc::new(at.clone())),
-                ),
-                Block::Calls { kind: k, at, .. } => (
-                    TurnRowKind::Calls {
-                        kind: *k,
-                        after_changes,
-                        script_loc,
-                    },
-                    None,
-                    Some(std::rc::Rc::new(at.clone())),
-                ),
-                Block::Text { .. } => (TurnRowKind::Fallback, None, None),
-            }
-        } else {
-            (TurnRowKind::Fallback, None, None)
-        };
-        let fold = match &b {
-            Block::Group { key, steps, .. } => turns::group_disclosure_key(key, steps),
-            _ => String::new(),
-        };
-        let content = RowContent::Turn {
-            start,
-            end,
-            block: i,
-            kind,
-            live,
-            shimmers,
-            pt,
-            edges: rhythm::block_edges(&b),
-            loc,
-            group,
-            fold,
-        };
-        match b {
-            Block::Group { key, steps, .. } => {
-                // An open group's steps arrive whole: as a streaming row, opening one paced its
-                // height at text-reveal speeds (seconds for a long group) and shutting snapped.
-                out.push(RowSpec {
-                    streaming: false,
-                    content,
-                    key,
-                    under: 0.0,
-                    divider: None,
-                });
-                // A group shows all of its calls' images once in a single gallery below the group,
-                // open or closed (`context-group.tsx:370-373`, opencode#66430).
-                let tools = attachments::group_tool_image_ids(&steps);
-                if let Some(first) = tools.first() {
-                    let key = format!("ti-{first}");
-                    let content = RowContent::ToolImages { start, end, tools };
-                    out.push(RowSpec {
-                        key,
-                        content,
-                        streaming: false,
-                        under: 0.0,
-                        divider: None,
-                    });
-                }
-            }
-            Block::Text {
-                key,
-                msg,
-                part,
-                live,
-                ..
-            } => {
-                let content = if end - start == steps.len() {
-                    RowContent::TurnText {
-                        message: start + msg,
-                        part,
-                        live,
-                        pt,
-                    }
-                } else {
-                    content
-                };
-                out.push(RowSpec {
-                    content,
-                    key,
-                    streaming: live,
-                    under: 0.0,
-                    divider: None,
-                });
-            }
-            Block::Events { key, .. } | Block::Subagent { key, .. } => out.push(RowSpec {
-                key,
-                content,
-                streaming: false,
-                under: 0.0,
-                divider: None,
-            }),
-            Block::Question { id, .. } => out.push(RowSpec {
-                key: format!("q-{id}"),
-                content,
-                streaming: false,
-                under: 0.0,
-                divider: None,
-            }),
-            Block::Thought { key, .. } | Block::Calls { key, .. } => out.push(RowSpec {
-                key,
-                content,
-                streaming: false,
-                under: 0.0,
-                divider: None,
-            }),
-        }
-        prev = Some(tool);
-    }
-    // Like Desktop, only the turn's last step reports its error, 24 below the work above it. A
-    // running step's retry shows in the turn's tail (`tail::turn_tail`), so nothing mounts as it
-    // starts or clears.
-    let Some((at, a)) = steps.iter().enumerate().rev().find_map(|(i, e)| match e {
-        Entry::Step(a) => Some((i, *a)),
-        _ => None,
-    }) else {
-        return;
-    };
-    let message = start + at;
-    if live && a.retry.is_some() {
-        return;
-    }
-    if a.error.is_some() && !a.failure.as_ref().is_some_and(|f| interrupted(&f.kind)) {
-        // 24 below what's above it (`pt-6`), until `rhythm` respaces it.
-        out.push(RowSpec {
-            key: format!("e-{}", a.id),
-            content: RowContent::Error { message, pt: 24.0 },
-            streaming: false,
-            under: 0.0,
-            divider: None,
-        });
     }
 }
 

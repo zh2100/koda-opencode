@@ -1,0 +1,11 @@
+# cargo run --config scripts/dev-streaming.toml -p opencode-desktop -- ...
+# Optimize the view builders Rune also runs when checking reused regions in debug.
+# Inherit dev's symbols, debug assertions and overflow checks.
+[profile.dev.package.opencode-desktop]
+opt-level = 1
+
+[profile.dev.package.session-view]
+opt-level = 1
+
+[profile.dev.package.opencode-ui]
+opt-level = 1

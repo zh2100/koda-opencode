@@ -10,7 +10,7 @@ pub fn index(s: &dyn SettingsHost) -> Vec<Entry> {
         let label = crate::shell::label(s, &page);
         let keywords = match page {
             Page::Shortcuts => "keybind keyboard hotkey",
-            Page::About => "version license credits",
+            Page::About => "koda version license notices github source support zh2100 开源地址 技术支持 第三方声明",
             Page::Experimental => "experiments preview beta",
             Page::Worktrees => "workspaces disk usage cleanup delete",
             Page::Providers => "connect api key credentials",
@@ -380,4 +380,3 @@ fn plugin_entries(s: &dyn SettingsHost, out: &mut Vec<Entry>) {
         out.push(x);
     }
 }
-

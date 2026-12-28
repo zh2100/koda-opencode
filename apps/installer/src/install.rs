@@ -8,6 +8,10 @@ use std::process::{Command, Stdio};
 use std::time::Duration;
 
 use win_install::{EXE, Product};
+mod target;
+use std::sync::mpsc::{Receiver, Sender};
+use target::Target;
+pub use target::validate;
 
 /// The app: a `.tar.zst` (or legacy `.zip`) of its install folder (see `build.rs`).
 static PAYLOAD: &[u8] = include_bytes!(concat!(env!("OUT_DIR"), "/payload.bin"));
@@ -16,7 +20,7 @@ const CREATE_NO_WINDOW: u32 = 0x0800_0000;
 const BELOW_NORMAL_PRIORITY_CLASS: u32 = 0x0000_4000;
 const CREATE_SUSPENDED: u32 = 0x0000_0004;
 const DETACHED_PROCESS: u32 = 0x0000_0008;
-/// How long a running copy has to close on its own before setup ends it.
+/// Allow a normal exit without forcibly terminating any process.
 const CLOSE_GRACE: Duration = Duration::from_secs(10);
 
 pub fn product() -> Product {
@@ -33,6 +37,7 @@ pub fn product() -> Product {
 #[derive(Clone, Default)]
 pub struct Args {
     pub silent: bool,
+    pub notice: Option<String>,
     pub desktop_shortcut: bool,
     pub launch: bool,
     pub dir: Option<PathBuf>,
@@ -46,9 +51,10 @@ impl Args {
         while let Some(flag) = it.next() {
             match flag.as_str() {
                 "--silent" | "/S" => a.silent = true,
+                "--accept-notice" => a.notice = it.next(),
                 "--desktop-shortcut" => a.desktop_shortcut = true,
                 "--launch" => a.launch = true,
-                "--dir" => a.dir = it.next().map(PathBuf::from),
+                "--dir" => a.dir = Some(PathBuf::from(it.next().unwrap_or_default().replace('/', "\\"))),
                 "--log" => a.log = it.next().map(PathBuf::from),
                 _ => {}
             }
@@ -67,14 +73,17 @@ impl Args {
 pub fn run() -> i32 {
     let args = Args::parse();
     let p = product();
-    let Some(root) = args.dir.clone().or_else(|| win_install::default_root(&p)) else {
+    let Some(root) = args.dir.clone().or_else(|| win_install::installed_root(&p)).or_else(|| win_install::default_root(&p)) else {
         args.log("no folder to install in");
         return 1;
     };
     if !args.silent {
         return crate::pages::run(&p, &root, &args);
     }
-    match install(&p, &root, args.desktop_shortcut, &|line| args.log(line)) {
+    if args.notice.as_deref() != Some("1") {
+        return 2;
+    }
+    match install(&p, &root, args.desktop_shortcut, &|line| args.log(line), &Control::Silent) {
         Ok(()) if args.launch => launch(&root, &args),
         Ok(()) => {
             // Nobody waits on a silent install's last moment: Windows' check of the new exe is paid here.
@@ -88,56 +97,176 @@ pub fn run() -> i32 {
     }
 }
 
-/// Whether a copy of the app runs from `root`, which installing closes.
-pub fn running(root: &Path) -> bool {
-    !win_install::running_under(root).is_empty()
+pub enum Update {
+    Running,
+    Extract(Option<u32>),
+    Ready,
+    Register,
+    Flush,
+    Restore,
+    Finished(Result<(), String>),
+}
+
+pub enum Permit {
+    Close,
+    Commit,
+    Cancel,
+}
+pub enum Control {
+    Silent,
+    Wizard(Sender<Update>, Receiver<Permit>),
+}
+impl Control {
+    fn report(&self, update: Update) {
+        if let Self::Wizard(tx, _) = self {
+            tx.send(update).ok();
+        }
+    }
+    fn checkpoint(&self) -> Result<(), String> {
+        if let Self::Wizard(_, rx) = self
+            && !matches!(rx.try_recv(), Err(std::sync::mpsc::TryRecvError::Empty))
+        {
+            return Err("已取消安装".into());
+        }
+        Ok(())
+    }
+    fn ready(&self) -> Result<(), String> {
+        if let Self::Wizard(_, rx) = self {
+            self.report(Update::Ready);
+            if !matches!(rx.recv(), Ok(Permit::Commit)) {
+                return Err("已取消安装".into());
+            }
+        }
+        Ok(())
+    }
+    fn close(&self, root: &Path) -> Result<(), String> {
+        if win_install::running_under(root).is_empty() {
+            return Ok(());
+        }
+        if let Self::Wizard(_, rx) = self {
+            self.report(Update::Running);
+            if !matches!(rx.recv(), Ok(Permit::Close)) {
+                return Err("请先保存工作并退出 Koda。".into());
+            }
+            win_install::request_close(root);
+            let deadline = std::time::Instant::now() + CLOSE_GRACE;
+            while std::time::Instant::now() < deadline {
+                self.checkpoint()?;
+                if win_install::running_under(root).is_empty() {
+                    return Ok(());
+                }
+                std::thread::sleep(Duration::from_millis(200));
+            }
+        }
+        Err("Koda 仍在运行。请从系统托盘退出 Koda，并关闭相关命令行后重试。".into())
+    }
 }
 
 /// Installs the payload at `root` and registers it.
-pub fn install(p: &Product, root: &Path, desktop_shortcut: bool, log: &dyn Fn(&str)) -> Result<(), String> {
+pub fn install(p: &Product, root: &Path, desktop_shortcut: bool, log: &dyn Fn(&str), control: &Control) -> Result<(), String> {
     if PAYLOAD.is_empty() {
-        return Err("This setup was built without the app, so there's nothing to install.".into());
+        return Err("缺少应用文件，请重新获取完整安装包。".into());
     }
+    let _lock = target::Lock::acquire(p)?;
+    let target = validate(p, root)?;
     let started = std::time::Instant::now();
-    log(&format!("installing {} {} into {}", p.name(), p.version(), root.display()));
-    if !win_install::close_running(root, CLOSE_GRACE) {
-        return Err(format!("{} is still running. Close it and try again.", p.name()));
-    }
+    log(&format!("installing {} {}", p.name(), p.version()));
+    control.checkpoint()?;
     let parent = root.parent().ok_or("The install folder has no parent folder.")?;
-    std::fs::create_dir_all(parent).map_err(|e| format!("{}: {e}", parent.display()))?;
-    let staging = beside(root, &format!("setup-{}", std::process::id()));
-    let result = unpack(&staging).and_then(|app| swap(root, &app, log));
-    win_install::remove_dir(&staging);
-    result?;
-    // A version the updater staged for the install it replaced would go back in on the next restart.
-    win_install::remove_dir(&beside(root, "staged"));
-    // The receipt that makes this install the app's own to update (the updater writes it too, for
-    // a setup's install that lacks it).
-    if let Err(e) = win_install::write_receipt(root) {
-        log(&e);
+    let size = env!("KODA_UNPACKED_BYTES").parse::<u64>().unwrap_or_default();
+    let extra = if tar_zst::is_zstd(PAYLOAD) { 0 } else { PAYLOAD.len() as u64 };
+    let existing = parent.ancestors().find(|d| d.is_dir()).ok_or("找不到安装磁盘。")?;
+    target::check_space(existing, size.max(PAYLOAD.len() as u64) + extra + (16 << 20))?;
+    if target == Target::Upgrade {
+        control.close(root)?;
     }
-    let unpacked = started.elapsed();
-    let (changed, flushed) = std::thread::scope(|scope| {
-        let writing = scope.spawn(|| flush(root));
-        (win_install::register(p, root, desktop_shortcut), writing.join().unwrap_or_default())
-    });
-    let changed = changed?;
-    log(&format!("Windows wrote {} programs to the disk in {} µs", flushed.0, flushed.1.as_micros()));
-    log(&format!("registered {} (Start menu{}, Apps & features, {}://, notification identity)", p.name(), if desktop_shortcut { ", desktop" } else { "" }, p.scheme()));
-    changed.iter().for_each(|line| log(line));
-    log(&format!("installed in {} µs ({} µs to put the files in place, {} µs to register)", started.elapsed().as_micros(), unpacked.as_micros(), (started.elapsed() - unpacked).as_micros()));
+    control.checkpoint()?;
+    std::fs::create_dir_all(parent).map_err(|e| format!("无法创建安装目录，请选择可写位置：{e}"))?;
+    let stage = tempfile::Builder::new().prefix(".koda-setup-").tempdir_in(parent).map_err(|e| format!("无法写入安装位置：{e}"))?;
+    let staging = stage.path().join("new");
+    let app = unpack(&staging, control, size)?;
+    if !cfg!(debug_assertions) && !app.join("koda-browser.tar.zst").metadata().is_ok_and(|m| m.is_file() && m.len() > 0) {
+        return Err("缺少内置浏览器引擎，请重新获取完整安装包。".into());
+    }
+    if !cfg!(debug_assertions) && !app.join("koda-office.tar.zst").metadata().is_ok_and(|m| m.is_file() && m.len() > 0) {
+        return Err("缺少 Office 预览引擎，请重新获取完整安装包。".into());
+    }
+    if !app.join("LICENSE").is_file() || !app.join("THIRD_PARTY_NOTICES.md").is_file() || !app.join("notification-icon.png").is_file() {
+        return Err("缺少许可文件或通知图标，请重新获取完整安装包。".into());
+    }
+    control.checkpoint()?;
+    let backup = win_install::RegistrationBackup::capture(p, desktop_shortcut)?;
+    control.ready()?;
+    if validate(p, root)? != target || !win_install::running_under(root).is_empty() {
+        return Err("安装目录或占用状态已变化，请重新检查后再试。".into());
+    }
+    let old = stage.path().join("previous");
+    // No automatic TempDir cleanup past this point: even a panic must preserve the backup.
+    let work = stage.keep();
+    if target != Target::New
+        && let Err(e) = rename(root, &old)
+    {
+        win_install::remove_dir(&work);
+        return Err(format!("无法移动原目录，请检查文件占用和权限：{e}"));
+    }
+    if let Err(e) = rename(&app, root) {
+        if target != Target::New
+            && let Err(r) = rename(&old, root)
+        {
+            return Err(format!("无法写入应用文件：{e}\n恢复失败：{r}\n请保留备份目录：{}", old.display()));
+        }
+        win_install::remove_dir(&work);
+        return Err(format!("无法写入应用文件：{e}"));
+    }
+    let result = (|| -> Result<(), String> {
+        control.report(Update::Register);
+        win_install::write_receipt(root)?;
+        if let Err(e) = win_install::register(p, root, desktop_shortcut) {
+            control.report(Update::Restore);
+            return match backup.restore() {
+                Ok(()) => Err(format!("登记应用失败：{e}")),
+                Err(r) => Err(format!("登记应用失败：{e}\n部分系统设置未能恢复：{r}")),
+            };
+        }
+        control.report(Update::Flush);
+        let flushed = flush(root);
+        log(&format!("flushed {} programs in {} ms", flushed.0, flushed.1.as_millis()));
+        Ok(())
+    })();
+    if let Err(e) = result {
+        control.report(Update::Restore);
+        if rename(root, &app).is_err() || (target != Target::New && rename(&old, root).is_err()) {
+            return Err(format!("{e}\n无法自动恢复，请保留并检查备份目录：{}", work.display()));
+        }
+        win_install::remove_dir(&work);
+        return Err(e);
+    }
+    if !win_install::remove_dir(&work) {
+        log(&format!("cleanup pending: {}", work.display()));
+    }
+    log(&format!("installed in {} ms", started.elapsed().as_millis()));
     Ok(())
 }
 
 /// Unpacks the embedded payload into `staging` and returns the app's folder in it.
 /// `.tar.zst` payloads stream directly from memory via libzstd; legacy `.zip` payloads fall back
 /// to Windows' own bsdtar on standard input (no path in argv, avoiding ANSI code-page corruption).
-fn unpack(staging: &Path) -> Result<PathBuf, String> {
-    // Clear any leftover directory from an earlier crashed process that happened to share this PID.
-    win_install::remove_dir(staging);
-    std::fs::create_dir_all(staging).map_err(|e| format!("{}: {e}", staging.display()))?;
+fn unpack(staging: &Path, control: &Control, total: u64) -> Result<PathBuf, String> {
+    std::fs::create_dir(staging).map_err(|e| format!("{}: {e}", staging.display()))?;
+    control.report(Update::Extract(None));
     if tar_zst::is_zstd(PAYLOAD) {
-        tar_zst::unpack_slice(PAYLOAD, staging, tar_zst::Policy { symlinks: false })?;
+        let mut written = 0;
+        tar_zst::unpack_with_progress(PAYLOAD, staging, tar_zst::Policy { symlinks: false }, |n| {
+            control.checkpoint()?;
+            if total > 0 && (written == 0 || written * 85 / total != n * 85 / total) {
+                control.report(Update::Extract(Some((n * 85 / total).min(84) as u32)));
+            }
+            written = n;
+            Ok(())
+        })?;
+        if total != 0 && written != total {
+            return Err("解压文件总量与打包记录不符，请重新获取安装包。".into());
+        }
     } else {
         let zip = staging.join("payload.zip");
         std::fs::write(&zip, PAYLOAD).map_err(|e| format!("couldn't write the app: {e}"))?;
@@ -158,7 +287,8 @@ fn unpack(staging: &Path) -> Result<PathBuf, String> {
     if staging.join(EXE).is_file() {
         return Ok(staging.to_path_buf());
     }
-    let dirs: Vec<PathBuf> = std::fs::read_dir(staging).map_err(|e| e.to_string())?.flatten().map(|e| e.path()).filter(|p| p.is_dir()).collect();
+    let dirs: Vec<PathBuf> =
+        std::fs::read_dir(staging).map_err(|e| e.to_string())?.flatten().map(|e| e.path()).filter(|p| p.is_dir()).collect();
     match dirs.as_slice() {
         [one] if one.join(EXE).is_file() => Ok(one.clone()),
         _ => Err(format!("The app in this setup has no {EXE}.")),
@@ -188,23 +318,6 @@ fn flush(root: &Path) -> (usize, Duration) {
     (programs, started.elapsed())
 }
 
-/// Puts `app` at `root` with renames on one volume; a previous install goes aside first and comes
-/// back if the new one can't take its place.
-fn swap(root: &Path, app: &Path, log: &dyn Fn(&str)) -> Result<(), String> {
-    if !root.exists() {
-        return rename(app, root).map_err(|e| format!("couldn't put the app in {}: {e}", root.display()));
-    }
-    let old = beside(root, &format!("old-{}", std::process::id()));
-    rename(root, &old).map_err(|e| format!("couldn't move the installed version aside: {e}"))?;
-    if let Err(e) = rename(app, root) {
-        rename(&old, root).ok();
-        return Err(format!("couldn't put the app in {}: {e}", root.display()));
-    }
-    log("replaced the installed version");
-    win_install::remove_dir(&old);
-    Ok(())
-}
-
 fn rename(from: &Path, to: &Path) -> std::io::Result<()> {
     let mut last = None;
     for _ in 0..40 {
@@ -215,12 +328,6 @@ fn rename(from: &Path, to: &Path) -> std::io::Result<()> {
         std::thread::sleep(Duration::from_millis(250));
     }
     Err(last.unwrap_or_else(|| std::io::Error::other("rename failed")))
-}
-
-/// `<parent>\.<folder>.<what>`, beside the install as the updater keeps its folders.
-fn beside(root: &Path, what: &str) -> PathBuf {
-    let name = root.file_name().map(|n| n.to_string_lossy().into_owned()).unwrap_or_default();
-    root.parent().unwrap_or(root).join(format!(".{name}.{what}"))
 }
 
 /// Makes a process from the installed exe and ends it before a line of it runs, on a thread of
@@ -238,7 +345,12 @@ pub fn first_start(root: &Path, log: &Option<PathBuf>) -> std::thread::JoinHandl
     let (exe, args) = (root.join(EXE), Args { log: log.clone(), ..Args::default() });
     std::thread::spawn(move || {
         let started = std::time::Instant::now();
-        let child = Command::new(&exe).stdin(Stdio::null()).stdout(Stdio::null()).stderr(Stdio::null()).creation_flags(CREATE_SUSPENDED | CREATE_NO_WINDOW).spawn();
+        let child = Command::new(&exe)
+            .stdin(Stdio::null())
+            .stdout(Stdio::null())
+            .stderr(Stdio::null())
+            .creation_flags(CREATE_SUSPENDED | CREATE_NO_WINDOW)
+            .spawn();
         match child {
             Ok(mut child) => {
                 child.kill().ok();

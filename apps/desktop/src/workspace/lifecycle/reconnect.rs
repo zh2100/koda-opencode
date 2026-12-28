@@ -151,6 +151,8 @@ pub struct Links {
     catch_up: HashMap<ServerId, CatchUp>,
     /// Subagents whose pages were asked for again after a reconnect, by server.
     refreshing: HashMap<ServerId, HashSet<String>>,
+    /// Monotonic connection generation used to invalidate view work after a stream reconnects.
+    generations: HashMap<ServerId, u64>,
 }
 
 impl Links {
@@ -165,6 +167,11 @@ impl Links {
         self.heard.remove(server);
         self.catch_up.remove(server);
         self.refreshing.remove(server);
+        self.generations.remove(server);
+    }
+
+    pub fn generation(&self, server: &str) -> u64 {
+        self.generations.get(server).copied().unwrap_or(0)
     }
 }
 
@@ -190,6 +197,10 @@ pub fn step_link(s: &mut App, server: &str, event: opencode_kit::servers::link::
         s.services.server_links.states.remove(server);
     } else {
         s.services.server_links.states.insert(server.to_owned(), state);
+    }
+    if opened && was {
+        let generation = s.services.server_links.generations.entry(server.to_owned()).or_insert(0);
+        *generation = generation.wrapping_add(1);
     }
     // The stream opening says the server's alive for as long as it stays up (its heartbeat), so
     // the health poll leaves it be; its dropping is the first word that the server went, and the
@@ -223,6 +234,11 @@ pub fn step_link(s: &mut App, server: &str, event: opencode_kit::servers::link::
 /// Server `server`'s link as the header tells it.
 pub fn link_of(s: &App, server: &str) -> Link {
     s.services.server_links.state(server)
+}
+
+/// The current connection generation for `server`, incremented when a dropped stream comes back.
+pub fn generation(s: &App, server: &str) -> u64 {
+    s.services.server_links.generation(server)
 }
 
 /// The event stream dropped or failed to open (`Incoming::StreamDown`), with its typed error.

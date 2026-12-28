@@ -9,35 +9,18 @@ pub mod machine;
 
 use machine::{Board, Event, Pin, PinPhase};
 
+use super::mark;
 use super::rng::Rng;
 use super::sound::Cue;
 
-/// The wordmark as a 78x14 pin grid: 1 = counter shadow, 2 = "open", 3 = "code".
-const GRID: [&str; 14] = [
-    "..................................................................33..........",
-    "..................................................................33..........",
-    "22222222..22222222..22222222..222222....33333333..33333333..33333333..33333333",
-    "22222222..22222222..22222222..222222....33333333..33333333..33333333..33333333",
-    "22....22..22....22..22....22..22....22..33........33....33..33....33..33....33",
-    "22....22..22....22..22....22..22....22..33........33....33..33....33..33....33",
-    "22111122..22111122..22222222..22111122..33111111..33111133..33111133..33333333",
-    "22111122..22111122..22222222..22111122..33111111..33111133..33111133..33333333",
-    "22111122..22111122..22111111..22111122..33111111..33111133..33111133..33111111",
-    "22111122..22111122..22111111..22111122..33111111..33111133..33111133..33111111",
-    "22222222..22222222..22222222..22111122..33333333..33333333..33333333..33333333",
-    "22222222..22222222..22222222..22111122..33333333..33333333..33333333..33333333",
-    "..........22..................................................................",
-    "..........22..................................................................",
-];
-
-pub const COLS: f64 = 78.0;
-pub const ROWS: f64 = 14.0;
+pub const COLS: f64 = mark::COLS as f64;
+pub const ROWS: f64 = mark::ROWS as f64;
 pub const REST_TILT: [f64; 2] = [0.42, 0.7];
 /// The reveal's span with the `sweep` entrance (the story's static board).
 const REVEAL: f64 = 0.75;
 
 /// How the board comes in: columns rising left to right (`sweep`), or a chain reaction from the
-/// starter pin in the "e" (`chain`, every time the lodger pops it out).
+/// starter pin in the "a" (`chain`, every time the lodger pops it out).
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Entrance {
     Sweep,
@@ -169,7 +152,9 @@ pub struct Pins {
 impl Pins {
     /// A new board (`mountPinBoard`), born at `now`; `still` is Reduce Motion: it shows at rest.
     pub fn new(entrance: Entrance, now: f64, still: bool) -> Pins {
-        let pins = GRID.iter().enumerate().flat_map(|(r, row)| row.bytes().enumerate().filter(|(_, b)| *b != b'.').map(move |(c, b)| Pin::new(c as u8, r as u8, b - b'0'))).collect();
+        let pins = mark::RUNS.iter().flat_map(|run| {
+            run.columns.clone().map(move |col| Pin::new(col, run.row, run.level))
+        }).collect();
         Pins {
             pins,
             view: View { pitch: 7.0, depth: 12.0, size: 6.0, ..View::default() },
@@ -710,9 +695,13 @@ impl Pins {
     }
 }
 
-/// Radial chain reaction from the starter pin in the "e" (column 75, row 3).
+fn distance_from_slot(p: &Pin) -> f64 {
+    (f64::from(p.c) - mark::SLOT[0]).hypot((f64::from(p.r) - mark::SLOT[1]) * 1.4)
+}
+
+/// Radial chain reaction from the starter pin in the "a".
 pub fn chain_of(p: &Pin, age: f64) -> f64 {
-    let dist = (f64::from(p.c) - 75.0).hypot((f64::from(p.r) - 3.0) * 1.4);
+    let dist = distance_from_slot(p);
     let u = (age - (dist / 76.0) * 0.62) / 0.36;
     if u <= 0.0 {
         return 0.0;
@@ -723,9 +712,9 @@ pub fn chain_of(p: &Pin, age: f64) -> f64 {
     1.0 - (1.0 - u).powi(3)
 }
 
-/// The reverse wave reeling pins from the "o" back into the "e" hole as the lodger tucks in.
+/// The reverse wave reels the pins back into the "a" as the lodger tucks in.
 pub fn close_of(p: &Pin, close_age: f64) -> f64 {
-    let dist = (f64::from(p.c) - 75.0).hypot((f64::from(p.r) - 3.0) * 1.4);
+    let dist = distance_from_slot(p);
     let u = (close_age - (0.32 + ((76.0 - dist) / 76.0) * 0.48)) / 0.32;
     if u <= 0.0 {
         return 1.0;

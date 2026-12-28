@@ -325,13 +325,13 @@ pub fn tab_lead_stamp(app: &App, p: &Pal, plugin: &str, tab: &PanelTabDesc, sele
     let script = plug.script()?;
     let session = app.active_session_id().unwrap_or_default();
     let surface = format!("label:{}:{session}:{}", all[k].spec.id, tab.id);
-    let reads = plug.half.reads.borrow().get(&surface).cloned();
+    let reads = plug.half.reads.borrow();
     // Until the label has rendered once and recorded its reads, force a build.
-    let Some(reads) = reads else {
+    let Some(deps) = reads.get(&surface) else {
         return Some(app.plugins.renders.get().wrapping_add(1) | (1u64 << 63));
     };
     let mut h = std::hash::DefaultHasher::new();
-    (plug.half.surface_version(Some(script)), epoch(), p.theme, p.generation, p.dark, cx::stamp(app, &reads), session, &tab.id, selected).hash(&mut h);
+    (plug.half.surface_version(Some(script)), epoch(), p.theme, p.generation, p.dark, cx::stamp(app, deps), session, &tab.id, selected).hash(&mut h);
     Some(h.finish())
 }
 

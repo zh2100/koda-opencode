@@ -272,6 +272,8 @@ pub fn build() -> Kernel<App> {
         .register_slot(&crate::session::meta::flags::FLAGS)
         .register_slot(&crate::shell::view::sidebar::recent::HOVERED_HEADER)
         .register_slot(&crate::events::TAIL_CHANGE)
+        .register_slot(&crate::session::input_forecast::DRAFT)
+        .register_slot(&crate::session::request_rules::TERMS)
         .register_slot(&crate::events::STREAM_GAPS)
         .register_slot(&crate::speech::SPEECH)
         .register_slot(&crate::crash_notice::CRASH_NOTICE)
@@ -508,6 +510,12 @@ fn register_core_systems(b: &mut KernelBuilder<App>) {
         session_view::timeline::projection_poll(s, tx)
     })
     .after("disclosure.poll");
+    b.schedule(stage::DERIVE_TIMELINE, "timeline.navigation", |s, _, tx| {
+        crate::session::request_rules::poll(s)
+            | session_view::node_navigation::poll_pending(s, tx)
+            | crate::session::input_forecast::poll(s, tx)
+    })
+    .after("timeline.projection");
     b.schedule(stage::DERIVE_TIMELINE, "line_reveal.poll", |s, now, tx| {
         let changed = crate::line_reveal::poll(s, now, tx);
         if changed && let Some(sid) = session_view::TimelineHost::active_session_id(s).map(str::to_owned) {

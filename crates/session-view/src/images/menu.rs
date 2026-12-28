@@ -3,7 +3,9 @@
 
 use std::path::Path;
 
-use rune::{ClipboardContent, ClipboardImage, El, FileDialogOptions, PointerPress, PopupItem, PopupMenu, Tx};
+use rune::{
+    ClipboardContent, ClipboardImage, El, FileDialogOptions, PointerPress, PopupItem, PopupMenu, Tx,
+};
 
 use super::Dragged;
 use super::drag::save_file_name;
@@ -34,7 +36,12 @@ pub fn items() -> [(&'static str, &'static str); 4] {
     } else {
         opencode_i18n::t!("rune.image.revealFolder")
     };
-    [(EDIT, "Edit Image"), (COPY, opencode_i18n::t!("rune.image.copy")), (SAVE, opencode_i18n::t!("rune.image.save")), (OPEN, open)]
+    [
+        (EDIT, "Edit Image"),
+        (COPY, opencode_i18n::t!("rune.image.copy")),
+        (SAVE, opencode_i18n::t!("rune.image.save")),
+        (OPEN, open),
+    ]
 }
 
 /// `e` opens the timeline's menu for `at` on a right-click, in the open session unless `at`
@@ -52,19 +59,37 @@ pub fn on<S: TimelineHost>(e: El, at: MenuAt) -> El {
 /// `e`, an image showing `d`, opens its menu on a right-click, with message `message`'s items
 /// after its own when it sits in one.
 pub fn on_image<S: TimelineHost>(e: El, d: Dragged, message: Option<&str>) -> El {
-    on::<S>(e, MenuAt { session: None, message: message.map(str::to_owned), image: Some(d) })
+    on::<S>(
+        e,
+        MenuAt {
+            session: None,
+            message: message.map(str::to_owned),
+            image: Some(d),
+        },
+    )
 }
 
 /// `e`, message `message`'s face, opens its menu on a right-click.
 pub fn on_message<S: TimelineHost>(e: El, session: &str, message: &str) -> El {
     let session = (!session.is_empty()).then(|| session.to_owned());
-    on::<S>(e, MenuAt { session, message: Some(message.to_owned()), image: None })
+    on::<S>(
+        e,
+        MenuAt {
+            session,
+            message: Some(message.to_owned()),
+            image: None,
+        },
+    )
 }
 
 /// A read-only host's menu: the image's items, at the pointer; nothing for a message alone.
 pub fn open_default<S: TimelineHost>(_s: &mut S, at: MenuAt, press: PointerPress, tx: &mut Tx) {
     let Some(d) = at.image else { return };
-    let menu = items().into_iter().fold(PopupMenu::new(), |m, (id, title)| m.item(PopupItem::new(id, title)));
+    let menu = items()
+        .into_iter()
+        .fold(PopupMenu::new(), |m, (id, title)| {
+            m.item(PopupItem::new(id, title))
+        });
     tx.popup_menu(menu, press, move |s: &mut S, picked, tx| {
         if let Some(id) = picked {
             run(s, &d, id, tx);
@@ -81,8 +106,16 @@ pub fn run<S: TimelineHost>(s: &mut S, d: &Dragged, id: &str, tx: &mut Tx) -> bo
             }
         }
         SAVE => {
-            let Some((bytes, hint)) = s.media_store().image_bytes(d) else { return true };
-            let options = FileDialogOptions { title: opencode_i18n::t!("rune.image.save").trim_end_matches('\u{2026}').to_owned(), file_name: Some(save_file_name(&hint, &bytes)), ..Default::default() };
+            let Some((bytes, hint)) = s.media_store().image_bytes(d) else {
+                return true;
+            };
+            let options = FileDialogOptions {
+                title: opencode_i18n::t!("rune.image.save")
+                    .trim_end_matches('\u{2026}')
+                    .to_owned(),
+                file_name: Some(save_file_name(&hint, &bytes)),
+                ..Default::default()
+            };
             tx.save_file(options, move |_: &mut S, answer, _| {
                 if let Ok(Some(path)) = answer
                     && let Err(e) = std::fs::write(&path, &bytes)
@@ -113,7 +146,11 @@ pub fn run<S: TimelineHost>(s: &mut S, d: &Dragged, id: &str, tx: &mut Tx) -> bo
 pub fn clipboard<S: TimelineHost>(s: &S, d: &Dragged) -> Option<ClipboardContent> {
     let store = s.media_store();
     let (bytes, _) = store.image_bytes(d)?;
-    let png = if bytes.starts_with(b"\x89PNG") { bytes.to_vec() } else { to_png(&bytes)? };
+    let png = if bytes.starts_with(b"\x89PNG") {
+        bytes.to_vec()
+    } else {
+        to_png(&bytes)?
+    };
     let content = ClipboardContent::new("").with_image(ClipboardImage::from_png(png)?);
     Some(match store.image_file(d) {
         Some(path) => content.with_files([path]),
@@ -122,7 +159,9 @@ pub fn clipboard<S: TimelineHost>(s: &S, d: &Dragged) -> Option<ClipboardContent
 }
 
 fn to_png(bytes: &[u8]) -> Option<Vec<u8>> {
-    let mut reader = image::ImageReader::new(std::io::Cursor::new(bytes)).with_guessed_format().ok()?;
+    let mut reader = image::ImageReader::new(std::io::Cursor::new(bytes))
+        .with_guessed_format()
+        .ok()?;
     let mut limits = image::Limits::default();
     limits.max_image_width = Some(8192);
     limits.max_image_height = Some(8192);
@@ -178,10 +217,11 @@ fn safe_raster_mime(bytes: &[u8]) -> Option<&'static str> {
 mod web {
     use wasm_bindgen::prelude::wasm_bindgen;
 
-    #[wasm_bindgen(inline_js = "export function openImageBlob(bytes, mime) {\n  const url = URL.createObjectURL(new Blob([bytes], { type: mime }));\n  window.open(url, '_blank', 'noopener,noreferrer');\n  setTimeout(() => URL.revokeObjectURL(url), 60000);\n}\n")]
+    #[wasm_bindgen(
+        inline_js = "export function openImageBlob(bytes, mime) {\n  const url = URL.createObjectURL(new Blob([bytes], { type: mime }));\n  window.open(url, '_blank', 'noopener,noreferrer');\n  setTimeout(() => URL.revokeObjectURL(url), 60000);\n}\n"
+    )]
     extern "C" {
         #[wasm_bindgen(js_name = openImageBlob)]
         pub fn open_image_blob(bytes: &[u8], mime: &str);
     }
 }
-

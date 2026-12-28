@@ -454,6 +454,3 @@ pub(super) fn account_menu<H: SettingsHost + PopupHost + 'static>(
         .child(trigger)
         .child(dots)
 }
-
-
-

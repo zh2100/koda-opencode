@@ -1,8 +1,8 @@
 //! Persistence for third-party providers.
 //!
-//! The bundled v2.6.6 service exposes configuration documents through `/api/config`, while its
-//! experimental config patch intentionally omits provider fields. Local services therefore use
-//! the returned global document path. Credentials stay in the service credential store.
+//! The bundled 2.6.x service exposes configuration documents through `/api/config`, while its
+//! experimental config patch intentionally omits provider fields. Koda accepts only a document
+//! inside the active Koda profile. Credentials stay in the Koda service credential store.
 
 use std::fs;
 use std::io::Write;
@@ -20,11 +20,6 @@ use serde_json::{Map, Value, json};
 /// the durable source for the independent image-generation card.
 const IMAGE_GENERATION_SIDECAR: &str = "koda-image-generation.json";
 
-/// Configuration locations that belonged to the OpenCode client before the Koda migration.
-/// Keep this list explicit so a release can audit every compatibility read and so a missing
-/// `/api/config` response does not make an existing user configuration appear deleted.
-const LEGACY_CONFIG_ENV_DIRS: &[&str] = &["OPENCODE_CONFIG_DIR", "APPDATA", "USERPROFILE", "HOME"];
-const LEGACY_CONFIG_RELATIVE_DIRS: &[&str] = &["opencode", ".config/opencode"];
 const CONFIG_FILE_NAMES: &[&str] = &["opencode.json", "opencode.jsonc"];
 
 /// All config mutations go through one process-wide critical section. Provider and image
@@ -81,35 +76,17 @@ pub fn save_custom_provider(
 
 /// Reads the global image-generation settings from the local service config.
 pub fn load_image_generation(srv: &Server) -> Result<Value, String> {
-    let entries = get_config_entries(srv)?;
-    let documents = entries
-        .as_array()
-        .ok_or_else(|| "服务返回的配置目录格式无效".to_owned())?;
-    let config_path = if srv.is_local() { config_path(srv).ok() } else { None };
-    if let Some(path) = config_path.as_deref()
-        && let Some(config) = read_image_sidecar(path)
-    {
+    if !srv.is_local() {
+        return Err("当前服务不是 Koda 本地服务，无法读取作图配置".to_owned());
+    }
+    let path = config_path(srv)?;
+    if let Some(config) = read_image_sidecar(&path) {
         return Ok(config);
     }
-    let from_api = documents
-        .iter()
-        .filter(|entry| entry["type"].as_str() == Some("document"))
-        .filter_map(|entry| entry["info"]["image_generation"].as_object().map(|_| entry["info"]["image_generation"].clone()))
-        .next_back();
-    if let Some(config) = from_api {
-        return Ok(config);
-    }
-    // koda-cli v2.6.6 omits unknown top-level fields from `/api/config`'s
-    // normalized `info` object even though it keeps them in the JSONC document.
-    // Read that local document as the fallback so a valid image setting does not
-    // appear to disappear after reload.
-    if srv.is_local() {
-        let path = config_path.ok_or_else(|| "服务没有返回可读的全局配置路径".to_owned())?;
-        let text = fs::read_to_string(path).map_err(|error| format!("读取全局配置失败: {error}"))?;
-        let document = parse_jsonc(&text)?;
-        if let Some(config) = document["image_generation"].as_object() {
-            return Ok(Value::Object(config.clone()));
-        }
+    let text = fs::read_to_string(&path).map_err(|error| format!("读取 Koda 配置失败: {error}"))?;
+    let document = parse_jsonc(&text)?;
+    if let Some(config) = document["image_generation"].as_object() {
+        return Ok(Value::Object(config.clone()));
     }
     Ok(json!({}))
 }
@@ -194,6 +171,11 @@ fn restore_sidecar(config_path: &Path, original: Option<&str>) -> Result<(), Str
 }
 
 fn config_path(srv: &Server) -> Result<PathBuf, String> {
+    if !srv.is_local() {
+        return Err("当前服务不是 Koda 本地服务，拒绝写入配置".to_owned());
+    }
+    let canonical_dir = opencode_kit::local_service::koda_service_config_dir()
+        .ok_or_else(|| "无法解析 Koda 当前 profile 的服务配置目录".to_owned())?;
     if let Ok(entries) = get_config_entries(srv) {
         let documents = entries
             .as_array()
@@ -211,45 +193,49 @@ fn config_path(srv: &Server) -> Result<PathBuf, String> {
             CONFIG_FILE_NAMES.contains(&file).then(|| PathBuf::from(path))
         }) {
             if path.is_absolute() {
-                return Ok(path);
+                return validate_koda_config_path(path, &canonical_dir);
             }
         }
     }
-    legacy_config_candidates()
-        .into_iter()
-        .find(|path| path.is_file())
-        .ok_or_else(|| "服务没有返回可写的全局 opencode.json 或 opencode.jsonc".to_owned())
+    let preferred = canonical_dir.join("opencode.jsonc");
+    let alternate = canonical_dir.join("opencode.json");
+    if preferred.is_file() {
+        return Ok(preferred);
+    }
+    if alternate.is_file() {
+        return Ok(alternate);
+    }
+    Ok(preferred)
 }
 
-/// Returns the old OpenCode global config files in migration order. The service-provided path is
-/// always preferred by [`config_path`], while these candidates preserve old installs whose CLI
-/// has not yet exposed `/api/config` during startup.
-fn legacy_config_candidates() -> Vec<PathBuf> {
-    let mut dirs = Vec::new();
-    for key in LEGACY_CONFIG_ENV_DIRS {
-        let Some(value) = std::env::var_os(key).filter(|value| !value.is_empty()) else { continue };
-        let root = PathBuf::from(value);
-        if *key == "OPENCODE_CONFIG_DIR" {
-            dirs.push(root);
-        } else {
-            for relative in LEGACY_CONFIG_RELATIVE_DIRS {
-                dirs.push(root.join(relative));
-            }
-        }
+fn validate_koda_config_path(path: PathBuf, canonical_dir: &Path) -> Result<PathBuf, String> {
+    let file = path
+        .file_name()
+        .and_then(|name| name.to_str())
+        .ok_or_else(|| "Koda 服务返回的配置路径无效".to_owned())?;
+    if !CONFIG_FILE_NAMES.contains(&file) {
+        return Err("Koda 服务返回了不支持的配置文件名".to_owned());
     }
-    let mut files = Vec::new();
-    for dir in dirs {
-        if dir.extension().is_some_and(|ext| ext == "json" || ext == "jsonc") {
-            files.push(dir);
-        } else {
-            for name in CONFIG_FILE_NAMES {
-                files.push(dir.join(name));
-            }
-        }
+    let parent = path
+        .parent()
+        .ok_or_else(|| "Koda 服务返回的配置路径没有父目录".to_owned())?;
+    if !same_path(parent, canonical_dir) {
+        return Err(format!(
+            "配置隔离失败：服务返回的配置路径不属于当前 Koda profile（{}）",
+            canonical_dir.display()
+        ));
     }
-    files.sort();
-    files.dedup();
-    files
+    Ok(path)
+}
+
+fn same_path(left: &Path, right: &Path) -> bool {
+    let left = fs::canonicalize(left).unwrap_or_else(|_| left.to_path_buf());
+    let right = fs::canonicalize(right).unwrap_or_else(|_| right.to_path_buf());
+    if cfg!(windows) {
+        left.to_string_lossy().eq_ignore_ascii_case(&right.to_string_lossy())
+    } else {
+        left == right
+    }
 }
 
 /// The desktop can reach the model catalog before the bundled CLI has opened

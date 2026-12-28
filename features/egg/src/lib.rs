@@ -1,14 +1,14 @@
 //! The new-session page's Easter egg, as Desktop's (`new-session/wordmark*`, `pin-board*`,
-//! `brick-breaker*`, `pin-sound.ts`): something lives in the top counter of the wordmark's final
-//! "e". Its eyes peek out when the pointer comes near; pulling it out pops every letter into a 3D
-//! board of 800 pins that lean toward the pointer and fly when knocked; dropping the lodger on the
-//! composer plays Brick Breaker with the pins as bricks; carrying it back into the "e" packs the
+//! `brick-breaker*`, `pin-sound.ts`): something lives inside the wordmark's final
+//! "a". Its eyes peek out when the pointer comes near; pulling it out pops every letter into a 3D
+//! board of pins that lean toward the pointer and fly when knocked; dropping the lodger on the
+//! composer plays Brick Breaker with the pins as bricks; carrying it back into the "a" packs the
 //! board away.
 //!
-//! Nothing of it runs, allocates or draws until the pointer comes near the "e": the page's
-//! wordmark is the plain one (`view::logo_at`), and `Egg::live` is `None`. While it moves, the
+//! Nothing runs until the pointer comes near the last letter (Koda's "a" on the draft page).
+//! The host draws the brand mark, and `Egg::live` is `None`. While it moves, the
 //! frames step here (`poll`) and draw in the compositor (`gpu.rs`) without rebuilding the view; at
-//! rest it asks for no frame, and once the lodger is back in the "e" with its eyes closed,
+//! rest it asks for no frame, and once the lodger is back in the "a" with its eyes closed,
 //! everything is let go.
 
 pub mod brick;
@@ -16,6 +16,7 @@ mod draw;
 mod ease;
 pub mod gpu;
 pub mod lodger;
+mod mark;
 pub mod pins;
 pub mod rng;
 pub mod sound;
@@ -27,7 +28,7 @@ use std::time::Duration;
 
 use rune::Tx;
 
-use lodger::{Ask, BlinkTimer, Lodger, Sender, Stage};
+use lodger::{Ask, BlinkTimer, Lodger, Sender};
 use pins::Pins;
 use pins::draw::{Colors, Quads, Scratch};
 use wordmark::{Event, State};
@@ -85,16 +86,6 @@ pub struct Geo {
     pub radius: f64,
     /// The page is dark: the pins and the lodger take its colours.
     pub dark: bool,
-}
-
-impl Geo {
-    /// The lodger's stage: the 78x14 whole-point pitch footprint, its origin rounded in the panel
-    /// (`fitStage`).
-    pub fn stage(&self) -> Stage {
-        let [x, y, w, h] = self.logo;
-        let pitch = (w / 78.0).round().max(3.0);
-        Stage { x: (x + (w - pitch * 78.0) / 2.0).round(), y: (y + (h - pitch * 14.0) / 2.0).round(), k: pitch / 3.0 }
-    }
 }
 
 /// Idle-or-running animation frame loop shared by the pin board and lodger (`wanted` + `last`).
@@ -185,7 +176,7 @@ pub struct Live {
 }
 
 /// The palette's Play Brick Breaker: the egg played as a pointer would, one step a frame. It
-/// pulls the lodger out of the `e` (`Pull`), waits for it to perch (`Perch`), then carries it
+/// pulls the lodger out of the `a` (`Pull`), waits for it to perch (`Perch`), then carries it
 /// onto the composer from where it perched (`Carry`) and lets go there.
 #[derive(Clone, Copy, Debug, Default, PartialEq)]
 enum Auto {
@@ -224,7 +215,7 @@ pub enum Flat {
 impl Live {
     fn new(now: f64, geo: Geo, still: bool) -> Live {
         mark("wake", now);
-        let mut lodger = Lodger::new(still, geo.stage());
+        let mut lodger = Lodger::new(still, geo.stage(State::Hidden));
         lodger.now = now;
         lodger.render();
         Live {
@@ -256,14 +247,14 @@ impl Live {
     }
 
     /// The pin board is mounted from the moment the lodger pops it out until the last pin slots
-    /// back into the "e" (`selectPinBoard`), and closes while the lodger packs it.
+    /// back into the "a" (`selectPinBoard`), and closes while the lodger packs it.
     fn sync(&mut self, now: f64) {
         match wordmark::pin_board(self.state) {
             Some(sel) => {
                 if self.board.is_none() {
                     let geo = self.geo.get();
                     let mut pins = Pins::new(if sel.sweep { pins::Entrance::Sweep } else { pins::Entrance::Chain }, now, self.lodger.still);
-                    pins.layout(geo.panel[2], geo.panel[3], geo.logo, geo.composer.map(|[x, y, w, _]| [x, x + w, y]));
+                    pins.layout(geo.panel[2], geo.panel[3], geo.board_rect(), geo.composer.map(|[x, y, w, _]| [x, x + w, y]));
                     if let Some(cue) = pins.mount_cue() {
                         self.cues.extend(sound::ask(cue, now));
                     }
@@ -342,14 +333,14 @@ pub fn poll(s: &mut dyn EggHost, now: f64, tx: &mut Tx) -> bool {
             b.wake(now);
         }
         live.applied = geo;
-        live.lodger.stage = geo.stage();
-        if let Some(b) = live.board.as_deref_mut() && b.pins.layout(geo.panel[2], geo.panel[3], geo.logo, geo.composer.map(|[x, y, w, _]| [x, x + w, y])) {
+        if let Some(b) = live.board.as_deref_mut() && b.pins.layout(geo.panel[2], geo.panel[3], geo.board_rect(), geo.composer.map(|[x, y, w, _]| [x, x + w, y])) {
             b.wake(now);
         }
         if let (Some(g), Some(c)) = (live.game.as_deref_mut(), geo.composer) {
-            g.layout(geo.panel[2], geo.panel[3], Some(geo.logo), brick::Box { x: c[0], y: c[1], w: c[2], h: c[3], r: geo.radius });
+            g.layout(geo.panel[2], geo.panel[3], Some(geo.board_rect()), brick::Box { x: c[0], y: c[1], w: c[2], h: c[3], r: geo.radius });
         }
     }
+    live.lodger.stage = geo.stage(live.state);
     if let BlinkTimer::Due(due) = live.lodger.blink_timer && now >= due {
         live.lodger.blink_due(now, live.state, &mut live.rng);
     }
@@ -387,10 +378,11 @@ pub fn poll(s: &mut dyn EggHost, now: f64, tx: &mut Tx) -> bool {
         live.shimmer = Shimmer::Off;
     }
     live.lodger.end_blink(now);
-    live.page.flat = match (flat, live.state == State::Hidden && live.shimmer == Shimmer::Off) {
-        (false, _) => Flat::None,
-        (true, true) => Flat::Page,
-        (true, false) => Flat::Egg,
+    // Hovering or tugging the last letter keeps the brand visible until the board opens.
+    live.page.flat = match live.state {
+        State::Hidden | State::Drag | State::Snap => Flat::Page,
+        _ if flat => Flat::Egg,
+        _ => Flat::None,
     };
     let mut focus = false;
     for a in live.asks.drain(..) {
@@ -470,8 +462,8 @@ fn trace(live: &Live, now: f64) {
         let (c, d) = (&live.lodger.c, &live.lodger.drawn);
         let [cx, cy] = d.critter.apply(0.0, 0.0);
         let mut line = format!(
-            "{{\"t\":{now:.6},\"state\":\"{:?}\",\"x\":{cx},\"y\":{cy},\"cx\":{},\"cy\":{},\"body\":{},\"eyes\":{},\"pin\":{},\"neck\":{},\"notch\":{},\"letter0\":{},\"letter7\":{},\"flat\":\"{:?}\"",
-            live.state, c.x, c.y, d.body, d.eyes, d.pin, d.neck, d.notch, d.letters[0].0, d.letters[7].0, live.page.flat
+            "{{\"t\":{now:.6},\"state\":\"{:?}\",\"x\":{cx},\"y\":{cy},\"cx\":{},\"cy\":{},\"body\":{},\"eyes\":{},\"pin\":{},\"neck\":{},\"notch\":{},\"letter0\":{},\"letter4\":{},\"flat\":\"{:?}\"",
+            live.state, c.x, c.y, d.body, d.eyes, d.pin, d.neck, d.notch, d.letters[0].0, d.letters[mark::LAST].0, live.page.flat
         );
         let [poll_us, prepare_us] = COST.with(Cell::get);
         let (heap, footprint) = memory_stats();
@@ -533,7 +525,7 @@ fn start_game(live: &mut Live, now: f64, tx: &mut Tx) {
     let [cx, cy] = geo.wrap.map_or([c[0] + c[2] / 2.0, c[1] + c[3] / 2.0], |w| [w[0] + w[2] / 2.0, w[1] + w[3] / 2.0]);
     let s = 1.0 - 0.015 * p;
     let composer = brick::Box { x: cx + (c[0] - cx) * s, y: cy + (c[1] - cy) * s + 3.0 * p, w: c[2] * s, h: c[3] * s, r: geo.radius };
-    let game = brick::Game::new(now, geo.panel[2], geo.panel[3], Some(geo.logo), composer, live.lodger.ball_at());
+    let game = brick::Game::new(now, geo.panel[2], geo.panel[3], Some(geo.board_rect()), composer, live.lodger.ball_at());
     live.game = Some(Box::new(game));
     if let Some(b) = live.board.as_deref_mut() {
         b.pins.play(now, &mut live.rng);
@@ -546,14 +538,14 @@ fn start_game(live: &mut Live, now: f64, tx: &mut Tx) {
 
 // Input, from the page's elements (`view.rs`). Points are the panel's.
 
-/// The pointer moved over the "e"'s reach or the grip, the egg not necessarily out yet: it wakes
+/// The pointer moved over the "a"'s reach or the grip, the egg not necessarily out yet: it wakes
 /// once the eyes would show.
 pub fn pointer_move_at(s: &mut dyn EggHost, geo: Geo, x: f64, y: f64, tx: &mut Tx) {
     if s.egg().live.is_none() {
         if !gpu::on_gpu() {
             return;
         }
-        let stage = geo.stage();
+        let stage = geo.stage(State::Hidden);
         let (ux, uy) = ((x - stage.x) / stage.k, (y - stage.y) / stage.k);
         if (ux - lodger::HOLE[0]).hypot(uy - lodger::HOLE[1]) >= 24.0 {
             return;
@@ -705,7 +697,7 @@ pub fn blur(s: &mut dyn EggHost) {
 // The keyboard's way in. Desktop has none: the egg is the pointer's alone. Here the palette
 // plays it the way a hand would, and the game then takes the keys as Desktop's does.
 
-/// The draft page shows, the lodger is in the "e" or perched with no game yet, and the egg has
+/// The draft page shows, the lodger is in the "a" or perched with no game yet, and the egg has
 /// been found in this run: an Easter egg the palette lists isn't hidden. Under Reduce Motion there's
 /// no game to play (`wordmark-machine.ts:209`).
 pub fn can_play_command(s: &dyn EggHost) -> bool {
@@ -735,7 +727,7 @@ pub fn run_play_command(s: &mut dyn EggHost, tx: &mut Tx) {
     tx.wake_after(Duration::ZERO);
 }
 
-/// Enter or Space on the "e" (or the perched lodger): the palette's play.
+/// Enter or Space on the "a" (or the perched lodger): the palette's play.
 pub fn grip_key(s: &mut dyn EggHost, ev: &rune::KeyEvent, tx: &mut Tx) -> bool {
     let press = matches!(&ev.key, rune::Key::Enter) || matches!(&ev.key, rune::Key::Text(t) if t == " ");
     if !press {

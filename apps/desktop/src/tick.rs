@@ -169,6 +169,17 @@ impl App {
 pub(crate) fn poll(s: &mut App, now: f64, tx: &mut Tx) -> bool {
     #[cfg(feature = "frame-profile")]
     let _profile = crate::tab_profile::scope("poll");
+    #[cfg(all(debug_assertions, not(target_arch = "wasm32")))]
+    if *TRACE_POLL {
+        return trace_poll(s, now, tx);
+    }
+    let scheduler = begin_poll(s, now);
+    let changed = scheduler.run_all(s, now, tx);
+    end_poll(s, tx, changed);
+    changed
+}
+
+fn begin_poll(s: &mut App, now: f64) -> opencode_kernel::LifecycleScheduler<App> {
     session_view::scroller::set_device_scale(windows::view_scale(s));
     *s.clock = now;
     s.sync_history();
@@ -189,10 +200,41 @@ pub(crate) fn poll(s: &mut App, now: f64, tx: &mut Tx) -> bool {
     }
     let scheduler = s.kernel.scheduler.clone();
     crate::panels::state::flight::begin_poll(s);
-    let changed = scheduler.run_all(s, now, tx);
+    scheduler
+}
+
+fn end_poll(s: &mut App, tx: &mut Tx, changed: bool) {
     crate::shell::memory_reclaim::poll(s, tx, changed);
     s.finish_tail_change(tx);
     crate::panels::state::flight::end_poll(s, tx);
+}
+
+#[cfg(all(debug_assertions, not(target_arch = "wasm32")))]
+static TRACE_POLL: std::sync::LazyLock<bool> = std::sync::LazyLock::new(|| std::env::var_os("OPENCODE_RUNE_TRACE_POLL").is_some_and(|v| v == "1"));
+
+/// Keep formatting and stderr outside the measured interval. Only static system names
+/// and durations are logged; the frame clock distinguishes startup from later stalls.
+#[cfg(all(debug_assertions, not(target_arch = "wasm32")))]
+fn trace_poll(s: &mut App, now: f64, tx: &mut Tx) -> bool {
+    use rune::time::Instant;
+    use std::fmt::Write;
+
+    let start = Instant::now();
+    let scheduler = begin_poll(s, now);
+    let begin = start.elapsed();
+    let mut samples = Vec::with_capacity(scheduler.system_count());
+    let changed = scheduler.run_all_timed(s, now, tx, |name, elapsed| samples.push((name, elapsed)));
+    let tail = Instant::now();
+    end_poll(s, tx, changed);
+    let end = tail.elapsed();
+    let total = start.elapsed();
+    let mut line = format!("poll-us at={now:.6} total={} begin={} end={}", total.as_micros(), begin.as_micros(), end.as_micros());
+    for (name, elapsed) in samples {
+        if elapsed.as_micros() > 0 {
+            let _ = write!(line, " {name}={}", elapsed.as_micros());
+        }
+    }
+    eprintln!("{line}");
     changed
 }
 

@@ -18,6 +18,9 @@ pub fn view<H: 'static>(p: &Pal, status: &EngineStatus) -> El {
         EngineStatus::Idle | EngineStatus::Starting => {
             body = body.child(text(opencode_i18n::t!("rune.office.engine.starting").to_owned()).font(TITLE).color(p.text));
         }
+        EngineStatus::Downloading { .. } if super::engine::source::bundled() => {
+            body = body.child(text(opencode_i18n::t!("plugin.updater.action.installing").to_owned()).font(TITLE).color(p.text));
+        }
         EngineStatus::Downloading { downloaded_bytes, total_bytes } => {
             let label = match total_bytes {
                 Some(total) if *total > 0 => {
@@ -43,6 +46,9 @@ pub fn view<H: 'static>(p: &Pal, status: &EngineStatus) -> El {
                 .child(text(label).font(TITLE).color(p.text))
                 .child(bar)
                 .child(text(opencode_i18n::t!("rune.office.engine.downloadedOnce").to_owned()).font(SUBTITLE).color(p.muted));
+        }
+        EngineStatus::Verifying if super::engine::source::bundled() => {
+            body = body.child(text(opencode_i18n::t!("rune.office.engine.verifying").to_owned()).font(TITLE).color(p.text));
         }
         EngineStatus::Verifying => {
             body = body

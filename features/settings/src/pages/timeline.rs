@@ -14,6 +14,7 @@ use rune::{Color, Drag, El, Key, KeyEvent, Phase, Span, TextStyle, Tx, col, el, 
 use rune_theme_opencode::icons as ic;
 
 use super::choice;
+mod alerts;
 use crate::host::SettingsHost;
 use crate::{
     BackgroundActivity, Choice as _, FileLinks, TimelineWidth, change_settings, list, neutral_lift,
@@ -28,10 +29,19 @@ const STOPS: usize = PRESETS.len();
 /// What the section keeps while Settings is open.
 #[derive(Default)]
 pub struct State {
+    alerts: alerts::Editor,
     /// Advanced, once opened or shut; until then open only for a custom mix.
     advanced: Advanced,
     /// Where each hidden category went back to when shown again (`visiblePlacements`).
     pub shown: [Option<Placement>; 7],
+}
+
+impl State {
+    pub(super) fn blur(&mut self) {
+        if let alerts::Editor::Editing{fields,..}=&mut self.alerts {
+            for field in fields {field.focused=false;}
+        }
+    }
 }
 
 #[derive(Default)]
@@ -284,6 +294,7 @@ pub fn section<H: SettingsHost + PopupHost + 'static>(s: &H, p: &Pal) -> El {
             ),
         ));
     }
+    rows.push(("settings-input-alerts", alerts::view(s, p)));
     let rows = super::rows(s, p, 20.0, rows);
     super::section(
         p,

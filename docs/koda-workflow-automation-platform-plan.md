@@ -197,7 +197,7 @@ Koda 工作流平台由以下部分组成。
   ├─ postgres
   ├─ redis 或其他队列
   ├─ object-storage
-  └─ koda-worker-* 
+  └─ koda-worker-*
 ```
 
 每个用户或租户的 Koda 实例运行在独立容器中，平台可以限制 CPU、内存、磁盘和网络。

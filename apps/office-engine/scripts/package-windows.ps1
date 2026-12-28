@@ -47,7 +47,15 @@ if (-not $ArchiveOnly) {
     $env:RUSTFLAGS = '-C target-feature=+crt-static -C link-arg=/NODEFAULTLIB:libucrt.lib -C link-arg=/DEFAULTLIB:ucrt.lib'
     $env:OPENCODE_OFFICE_ENGINE_VERSION = $Version
     try {
-      if ($Cargo -like '*.ps1') { & pwsh -NoProfile $Cargo @cargoArgs } else { & $Cargo @cargoArgs }
+      if ($Cargo -like '*.ps1' -and (Test-Path -LiteralPath $Cargo)) {
+        & pwsh -NoProfile $Cargo @cargoArgs
+      } elseif (Test-Path -LiteralPath $Cargo -PathType Leaf) {
+        & $Cargo @cargoArgs
+      } else {
+        # Accept the desktop packager's Cargo command prefix (e.g. cargo +1.99.1).
+        $parts = $Cargo -split ' '
+        & $parts[0] @($parts | Select-Object -Skip 1) @cargoArgs
+      }
     } finally {
       $env:RUSTFLAGS = $oldFlags
       $env:OPENCODE_OFFICE_ENGINE_VERSION = $oldVer
@@ -86,5 +94,6 @@ if (Test-Path -LiteralPath $indexPath) {
   }
 }
 $targets["windows-$Arch"] = @{ url = $name; size = $size; sha256 = $sha }
-@{ release = @{ version = $ReleaseVersion; targets = $targets } } | ConvertTo-Json -Depth 6 | Set-Content -Encoding utf8NoBOM -LiteralPath $indexPath
+$json = @{ release = @{ version = $ReleaseVersion; targets = $targets } } | ConvertTo-Json -Depth 6
+[IO.File]::WriteAllText($ExecutionContext.SessionState.Path.GetUnresolvedProviderPathFromPSPath($indexPath), $json)
 Write-Host "Packaged $name ($size bytes, sha256 $sha)"

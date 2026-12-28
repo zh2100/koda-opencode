@@ -104,7 +104,11 @@ pub struct Tokens {
     pub cache_read: u64,
     pub cache_write: u64,
     pub reasoning: u64,
+    /// Malformed input counters must not be interpreted as a smaller request.
+    pub invalid_input: bool,
 }
+
+pub mod input_alerts;
 
 impl Tokens {
     pub(super) fn parse(v: &Value) -> Tokens {
@@ -115,11 +119,20 @@ impl Tokens {
             cache_read: n(&v["cache"]["read"]),
             cache_write: n(&v["cache"]["write"]),
             reasoning: n(&v["reasoning"]),
+            invalid_input: [&v["input"], &v["cache"]["read"], &v["cache"]["write"]]
+                .iter()
+                .any(|n| n.as_u64().is_none()),
         }
+    }
+    /// Single-request prompt, excluding generated tokens. Legacy all-zero rows are placeholders.
+    pub fn request_input(&self) -> Option<u64> {
+        let input = self.input.checked_add(self.cache_read)?.checked_add(self.cache_write)?;
+        (!self.invalid_input && (input != 0 || self.output != 0 || self.reasoning != 0)).then_some(input)
     }
     /// Tokens in the context window for this step (`packages/schema/src/token-usage.ts:16-18`).
     pub fn context(&self) -> u64 {
-        self.input + self.cache_read + self.cache_write + self.output + self.reasoning
+        self.input.saturating_add(self.cache_read).saturating_add(self.cache_write)
+            .saturating_add(self.output).saturating_add(self.reasoning)
     }
 
 

@@ -37,6 +37,7 @@ struct RowMark {
 pub struct Marks {
     view: Live<[f32; 4]>,
     stack: Live<[f32; 4]>,
+    geometry_generation: Rc<Cell<u64>>,
     header_h: Cell<f32>,
     at_top: Cell<bool>,
     /// Each row's drawn rect, and when it was last built or shown (`touched`), so the rows a
@@ -55,6 +56,7 @@ impl Recall {
                 Rc::new(Marks {
                     view: Live::new([0.0; 4]),
                     stack: Live::new([0.0; 4]),
+                    geometry_generation: Rc::new(Cell::new(0)),
                     header_h: Cell::new(0.0),
                     at_top: Cell::new(false),
                     rows: RefCell::default(),
@@ -107,13 +109,50 @@ impl Recall {
 }
 
 impl Marks {
+    pub(crate) fn drawn_offset(&self, key: &str) -> Option<f32> {
+        let [_, top, _, height] = self.view.get();
+        let rows = self.rows.borrow();
+        let [_, y, _, h] = rows.get(key)?.drawn.get();
+        (self.visible.borrow().iter().any(|k| k == key)
+            && h > 0.0
+            && y < top + height
+            && y + h > top + self.header_h.get())
+            .then_some(y - top)
+    }
+
+    pub(crate) fn reading_row(&self) -> Option<String> {
+        let [_, top, _, height] = self.view.get();
+        let at = top + 100_f32.min(height * 0.5);
+        let rows = self.rows.borrow();
+        self.visible.borrow().iter().find_map(|key| {
+            let [_, y, _, h] = rows.get(key)?.drawn.get();
+            (h > 0.0 && y + h > at && y < top + height).then(|| key.clone())
+        })
+    }
+    fn bump_geometry(&self) {
+        self.geometry_generation
+            .set(self.geometry_generation.get().wrapping_add(1));
+    }
+
+    pub fn geometry_generation(&self) -> u64 {
+        self.geometry_generation.get()
+    }
+
     pub fn view(&self, el: El) -> El {
-        el.drawn_rect_into(&self.view)
+        let geometry_generation = self.geometry_generation.clone();
+        el.drawn_rect_into(&self.view).on_layout_any(move |_, tx| {
+            geometry_generation.set(geometry_generation.get().wrapping_add(1));
+            tx.live_only();
+        })
     }
 
     /// Records the timeline growth stack's presented rect on each drawn frame.
     pub fn stack(&self, el: El) -> El {
-        el.drawn_rect_into(&self.stack)
+        let geometry_generation = self.geometry_generation.clone();
+        el.drawn_rect_into(&self.stack).on_layout_any(move |_, tx| {
+            geometry_generation.set(geometry_generation.get().wrapping_add(1));
+            tx.live_only();
+        })
     }
 
     /// Records the sticky session header height (`HEADER_H` or `0.0` in narrow mode) above `stack`.
@@ -196,8 +235,10 @@ impl Marks {
             return el;
         }
         let target = mark.target.clone();
+        let geometry_generation = self.geometry_generation.clone();
         el.on_layout_any(move |rect, tx| {
             target.set(rect);
+            geometry_generation.set(geometry_generation.get().wrapping_add(1));
             tx.live_only();
         })
     }
@@ -213,14 +254,43 @@ impl Marks {
         self.visible.borrow().clone()
     }
 
+    /// The first row whose last presented rectangle intersects the timeline viewport. This is
+    /// deliberately based on drawn geometry, rather than the virtual list's mounted range, so an
+    /// overscan row cannot make a navigation rail claim the wrong turn.
+    pub fn first_intersecting_row(&self) -> Option<String> {
+        let [_, top, _, height] = self.view.get();
+        if height <= 0.0 {
+            return None;
+        }
+        let bottom = top + height;
+        let rows = self.rows.borrow();
+        self.visible.borrow().iter().find_map(|key| {
+            let mark = rows.get(key)?;
+            let [_, y, _, h] = mark.drawn.get();
+            (h > 0.0 && y < bottom && y + h > top).then(|| key.clone())
+        })
+    }
+
+    /// The current row/geometry pair. The generation changes when the viewport, visible range or
+    /// a mounted row receives new layout geometry, so consumers can retain the last stable answer
+    /// while virtualized rows are between frames.
+    pub fn first_intersecting_snapshot(&self) -> Option<ViewportSnapshot> {
+        self.first_intersecting_row()
+            .map(|row_key| ViewportSnapshot {
+                row_key,
+                geometry_generation: self.geometry_generation(),
+            })
+    }
+
     /// The rows the frame shows, `keys`, in order. The same rows as last time copy nothing.
-    pub fn shown<'a>(&self, keys: impl Iterator<Item = &'a str> + Clone) {
+    pub fn shown<'a>(&self, keys: impl Iterator<Item = &'a str> + Clone) -> bool {
         let mut visible = self.visible.borrow_mut();
         if visible.iter().map(String::as_str).eq(keys.clone()) {
-            return;
+            return false;
         }
         visible.clear();
         visible.extend(keys.map(str::to_owned));
+        self.bump_geometry();
         let at = self.touch();
         let mut rows = self.rows.borrow_mut();
         for key in visible.iter() {
@@ -237,5 +307,12 @@ impl Marks {
             let oldest_kept = *oldest_kept;
             rows.retain(|_, mark| mark.touched >= oldest_kept);
         }
+        true
     }
+}
+
+#[derive(Clone, Debug, PartialEq)]
+pub struct ViewportSnapshot {
+    pub row_key: String,
+    pub geometry_generation: u64,
 }

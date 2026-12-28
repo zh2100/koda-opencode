@@ -29,7 +29,7 @@ use std::collections::BTreeMap;
 use rune::{Color, Key, KeyEvent, Tx};
 use serde_json::{Value, json};
 pub use host::{
-    AboutInfo, CommandItem, HttpServer, PluginPageMeta, PluginSearchItem, PluginServerInfo,
+    CommandItem, HttpServer, PluginPageMeta, PluginSearchItem, PluginServerInfo,
     ProviderRow, ServerEntry, ServerKind, SettingsConfig, SettingsHost, build_channel,
     build_version, configure,
 };
@@ -175,6 +175,7 @@ pub struct Settings {
     pub timeline_width: TimelineWidth,
     pub background_activity: BackgroundActivity,
     pub turn_diffs: bool,
+    pub input_alerts: opencode_kit::model::input_alerts::Preferences,
     pub wrap_code_blocks: bool,
     /// Preferences › Timeline › Scroll to bottom on submit (Rune's own `scrollToBottomOnSubmit`).
     pub scroll_to_bottom_on_submit: bool,
@@ -243,6 +244,7 @@ impl Default for Settings {
             timeline_width: TimelineWidth::default(),
             background_activity: BackgroundActivity::default(),
             turn_diffs: false,
+            input_alerts: Default::default(),
             wrap_code_blocks: false,
             scroll_to_bottom_on_submit: true,
             file_links: FileLinks::default(),
@@ -274,6 +276,7 @@ impl Settings {
             if let Some(on) = self.smooth_timeline {
                 m.insert("smoothTimelineV2".into(), json!(on));
             }
+            m.insert("inputAlerts".into(), json!(self.input_alerts));
             if let Some(on) = self.readability {
                 m.insert("readability".into(), json!(on));
             }
@@ -486,6 +489,7 @@ impl Settings {
             timeline_width: TimelineWidth::parse(v["timelineWidth"].as_str()),
             background_activity: BackgroundActivity::parse(v["backgroundActivity"].as_str()),
             turn_diffs: v["showTurnDiffs"].as_bool().unwrap_or(false),
+            input_alerts: serde_json::from_value(v["inputAlerts"].clone()).unwrap_or_default(),
             wrap_code_blocks: v["wrapCodeBlocks"].as_bool().unwrap_or(false),
             scroll_to_bottom_on_submit: v["scrollToBottomOnSubmit"]
                 .as_bool()
@@ -744,15 +748,14 @@ pub fn toggle_settings(host: &mut dyn SettingsHost, tx: &mut Tx) {
     }
 }
 /// Runs every Settings per-frame poll in one call (search reveal, server retry, worktree delete,
-/// project blur-save, About wordmark scramble, and Projects inline rename blur).
-pub fn poll(host: &mut dyn SettingsHost, now: f64, tx: &mut Tx) -> bool {
+/// project blur-save, and Projects inline rename blur).
+pub fn poll(host: &mut dyn SettingsHost, _now: f64, tx: &mut Tx) -> bool {
     let mut changed = false;
     changed |= search::poll(host, tx);
     changed |= pages::models::poll(host, tx);
     pages::servers::unavailable::poll(host, tx);
     changed |= pages::worktrees::poll(host, tx);
     changed |= pages::project::poll(host, tx);
-    changed |= pages::about::poll(host, now, tx);
     changed |= pages::projects::poll(host);
     changed
 }

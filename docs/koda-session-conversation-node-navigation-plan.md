@@ -1,16 +1,48 @@
 # Koda 会话节点导航实施规划
 
+> 2026-12-28 更新：[会话圆点导航与长上下文提醒](koda-session-navigation-input-alerts.md) 记录了后续两阶段实现。以下各节保留原规划与当时的验收状态。
+
 ## 1. 文档状态
 
 - **记录日期：** 2026-12-27
-- **状态：** 规划已记录，尚未实施
+- **状态：** 基础节点轨道、桌面端接线、生命周期隔离、历史等待、单实例节点预览和基础 fixture 验收已完成；二维动画、真实高度地图、真实服务恢复和完整复刻验收待进行
 - **复核日期：** 2026-12-27
 - **本轮复核：** 规划细节、接口边界和实施阶段重新检查
 - **适用范围：** Koda 桌面端及共享 `session-view` 会话时间线
 - **参考体验：** ChatGPT 桌面端会话左侧的纵向节点导航、悬停预览和轻量过渡动画
-- **当前批次：** 只记录方案，不修改功能代码
+- **当前批次：** 共享 `session-view` 已接入摘要、等距轨道、基础跳转、当前节点判定、宿主 service generation 隔离、历史等待请求钩子和单实例节点预览；桌面会话页已接入导航 overlay，并完成宽窗口、窄窗口、浅色主题、重连 fixture 渲染及节点点击跳转验证；真实高度地图、二维动画、触摸/键盘完整路径和真实服务验收保留为后续阶段
 
 本文件记录在会话正文旁增加轻量节点导航的产品和技术方案。功能目标是帮助用户在长会话中理解内容结构、预览历史回合并快速跳转，同时保留 Koda 当前的虚拟化、滚动恢复、历史分页和会话渲染机制。
+
+### 1.1 本轮文档检查记录
+
+- **检查日期：** 2026-12-27
+- **检查范围：** 文档状态、当前实现基线、产品范围、显式状态机、阶段依赖、验收清单和风险处理
+- **检查结论：** 规划主线一致，基础交付与完整复刻的边界清楚；基础状态机、桌面接线、历史请求和 fixture 交互验收已经完成
+- **已记录的缺口：** 预览卡片的真实窗口手工验收、离开缓冲和二维联动动画、触摸响应式策略、`TranscriptMap`、真实服务重连的完整手工验收和发布验收仍未完成；窄窗口隐藏已接入并通过 fixture 元素树验收
+- **已修正的文档问题：** 将当前批次改为摘要、等距轨道、基础跳转和当前节点判定；将不存在的 `RailState::Hidden` 提交边界改为独立的 `RailVisibility::Hidden`
+- **验收说明：** 第 13 节复选项表示运行验收结果，基础代码已存在不等于对应运行验收已经通过
+- **本轮补充注意：** 状态机定义、几何刷新触发、宿主作用域和验收证据需要统一，详见第 1.2 节；历史等待已连接桌面端向上分页入口，并按历史状态 generation 去重
+
+### 1.3 本轮运行验收记录
+
+- **格式和差异检查：** `rustfmt --edition 2024 --check`（任务相关导航文件）和 `git diff --check` 通过。
+- **构建检查：** `cargo check -p session-view -p opencode-desktop`、`cargo build -p opencode-desktop` 和 `cargo check -p session-view --examples` 通过。输出仍包含仓库既有的 `rustls::ClientConfig::builder` 弃用警告及 Windows 增量缓存硬链接提示。
+- **fixture 场景：** 使用最新 `target/debug/opencode-desktop.exe` 验证 `1280x900` 宽窗口、`720x900` 窄窗口、`1280x900` 浅色主题和 `reconnecting` 场景。宽窗口、浅色主题和重连场景各渲染 1 个 `timeline-node-navigation` 轨道及 2 个 conversation-node 按钮；窄窗口按 `RailVisibility::Hidden` 渲染 0 个轨道和 0 个节点按钮。
+- **点击跳转证据：** 第二节点点击前后，`scroll viewport` 保持 `8.0,45.0,1264.0,747.0`，轨道保持 `12.0,49.0,28.0,739.0`；timeline 从 `8.0,-352.0,1264.0,1144.0` 变为 `8.0,-943.0,1264.0,1869.0`。
+- **guardrails：** 已执行仓库 guardrails，结果为 8/11 通过。剩余失败来自既有的超长文件、`workspace/lifecycle/image_*` 文件夹形状和 settings cursor allow-list 规则；没有报告本轮导航文件或 `session/pages/mod.rs` 的新增超限问题。
+- **尚未完成：** 以上结果属于 fixture 和源码级验收，不替代真实服务重连、profile 切换、历史服务拒绝/重试、100%/125%/150% DPI、触摸、预览和发布环境验收。
+- **窄窗口策略：** `RailVisibility::Hidden { reason: NarrowWindow }` 在窄窗口移除轨道及其按钮、焦点和命中区域；宽窗口、浅色主题和重连场景继续显示轨道。
+- **预览策略：** `NavigationStore` 维护单一 `PreviewState`；指针进入后等待 350ms，键盘聚焦立即打开，同一轨道切换节点时替换当前卡片；从节点移向卡片时保留 80ms 离开缓冲，卡片自身进入会继续保持预览；预览内容只读取当前节点摘要和轻量状态，Escape、失去 hover/focus/card、节点失效和 scope 切换都会清理旧卡片。卡片使用共享 `popover::place(...)`，由锚点自动避让窗口边缘。
+
+### 1.2 本轮补充注意事项
+
+1. **不要保留同一职责的多套状态定义。** 文档中曾分别出现 `RailState`/`RailVisibility`、两种 `PreviewState`、两种 `NavigationState` 和两种 `LayoutSnapshotState`。实施时以第 8 节的统一契约和第 16 节的细化状态为准；代码中每个职责只能有一个权威状态类型，旧名称应在实现接入时删除或明确标记为兼容别名。
+2. **“当前节点刷新”不能只依赖 `on_visible_rows(...)`。** 可见索引范围可能保持不变，而行矩形、viewport offset 或窗口尺寸已经变化。当前节点应由 geometry/layout 事件或等价的 `Marks` 快照 generation 驱动；没有新几何时保持上一稳定值。
+3. **`window_scope_id` 暂时不是强制的宿主 trait 能力。** 首批实现先使用已有 `transcript_source_id + session_id` 隔离；只有确认同一 source/session 会在多个独立窗口同时显示且状态会互相污染时，才增加最小宿主能力。不能为了规划中的多窗口场景提前扩大 `TimelineHost`。
+4. **等待状态必须有可观察的进入和退出条件。** `WaitingForProjection` 只在 projection generation 尚未包含目标回合时使用；`WaitingForHistory` 需要已有历史边界和加载动作作为依据；两者都必须由 projection/history generation 变化触发重试，并在会话关闭、目标删除或读取失败时转为 `Unavailable`。
+5. **异步事件必须携带 generation 或 scope。** 历史加载、流式更新、异步测量和动画 tick 到达时，应丢弃属于旧 session、旧 projection 或旧布局 generation 的事件，避免旧结果覆盖新状态。
+6. **验收结论需要证据。** 仅写“通过”不足以证明正文没有换行变化或滚动没有跳动。阶段验收应记录构建命令、窗口尺寸/DPI/主题、场景数据、截图或运行日志、正文宽度与 anchor 结果，以及未通过项的回退决定。
 
 ## 2. 目标与边界
 
@@ -28,7 +60,7 @@
 
 ### 2.2 第一版范围
 
-第一版固定采用“每个用户回合一个节点”的模型。
+第一版固定采用“每个用户回合一个节点”的模型。以下内容是第一版目标范围；当前已完成项和未完成项以第 1.1 节及第 16 节为准。
 
 包含以下能力：
 
@@ -461,10 +493,10 @@ ConversationNode
 
 ```text
 TargetState
-├── Ready { row }
-├── WaitingForProjection
-├── WaitingForHistory
-└── Unavailable { reason }
+├── Ready { row_key, projection_generation }
+├── WaitingForProjection { message_id }
+├── WaitingForHistory { message_id }
+└── Unavailable { message_id, reason }
 ```
 
 `ordinal_scope` 使用 `LoadedRange` 或 `CompleteTranscript` 表达序号范围。历史边界未知时，预览和无障碍文案不得使用“共 N 个回合”这类完整总数表述。
@@ -573,7 +605,7 @@ NodeMark
 LayoutSnapshotState
 ├── Unavailable { reason }
 ├── Estimating { projection_generation, nodes }
-├── Partial { projection_generation, measured_rows, nodes }
+├── Partial { projection_generation, measured_rows, estimated_rows, nodes }
 ├── Ready { projection_generation, nodes }
 └── Invalidated { previous_generation, reason }
 ```
@@ -635,14 +667,15 @@ SnapshotInvalidated
 
 ## 8. 显式交互状态机
 
-节点导航的交互需要保持显式状态。建议分为两个独立状态机。
+节点导航的交互需要保持显式状态。显示、预览和跳转是三个相互关联但职责不同的状态机；节点活动/选中标记、布局快照和绘制动画属于它们读取的状态数据，不能再用额外布尔值拼接隐含阶段。
 
 ### 8.1 轨道显示状态
 
 ```text
-RailState
+RailVisibility
 ├── Hidden { reason }
-└── Visible { nodes, current, selected, layout }
+├── Collapsed { reason }
+└── Visible { nodes, current, selected, layout, density }
 ```
 
 `layout` 使用显式枚举：
@@ -653,7 +686,7 @@ RailLayout
 └── TranscriptMap { snapshot_generation, completeness }
 ```
 
-`Hidden` 的 `reason` 至少区分 `NoTranscript`、`TooShort`、`TooNarrow`、`TouchLayout` 和 `Loading`。节点列表已加载但正文布局快照不可用时，轨道仍可以处于 `Visible { layout: EqualSpacing }`，不能把“布局不可用”误当成“节点不可用”。
+`Hidden` 表示轨道完全不参与命中和 Tab 顺序；`Collapsed` 表示保留最小可见入口但关闭预览或降低密度。两者的 `reason` 至少区分 `NoTranscript`、`TooShort`、`TooNarrow`、`TouchLayout` 和 `Loading`。节点列表已加载但正文布局快照不可用时，轨道仍可以处于 `Visible { layout: EqualSpacing }`，不能把“布局不可用”误当成“节点不可用”。
 
 事件包括：
 
@@ -674,10 +707,10 @@ VisibilityChanged
 ```text
 PreviewState
 ├── Closed
-├── Hovering { key }
-├── KeyboardFocused { key }
-├── Open { key, anchor }
-└── Leaving { key }
+├── Arming { key, source, anchor, deadline }
+├── Open { key, anchor, source }
+├── Closing { key, deadline }
+└── Suppressed { reason }
 ```
 
 事件包括：
@@ -685,16 +718,19 @@ PreviewState
 ```text
 PointerEnter(key)
 PointerLeave(key)
-Focus(key)
+FocusIn(key)
+FocusOut(key)
 Activate(key)
 Escape
+Tick(now)
 AnchorChanged
+SessionChanged
 ReducedMotion
 ```
 
 预览状态只持有当前节点 key 和锚点信息，不复制完整摘要内容。预览卡片根据当前节点列表读取摘要。
 
-`Hovering` 和 `KeyboardFocused` 表示预览触发源已经确认，是否立即显示卡片由统一的预览延迟和 reduced-motion 规则决定；`Open` 表示卡片已经显示并持有锚点。`PointerLeave`、焦点离开、`Escape` 和节点列表失效都必须产生明确的关闭或离开效果，不能让旧节点的预览卡片继续悬空。
+`Arming` 表示预览触发源已经确认但仍在等待统一延迟；`Open` 表示卡片已经显示并持有锚点；`Closing` 表示离开缓冲尚未结束。`source` 区分指针和键盘焦点，触摸设备直接走激活动作，不依赖 hover。`PointerLeave`、焦点离开、`Escape`、节点列表失效和会话切换都必须产生明确的关闭或离开效果，不能让旧节点的预览卡片继续悬空。
 
 ### 8.3 节点导航动作状态
 
@@ -703,12 +739,15 @@ ReducedMotion
 ```text
 NavigationState
 ├── Idle
-├── Requested { key, target_row }
-├── WaitingForTarget { key, target_row }
-└── Settled { key, target_row }
+├── Requested { node_id, target }
+├── WaitingForProjection { node_id, target }
+├── WaitingForHistory { node_id, target }
+├── Scrolling { node_id, target, generation }
+├── Settled { node_id, target }
+└── Unavailable { node_id, reason }
 ```
 
-`Requested` 由节点控件产生，宿主检查 `has_row(...)` 后调用现有 `Tx::scroll_key_to(...)`；目标尚未投影时进入 `WaitingForTarget`，投影完成后重试；滚动动作完成并收到新的行几何后进入 `Settled`。目标失效、历史读取失败或会话关闭都必须回到 `Idle` 并保留可解释状态。
+`Requested` 由节点控件产生，宿主检查 `TargetState` 后决定直接滚动、等待 projection、等待历史或进入 `Unavailable`。滚动动作完成并收到目标行的新几何后进入 `Settled`。projection/history generation 变化时只重试仍属于当前 scope 的请求；目标失效、历史读取失败或会话关闭进入 `Unavailable` 或 `Idle`，并保留可解释原因。
 
 ## 9. 建议的实施阶段
 
@@ -982,7 +1021,7 @@ NavigationState
 
 1. 接入鼠标点击、Enter、Space、方向键和 Escape；
 2. 所有输入路径调用同一节点激活动作；
-3. 实现 `Requested`、`WaitingForTarget` 和 `Settled` 转换；
+3. 实现 `Requested`、`WaitingForProjection`、`WaitingForHistory` 和 `Settled` 转换；
 4. 调用现有 `Tx::scroll_key_to(...)`，禁止直接写新的像素滚动；
 5. 点击后更新 `Selected`，滚动后更新 `Current`；
 6. 处理目标 row 消失、历史分页、会话切换和恢复滚动；
@@ -1080,7 +1119,7 @@ NavigationState
 4. 流式 token 只更新受影响回合的动态状态；
 5. 新节点到达时遵守 `Ends::at_end(...)`，不强制把阅读位置拉到底部；
 6. 会话关闭、重开、服务重连和读取失败时保留或清理节点状态；
-7. 目标 row 在历史页到达后自动从 `WaitingForTarget` 重试。
+7. 目标 row 在历史页到达后自动从 `WaitingForHistory` 重试；仍在投影生成中的目标从 `WaitingForProjection` 重试。
 
 **交付物：**
 
@@ -1192,10 +1231,98 @@ NavigationState
 建议每个阶段保持可回滚：
 
 - 阶段 1、2 只增加摘要和桥接，不改变用户可见布局；
-- 阶段 3、4 可通过 `RailState::Hidden` 关闭轨道而保留底层数据；
+- 阶段 3、4 可通过 `RailVisibility::Hidden` 关闭轨道而保留底层数据；
 - 阶段 5、6 可在不影响点击跳转的情况下关闭预览和动画；
 - 阶段 8 可在快照异常时回退 `EqualSpacing`；
 - 不把服务端改动、会话存储迁移或跨会话索引混入任一阶段。
+
+### 9.3 一次性实施可行性演算
+
+阶段 0–9 是功能和验收边界，不要求必须拆成十次开发或十个提交。下面的一次性实现是可行性演算，用来说明依赖关系和数据流；实际执行仍以阶段 0–9 的入口条件、验收门槛和第 16 节的四个可回滚提交组为准。
+
+```text
+Transcript
+    ↓
+ConversationNode 缓存
+    ↓
+Projection / RowSpec 映射
+    ↓
+TargetState + CurrentNode
+    ↓
+RailVisibility / EqualSpacing
+    ↓
+PreviewState + NavigationState
+    ↓
+AnimationState（二维圆点联动）
+    ↓
+History / Streaming / Restore 集成
+    ↓
+LayoutSnapshotState / TranscriptMap
+    ↓
+构建、fixture、故事页面和真实窗口验收
+```
+
+#### 一次性实现的可行范围
+
+在一个完整开发批次中，可以连续完成以下内容：
+
+1. 在共享 `session-view` 内增加节点摘要、节点缓存、回合边界和加载范围状态；
+2. 从当前投影建立用户回合到 row key 的映射，并补充实际相交行的受控只读读取；
+3. 在 `timeline_area(...)` 的时间线外层接入节点轨道，不改变正文列宽和滚动容器；
+4. 同时实现等距轨道、节点跳转、当前节点、预览、无障碍、触摸路径和 reduced-motion；
+5. 以一个显式动画状态机实现圆点放大、横向右移、连接线延伸及邻近圆点横纵联动；
+6. 接入已有历史分页、流式输出、`Ends` 恢复和 `Tx::scroll_key_to(...)`；
+7. 让同一套轨道在布局快照不可用时使用 `EqualSpacing`，可用时切换到 `TranscriptMap`；
+8. 最后统一完成构建、fixture、故事页面、窗口和性能验收。
+
+#### 一次性实现必须先解决的接口缺口
+
+现有代码已经提供大部分基础能力，但不能直接把现有函数拼接成完整功能。一次性实施前必须在同一设计中补齐以下最小接口：
+
+| 缺口 | 当前情况 | 一次性实现要求 |
+| --- | --- | --- |
+| 节点状态存放 | `ViewState` 目前没有节点导航字段 | 增加受控的 per-window 节点状态，或由共享模块维护按 session/source id 隔离的缓存 |
+| 用户回合到 row 映射 | `row_keys(...)`、`row_message(...)` 可逐项读取 | 在投影层提供一次性受控映射，避免轨道每帧重新扫描全部 row |
+| 实际相交行 | `Marks` 内部已有 viewport 和 row 矩形，但外部只能读取有限信息 | 增加“首个实际相交 row”的只读方法，继续保留 `visible()` 仅表示最近绘制帧 |
+| 布局版本 | `Projection::generation` 已存在于投影内部 | 将 generation、测量完整度和回合边界组成只读 `LayoutSnapshot`，禁止轨道读取私有投影细节 |
+| 交互动作 | `Tx::scroll_key_to(...)` 和时间线 key 事件已存在 | 增加统一节点激活动作，所有鼠标、键盘和触摸路径共用同一状态转换 |
+| 动画轮询 | `session-view::poll(...)` 已集中轮询既有动画 | 将节点动画纳入同一轮询入口，并确保动画帧只触发轨道重绘 |
+
+#### 单批次演算中的关键数据流
+
+**节点生成：** `Transcript` 结构变化时扫描已加载消息，生成稳定的用户消息 id 节点。助手 token、工具状态和错误变化只更新动态字段，不重建稳定节点身份。
+
+**目标行定位：** 当前 projection 生成后，按投影顺序收集一个回合的可定位 row。附件行 `ui-{message_id}` 可能先于用户气泡行，目标选择必须使用投影顺序，而不能写死 `u-{message_id}`。
+
+**当前节点：** `on_visible_rows(...)` 只提供候选索引；`Marks` 的实际矩形与 timeline viewport 相交后，才更新 `CurrentNode`。没有新几何时保留上一个稳定值，不能使用 overscan 行猜测。
+
+**点击跳转：** 节点控件发出 `Requested`，宿主检查目标行状态并调用 `Tx::scroll_key_to(...)`。目标未投影时进入 `WaitingForProjection`，历史未加载时进入 `WaitingForHistory`，目标失效时进入 `Unavailable`。
+
+**悬停动画：** 轨道基准位置保持不变，动画只生成绘制层的临时位置。悬停节点的半径、横向偏移、连接线长度和邻近节点横纵位移从同一个 progress 计算，不能回写正文布局或 row 高度。
+
+**正文布局地图：** `RowMeasured`、`RowHeightSettled`、历史插入和流式增长只更新受影响回合及其后续累计偏移。快照 generation 与 projection generation 不一致时失效或重新估算，正文滚动锚点由 `Ends` 继续负责。
+
+#### 不能保证“一次写完即完成”的部分
+
+以下内容可以在同一批次实现，但必须经过运行时确认，不能仅凭静态代码演算宣布完成：
+
+- 圆点二维联动是否与参考截图的视觉节奏一致；
+- 预览卡片在不同窗口边缘和 DPI 下是否遮挡正文或 Composer；
+- 历史插入、图片异步测量和流式增长是否造成视口跳动；
+- 长会话下节点缓存、布局快照和滚动帧的实际开销；
+- reduced-motion、高对比、键盘和触摸路径的真实可用性；
+- `TranscriptMap` 与正文回合的相对纵向位置是否达到完整复刻标准。
+
+这些项目属于阶段 9 的真实窗口验收。若其中任何一项失败，实施应保留基础交付并关闭异常的预览、动画或 `TranscriptMap`，不能通过修改验收名称来掩盖问题。
+
+#### 一次性完成的结论
+
+本方案适合采用“**一次设计、一次连续实现、分层验收**”的方式：
+
+- 基础交付：可以在一个连续开发批次内完成，并以 `EqualSpacing` 作为可靠回退；
+- 完整复刻：可以在同一批次中实现布局快照和 `TranscriptMap`，但必须在真实窗口通过异步测量、历史插入、流式增长和视口稳定性验收后才能宣布完成；
+- 阶段 0–9：保留为实施边界和验收门槛，不要求每阶段单独等待或单独提交；
+- 如果接口补齐后仍发现投影、行几何或滚动恢复无法满足稳定性要求，应先交付基础模式，再将 `TranscriptMap` 保持为明确的 `Estimating`/`Partial` 或 `EqualSpacing` 回退状态。
 
 ## 10. 完整复刻阶段：真实高度同步
 
@@ -1301,7 +1428,7 @@ ChatGPT 风格的完整会话地图需要反映回合在正文中的相对位置
 
 - [ ] 节点轨道不改变正文有效宽度。
 - [ ] 节点轨道不遮挡 Composer。
-- [ ] 窄窗口可以隐藏或折叠轨道。
+- [x] 窄窗口可以隐藏轨道，并移除其按钮、焦点和命中区域。
 - [ ] 触摸设备不依赖 hover。
 - [ ] Tab、方向键、Enter、Space 和 Escape 行为明确。
 - [ ] 无障碍名称和当前状态可读。
@@ -1309,15 +1436,15 @@ ChatGPT 风格的完整会话地图需要反映回合在正文中的相对位置
 
 ### 运行验证
 
-- [ ] 共享 `session-view` 相关构建通过。
-- [ ] 桌面端构建通过。
-- [ ] 相关故事页面或 `--fixture` 页面可打开。
+- [x] 共享 `session-view` 相关构建通过。
+- [x] 桌面端构建通过。
+- [x] 相关 `--fixture` 页面可打开，并完成宽、窄、浅色和重连场景渲染检查。
 - [ ] 真实窗口完成短会话、长会话、流式输出和历史加载验收。
 - [ ] 真实窗口完成窗口缩放、窄窗口和减少动画验收。
 - [ ] 真实窗口完成节点新增、当前节点切换、悬停、键盘聚焦、预览关闭和运行中状态动画验收。
 - [ ] 真实窗口完成 100%、125% 和 150% DPI 的视觉对照验收。
-- [ ] `git diff --check` 通过。
-- [ ] 按仓库现行 guardrails 执行非测试类检查。
+- [x] `git diff --check` 通过。
+- [x] 已按仓库现行 guardrails 执行非测试类检查；结果为 8/11 通过，既有失败项见第 1.3 节。
 
 本仓库不新增自动化测试文件，也不把故事页面或 fixture 转换为断言测试。功能验证使用构建、故事页面、fixture 和真实窗口操作。
 
@@ -1386,4 +1513,392 @@ ChatGPT 风格的完整会话地图需要反映回合在正文中的相对位置
 
 完整复刻不扩展到逐工具节点、主题识别或跨会话地图。实现继续复用当前 `session-view` 的 Transcript、虚拟化、row key、滚动恢复和历史分页能力，降低对现有会话交互的影响。
 
-本文件只记录规划，当前批次没有修改会话功能代码、没有修改服务端、没有运行功能验收，也没有改变工作区中已有的未提交修改。
+本文件记录规划和当前实现状态。基础 `EqualSpacing` 节点轨道已经接入共享 `session-view`，并通过 fixture 窗口完成基础渲染与点击跳转验收；后续实施必须继续保持服务端、网络 API、消息模型和正文滚动语义不变。真实服务、完整输入路径、真实高度地图和发布环境验收仍未完成，工作区中已有的未提交修改继续保持隔离。
+
+## 16. 当前检查点后的实施方案
+
+本节把尚未完成的部分转换为可执行的连续批次。实施顺序优先保证状态语义、滚动稳定性和回退路径，再增加预览、动画和真实高度地图。每个批次都可以独立关闭新增显示层，同时保留已经验证的节点摘要和 row key 跳转。
+
+### 16.1 当前检查点的差距清单
+
+当前源码已经具备以下基础能力：
+
+- 已加载 `Message::User` 到节点摘要的转换和缓存；
+- 当前 projection 中用户回合到首个可定位 row key 的映射；
+- `Marks` 中基于实际绘制矩形和 viewport 的首个相交 row 读取；
+- 轨道叠加、基础状态标记、无障碍标签和 `Tx::scroll_key_to(...)` 跳转；
+- `EqualSpacing` 的显式布局模式名称和 reduced-motion 的即时悬停过渡。
+
+本轮已完成的生命周期和接线能力还包括：
+
+- 按 `source_id`、`session_id` 和 `service_generation` 隔离的 `NavigationScope` 与 `NavigationStore`；
+- `Ready`、`WaitingForProjection`、`WaitingForHistory`、`Unavailable` 目标状态及显式导航状态机；
+- 旧 scope、projection、layout、history generation 和 session 的异步事件丢弃；
+- 桌面端重连 generation、历史 loading/request hook 和会话页 overlay 接线；
+- 所有节点滚动效果统一通过 `Tx::scroll_key_to(...)` 执行。
+
+进入完整实施前仍需要处理这些缺口：
+
+1. `LayoutSnapshot` 当前仍以 `EqualSpacing` 为主，还没有完整的 `Estimating`、`Partial`、`Ready` 真实高度地图和布局 generation 校准。
+2. 预览卡片尚未实现边缘翻转、键盘聚焦、离开缓冲和单实例约束。
+3. 当前圆点动画尚未实现圆点半径、横向位移、连接线和邻近节点联动的统一 progress。
+4. 窄窗口、触摸布局、节点密度降级、Tab 顺序和 Composer 避让尚未完成完整真实窗口确认。
+5. `node_data(...)` 和目标映射仍可进一步收敛为一次 projection 读取，减少节点重建时的重复入口。
+6. 真实服务重连、profile 切换、服务拒绝后的历史重试、图片媒体引用和 Release/Debug/迁移发布矩阵尚未完成。
+
+### 16.2 批次 A：先修正基础状态和几何刷新
+
+**目标：** 让当前 `EqualSpacing` 版本具有可解释、可恢复、可重复的状态边界，为后续预览和地图提供稳定输入。
+
+#### A1. 建立节点导航存储
+
+在 `node_navigation` 内增加按作用域隔离的 `NavigationStore`。建议的作用域键为：
+
+```text
+NavigationScope {
+    transcript_source_id,
+    session_id,
+    window_scope_id,
+}
+```
+
+`window_scope_id` 优先来自 `TimelineHost` 的最小可选能力；没有多窗口标识的宿主使用 `transcript_source_id + session_id` 作为兼容回退。存储只保留轻量状态，不保存 `Transcript`、工具输出或图片内容。会话关闭、source id 变化和长时间未访问的会话需要清理存储。
+
+不要继续使用一个无读取方的全局 `RAIL_STATE`。所有状态更新都通过事件转换函数完成，视图只读取当前作用域的不可变快照。
+
+#### A2. 明确目标状态
+
+将节点目标从 `Option<String>` 扩展为：
+
+```text
+TargetState
+├── Ready { row_key, projection_generation }
+├── WaitingForProjection { message_id }
+├── WaitingForHistory { message_id }
+└── Unavailable { message_id, reason }
+```
+
+目标生成只使用同一次 `Projection` 读取。`has_row(...)` 用于确认当前投影是否具备 row；`more_above`、历史读取状态和会话关闭状态用于区分等待历史与目标失效。轨道可以显示等待标记，但不能猜测固定的 `u-{message_id}` 或附件 key。
+
+#### A3. 建立统一导航状态机
+
+将点击、Enter、Space、方向键和触摸激活都转换为同一种事件：
+
+```text
+NavigationState
+├── Idle
+├── Requested { node_id, target }
+├── WaitingForProjection { node_id, target }
+├── WaitingForHistory { node_id, target }
+├── Scrolling { node_id, target, generation }
+├── Settled { node_id, target }
+└── Unavailable { node_id, reason }
+```
+
+状态转换函数只返回效果：
+
+```text
+Effect
+├── ScrollToRow(row_key)
+├── RetryOnProjectionChange
+├── RetryOnHistoryChange
+├── FocusRail(node_id)
+├── ClearPreview
+└── RequestRedraw
+```
+
+调用方负责执行 `Tx::scroll_key_to(...)`、焦点移动和重绘。收到新的 projection generation、目标 row 几何或会话关闭事件后再推进状态，禁止在节点控件闭包中散落重试逻辑。
+
+#### A4. 让当前节点刷新受控
+
+在 `Marks` 中增加只读的几何版本或当前相交 row 快照：
+
+```text
+ViewportSnapshot {
+    row_key,
+    message_index,
+    geometry_generation,
+}
+```
+
+viewport、row layout 和 visible range 改变时更新 snapshot。轨道只在 snapshot 的 row key 或 generation 变化时更新当前节点；没有新几何时保留上一稳定值。轨道状态更新不能触发正文 projection 或虚拟行重建。
+
+**A 批次验收：**
+
+- 同一 scope 的状态不会污染其他会话或窗口；
+- 目标缺失能显示明确等待原因；
+- 向上滚动、历史插入和重新打开会话时当前节点不会跳到最新节点；
+- 当前节点更新只触发轨道状态刷新；
+- `session-view` 和桌面端构建通过。
+
+### 16.3 批次 B：静态响应式轨道和输入路径
+
+**目标：** 完成基础交付的可用性和窗口适配，再引入预览及动画。
+
+#### B1. 冻结轨道布局规则
+
+新增样式令牌集中放在 `session-view/src/style.rs` 或共享 UI 样式模块：
+
+- 轨道宽度、边缘 inset、节点直径和最小命中高度；
+- 短会话显示阈值；
+- 窄窗口隐藏阈值；
+- 触摸布局的命中尺寸；
+- 节点密度降级的最小间距；
+- 预览卡片宽度、最大高度和窗口边缘安全距离。
+
+轨道父层保持相对定位，正文作为正常流子树，轨道使用 pinned/absolute 层。实施时需要用真实窗口确认三个不变量：正文有效宽度不变、正文换行不变、Composer 和滚动条不被命中区域覆盖。没有足够边缘留白时进入 `Hidden { reason: InsufficientWidth }`，不能压缩正文列。
+
+#### B2. 增加显式显示状态
+
+```text
+RailVisibility
+├── Hidden { reason }
+├── Visible { density }
+└── Collapsed { reason }
+```
+
+隐藏原因至少包含短会话、窄窗口、触摸降级、无可定位节点和宿主关闭。隐藏状态下移出 Tab 顺序、无 pointer hit testing，并保留节点数据供后续窗口恢复。
+
+#### B3. 统一键盘和触摸行为
+
+- Enter 和 Space 使用 `NavigationEvent::Activate`；
+- 上下方向键移动 rail focus，左右方向键保持现有正文语义；
+- Escape 先关闭预览，再回到 rail idle；
+- 触摸点击直接激活目标，不依赖 hover；
+- 节点不可定位时保留可聚焦语义并读出等待状态；
+- 鼠标、键盘、触摸共享同一 target 和 navigation state。
+
+**B 批次验收：**
+
+- 窄窗口和短会话不会出现多余轨道；
+- 节点过多时不会重叠，当前节点仍可操作；
+- Tab 顺序、正文链接、按钮、滚动条和 Composer 不受影响；
+- 100%、125% 和 150% DPI 下命中区域稳定。
+
+### 16.4 批次 C：预览卡片和辅助标记
+
+**目标：** 将当前帮助文本升级为一个受控的单实例预览层，完成键盘和非 hover 用户路径。
+
+#### C1. 预览状态机
+
+```text
+PreviewState
+├── Closed
+├── Arming { key, source, anchor, deadline }
+├── Open { key, anchor, source }
+├── Closing { key, deadline }
+└── Suppressed { reason }
+```
+
+事件包括 `PointerEnter`、`PointerLeave`、`FocusIn`、`FocusOut`、`Press`、`Escape`、`Tick`、`LayoutChanged` 和 `SessionChanged`。同一时刻只允许一个 `Open` 或 `Arming` 节点。指针离开后保留短暂缓冲，进入预览卡片时取消关闭；离开卡片、Escape、节点失效或会话切换时关闭。
+
+#### C2. 预览锚点和边缘翻转
+
+每个节点保存一个轻量 `Live<[f32; 4]>` 绘制矩形。预览层在轨道父层内使用该矩形计算锚点：
+
+1. 默认放在轨道内侧，避开正文主阅读列；
+2. 右侧可用空间不足时翻转到左侧；
+3. 上下空间不足时夹在窗口安全区内；
+4. Composer 和滚动条区域作为禁止覆盖区域；
+5. 预览只读取摘要、状态和本地化文案，不发起服务端请求。
+
+预览内容固定为 Prompt 首行、节点序号、工具/附件/错误/运行中标记和跳转提示。标记必须有文字或图形辅助，不能只依赖颜色。
+
+#### C3. 本地化和无障碍
+
+将节点序号、当前状态、等待状态、附件、工具调用和错误文案加入 `opencode-i18n/locales/rune/*.json`，同步 `en.json` 覆盖检查。节点的可访问名称包含 Prompt 首行、序号和状态；预览卡片打开时不夺走正文焦点，键盘焦点仍能明确返回节点。
+
+**C 批次验收：**
+
+- 快速经过多个节点时最多一个预览卡片存在；
+- 键盘聚焦可以打开和关闭预览；
+- 触摸直接跳转，不依赖 hover；
+- 预览在窗口边缘、Composer 上方和窄窗口中不遮挡关键内容；
+- reduced-motion 下卡片直接进入最终状态。
+
+### 16.5 批次 D：二维轨道动画和统一轮询
+
+**目标：** 只动画绘制层，完成节点切换、悬停和预览过渡，同时保持正文布局完全静止。
+
+#### D1. 显式动画状态
+
+```text
+AnimationState
+├── Resting
+├── Entering { node_id, progress }
+├── Hovering { node_id, progress }
+├── Switching { from, to, progress }
+├── Previewing { node_id, progress }
+├── Reversing { from_state, progress }
+└── Cancelled
+```
+
+所有状态由 `AnimationEvent` 推进，事件包含 `Tick(now)`、`NodeAppeared`、`CurrentChanged`、`HoverChanged`、`PreviewChanged`、`ReducedMotionChanged` 和 `ScopeClosed`。反向切换从当前 progress 继续，不能重新从零开始造成跳变。
+
+#### D2. 统一几何函数
+
+动画帧只计算以下绘制数据：
+
+```text
+RailFrame {
+    node_radius,
+    node_dx,
+    neighbor_dy,
+    connector_length,
+    opacity,
+    preview_opacity,
+}
+```
+
+圆点半径、当前节点横向右移、连接线长度和相邻节点纵向联动必须来自同一个 progress。使用 `Live` 属性或轨道局部重绘承载帧数据，不能修改 row 高度、正文 flex 尺寸、scroll offset 或 projection。
+
+#### D3. 接入 `session-view::poll(...)`
+
+在 `lib.rs::poll(...)` 中加入节点动画和预览计时器轮询。轮询只在存在活动动画或等待中的预览时返回 changed；动画静止后立即停止请求帧。`reduced_motion()` 直接产生最终 `RailFrame`，不创建连续 tick。
+
+**D 批次验收：**
+
+- 动画过程中正文不重排、不跳滚动、不重新挂载虚拟行；
+- 当前节点切换时只有一个持续高亮节点；
+- reduced-motion 下没有淡入、位移、呼吸和闪烁；
+- 预览关闭、会话切换和窗口关闭能取消所有活动动画。
+
+### 16.6 批次 E：历史、流式输出和恢复集成
+
+**目标：** 让轨道状态与既有 `Ends`、历史分页和流式更新保持同一滚动语义。
+
+#### E1. 历史分页
+
+历史向上插入前记录当前正文 anchor：row key、相对 viewport 偏移和 projection generation。历史插入完成后由现有 `Ends`/restore 流程恢复正文位置；节点列表只按稳定 message id 插入旧节点，轨道不独立调整正文 scroll offset。等待历史的导航请求在新 generation 出现并且目标 row 可用后重试。
+
+#### E2. 流式输出
+
+助手 token、工具状态和错误只更新对应节点的动态字段。节点身份、顺序和 Prompt 摘要保持不变。当前用户向上阅读时，新用户消息遵守 `Ends::at_end(...)`，不因为轨道节点增加而强制回底。
+
+#### E3. 会话恢复和失败
+
+- 重开会话：从 `Recall` 的正文 anchor 恢复后再计算当前节点；
+- 服务重连：保留已知节点和最后稳定状态，等待新 projection；
+- 历史失败：保留已加载节点，标记历史边界或错误，不伪造完整会话数量；
+- 会话关闭：清除预览、动画和导航请求，释放 scope 存储。
+
+**E 批次验收：**
+
+- 历史加载不会让正文跳动；
+- 流式输出不会重建无关节点和正文行；
+- 重开会话后当前节点与正文 anchor 一致；
+- 目标 row 到达后等待状态自动完成；
+- 失败路径可解释并可恢复。
+
+### 16.7 批次 F：`TranscriptMap` 真实高度地图
+
+**目标：** 在 A–E 稳定后，把轨道纵向位置从顺序等距升级为正文布局的受控缩略，保留明确回退。
+
+#### F1. 布局输入
+
+从现有 `Projection` 和 `Marks` 输出只读输入：
+
+```text
+LayoutInput {
+    projection_generation,
+    rows: Vec<RowLayout>,
+    turns: Vec<TurnBoundary>,
+    measured_count,
+    total_count,
+    viewport_anchor,
+}
+```
+
+`RowLayout` 包含稳定 row key、所属 message index、绘制高度、目标高度、是否 settled 和测量 generation。回合边界使用 projection 顺序生成，不能从 UI 子树反向扫描。
+
+#### F2. 快照状态
+
+```text
+LayoutSnapshotState
+├── Unavailable { reason }
+├── Estimating { projection_generation, nodes }
+├── Partial { projection_generation, measured_rows, estimated_rows, nodes }
+├── Ready { projection_generation, nodes }
+└── Invalidated { previous_generation, reason }
+```
+
+每个节点的布局值至少包含 `start_offset`、`turn_height`、`normalized_position` 和 `spacing`. 只有稳定高度足够覆盖当前投影且 generation 一致时进入 `Ready`。图片、代码块、工具折叠、流式文本和异步数学渲染改变高度时，只使受影响回合及其后续累计偏移失效。
+
+#### F3. 归一化和回退
+
+将正文累计偏移映射到轨道可用高度，并施加最小节点间距和最大轨道范围。缺少高度时使用上一稳定值或明确的估算值；估算状态不能标记为精确位置。generation 不一致、测量过少、历史插入未稳定或 viewport anchor 不可用时回退 `EqualSpacing`，同时保留 `LayoutSnapshotState` 的失败原因供诊断。
+
+切换 `Estimating/Partial` 到 `Ready` 只替换轨道绘制数据，不调用正文滚动，不修改 `Ends` anchor，不改变节点 key 和目标 row。视觉上可以使用短暂的轨道局部过渡，但 reduced-motion 直接替换。
+
+**F 批次验收：**
+
+- 节点顺序和回合边界与正文一致；
+- 长回合与短回合的纵向差异可见且受控；
+- 异步测量、历史插入和流式增长不会改变用户正在阅读的正文内容；
+- 旧 generation 不会污染新轨道；
+- 所有回退都显示为 `EqualSpacing` 或明确的估算状态。
+
+### 16.8 批次 G：性能、窗口和发布判断
+
+**目标：** 以应用运行结果决定基础交付和完整复刻的发布边界。
+
+#### G1. 场景矩阵
+
+至少验证：
+
+| 场景 | 重点 |
+| --- | --- |
+| 3–5 个用户回合 | 短会话阈值、轨道是否隐藏 |
+| 50 个用户回合 | 等距布局、跳转、当前高亮 |
+| 1,000+ 个用户回合 | 摘要缓存、轨道重建和滚动成本 |
+| 长工具输出和代码块 | 高度测量、Partial/Ready 转换 |
+| 图片异步加载 | 高度变化、视口 anchor |
+| 流式输出 | 动态状态、底部跟随和向上阅读 |
+| 向上加载历史 | 节点插入、正文 anchor、等待目标 |
+| 100%/125%/150% DPI | 命中区域、预览边界和轨道密度 |
+| 窄窗口、触摸、高对比 | 隐藏、降级、无障碍和非颜色标记 |
+
+#### G2. 性能检查
+
+记录以下指标：
+
+- 首帧节点摘要构建时间；
+- 滚动帧是否重新扫描完整 Transcript；
+- projection、正文 row 和轨道的重建次数；
+- 动画帧是否引起正文 commit；
+- 预览打开时的额外布局次数；
+- 1,000+ 节点下缓存占用和滚动响应。
+
+检查结果不能以自动化测试文件实现，使用项目允许的构建、fixture、故事页面、运行日志和真实窗口操作记录。
+
+#### G3. 发布门槛
+
+- 阶段 A–E 通过后，可以发布带 `EqualSpacing`、导航、预览和动画的基础交付；
+- 阶段 F 通过完整窗口和视口稳定性验收后，才可以宣布 `TranscriptMap` 完整复刻；
+- 任一阶段出现正文跳动、命中遮挡、焦点丢失、错误高亮或性能退化时，关闭对应的预览、动画或地图模式，回退到最近一个已验证状态；
+- 不修改服务端、不改变消息模型、不新增第二套正文滚动状态；
+- 发布前保留当前源码检查点，并将构建、guardrails、fixture 和真实窗口结果写入验收记录。
+
+### 16.9 建议执行顺序和提交边界
+
+建议按下面的四个可回滚提交组推进，组内可以连续完成多个小步骤：
+
+```text
+组 1：A 基础状态、目标状态、当前节点刷新
+     ↓
+组 2：B 静态响应式轨道、输入和无障碍基础
+     ↓
+组 3：C 预览 + D 动画 + E 历史/流式/恢复
+     ↓
+组 4：F TranscriptMap + G 性能/窗口/发布判断
+```
+
+每组完成后运行：
+
+1. `cargo check -p session-view`；
+2. `cargo check -p opencode-desktop`；
+3. 触及文件的 `rustfmt --check` 和 `git diff --check`；
+4. 相关 fixture、故事页面或真实窗口操作；
+5. 记录正文宽度、滚动 anchor、焦点和轨道状态结果。
+
+当前最优先的下一步是组 1：移除无读取方的全局 rail 状态，增加 `TargetState` 与 `NavigationState`，让 `Marks` 暴露带 generation 的当前相交行快照，并将节点目标映射改为一次 projection 读取。组 1 完成前不进入预览卡片和二维动画，避免把尚未稳定的目标与当前节点语义扩展到更多视觉状态。

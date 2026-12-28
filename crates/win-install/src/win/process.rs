@@ -51,6 +51,18 @@ fn image(pid: u32) -> Option<String> {
     }
 }
 
+/// Setup only requests normal closure of the main executable of a verified installation.
+pub fn request_close(root: &Path) {
+    let exe = root.join(crate::EXE);
+    let pids: Vec<_> = running_under(root).into_iter().filter(|&pid| {
+        image(pid).is_some_and(|path| super::scheme::same_path(Path::new(&path), &exe))
+    }).collect();
+    for hwnd in windows_of(&pids) {
+        // SAFETY: posts a normal close request; a vanished window simply fails the call.
+        _ = unsafe { PostMessageW(Some(hwnd), WM_CLOSE, WPARAM(0), LPARAM(0)) };
+    }
+}
+
 /// Asks every copy running from `root` to close, as its close button would (so it saves its
 /// windows), and ends those still running after `grace`. True once none runs.
 pub fn close_running(root: &Path, grace: Duration) -> bool {

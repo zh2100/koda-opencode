@@ -1,4 +1,4 @@
-// Repo-wide Rust file-size monitor and 1,500-line exception ratchet across every tracked .rs file
+// Repo-wide Rust file-size monitor and 1,500-line exception ratchet across every non-ignored .rs file
 // under apps/, crates/, and features/ — including files outside arch-check Rule 8
 // (apps/web/, apps/installer/, apps/browser-engine/, crates/browser-pane/, and generated files).
 // Runs on Bun or Node >= 18. Usage: scripts/file-size.sh [--warn-only] [--update-exceptions [--allow-raise]]

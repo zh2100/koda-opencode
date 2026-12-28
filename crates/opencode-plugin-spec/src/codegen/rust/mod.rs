@@ -6,7 +6,7 @@ mod types;
 
 use std::collections::{BTreeSet, HashSet};
 
-use super::model::{Contract, TypeDef, TypeKind};
+use super::model::{Contract, EnumDef, TypeDef, TypeKind};
 use super::sig;
 use super::{GENERATED, Out};
 use types::{RustField, pascal, snake};
@@ -15,15 +15,19 @@ pub fn files(c: &Contract) -> Result<Vec<(String, String)>, String> {
     let specs = spec_records(c);
     let (spec_types, data_types): (Vec<&TypeDef>, Vec<&TypeDef>) =
         c.types.iter().filter(|t| t.rust && t.kind == TypeKind::Record).partition(|t| specs.contains(t.name.as_str()));
-    let mid = data_types.len().div_ceil(2);
-    let (data_a, data_b) = data_types.split_at(mid);
+    let enums: Vec<_> = c.enums.iter().filter(|e| e.rust).collect();
+    let (enums_a, enums_b) = enums.split_at(enums.len().div_ceil(2));
+    let (data_a, rest) = data_types.split_at(data_types.len().div_ceil(3));
+    let (data_b, data_c) = rest.split_at(rest.len().div_ceil(2));
     Ok(vec![
         ("mod.rs".to_owned(), module()),
         ("tokens.rs".to_owned(), tokens(c)),
-        ("enums.rs".to_owned(), enums(c)),
+        ("enums.rs".to_owned(), string_enums(enums_a)),
+        ("enums_ext.rs".to_owned(), string_enums(enums_b)),
         ("specs.rs".to_owned(), records(c, "Contribution specs and the records nested in them.", &spec_types)?),
         ("data.rs".to_owned(), records(c, "Data the host and plugins pass each other (part 1).", data_a)?),
         ("data_ext.rs".to_owned(), records(c, "Data the host and plugins pass each other (part 2).", data_b)?),
+        ("data_extra.rs".to_owned(), records(c, "Data the host and plugins pass each other (part 3).", data_c)?),
         ("nodes.rs".to_owned(), nodes(c)),
         ("registry.rs".to_owned(), registry(c)),
         ("manifest.rs".to_owned(), manifest(c)?),
@@ -39,11 +43,12 @@ fn head(o: &mut Out, doc: &str) {
 fn module() -> String {
     let mut o = Out::default();
     head(&mut o, "The contract's generated Rust types.");
-    for m in ["data", "data_ext", "enums", "manifest", "nodes", "registry", "specs", "tokens"] {
+    let modules = ["data", "data_ext", "data_extra", "enums", "enums_ext", "manifest", "nodes", "registry", "specs", "tokens"];
+    for m in modules {
         o.line(&format!("mod {m};"));
     }
     o.blank();
-    for m in ["data", "data_ext", "enums", "manifest", "nodes", "registry", "specs", "tokens"] {
+    for m in modules {
         o.line(&format!("pub use {m}::*;"));
     }
     o.finish()
@@ -80,11 +85,11 @@ fn tokens(c: &Contract) -> String {
     o.finish()
 }
 
-fn enums(c: &Contract) -> String {
+fn string_enums(list: &[&EnumDef]) -> String {
     let mut o = Out::default();
     head(&mut o, "The contract's string enums.");
     o.line("use crate::string_enum;");
-    for e in c.enums.iter().filter(|e| e.rust) {
+    for e in list {
         o.blank();
         o.line("string_enum! {");
         o.line(&format!("    /// {}", e.doc));

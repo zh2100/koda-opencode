@@ -3,10 +3,12 @@
 //! `shadows` quads blend by MAX so overlapping shadows merge instead of darkening, and one for
 //! the pins popped toward the viewer.
 
+use super::mark::{FIRST_RIBBON, RIBBON};
 use super::machine::{PinPhase, close_age};
 use super::{Entrance, Pins, chain_of, close_of};
 
 const SHADES: usize = 16;
+const LEVELS: usize = FIRST_RIBBON + RIBBON.len();
 /// The counter pins' shade out of the board, so they read as cubes.
 const LOOSE: usize = 4;
 /// The light's direction, (0.55, -0.83) normalised.
@@ -48,8 +50,8 @@ pub type Rgba = [f64; 4];
 /// Theme colours (`readColors`).
 #[derive(Clone, Debug)]
 pub struct Colors {
-    side: [[Rgba; SHADES + 1]; 5],
-    face: [[Rgba; SHADES + 1]; 5],
+    side: [[Rgba; SHADES + 1]; LEVELS],
+    face: [[Rgba; SHADES + 1]; LEVELS],
     socket_rim: Rgba,
     socket_floor: Rgba,
     pub shadow: Rgba,
@@ -60,7 +62,9 @@ pub struct Colors {
 impl Colors {
     /// From the panel's `bg`, and `icon-icon-faint`, `-muted`, `-base` and `orange-500`.
     pub fn new(bg: [f64; 3], faint: [f64; 3], muted: [f64; 3], base: [f64; 3], brand: [f64; 3]) -> Colors {
-        let levels = [bg, mix(bg, faint, 0.5), muted, base, faint];
+        let mut levels = [[0.0; 3]; LEVELS];
+        levels[..FIRST_RIBBON].copy_from_slice(&[bg, mix(bg, faint, 0.5), muted, base, faint]);
+        levels[FIRST_RIBBON..].copy_from_slice(&RIBBON);
         let dark = bg[0] * 0.2126 + bg[1] * 0.7152 + bg[2] * 0.0722 < 128.0;
         let black = [0.0; 3];
         let shades = |f: &dyn Fn(f64) -> [f64; 3]| std::array::from_fn(|i| color(f(i as f64 / SHADES as f64), 1.0));
@@ -247,15 +251,13 @@ impl Pins {
         let (half, size) = (v.size / 2.0, v.size);
         let [sx, sy] = sgn;
         let [ox, oy] = o;
-        for lv in 1..=3u8 {
-            for p in band.iter().map(|&i| &self.pins[i]).filter(|p| p.lv == lv) {
-                let fx = p.hx + ox * p.fd + sx * half;
-                quads.push(fx, p.hy + oy * p.fd - half, [ox * (p.bd - p.fd), oy * (p.bd - p.fd)], [0.0, size], colors.side[usize::from(lv)][side[0]]);
-            }
-            for p in band.iter().map(|&i| &self.pins[i]).filter(|p| p.lv == lv) {
-                let fy = p.hy + oy * p.fd + sy * half;
-                quads.push(p.hx + ox * p.fd - half, fy, [size, 0.0], [ox * (p.bd - p.fd), oy * (p.bd - p.fd)], colors.side[usize::from(lv)][side[1]]);
-            }
+        for p in band.iter().map(|&i| &self.pins[i]) {
+            let fx = p.hx + ox * p.fd + sx * half;
+            let fy = p.hy + oy * p.fd + sy * half;
+            let shades = &colors.side[usize::from(p.lv)];
+            let depth = [ox * (p.bd - p.fd), oy * (p.bd - p.fd)];
+            quads.push(fx, p.hy + oy * p.fd - half, depth, [0.0, size], shades[side[0]]);
+            quads.push(p.hx + ox * p.fd - half, fy, [size, 0.0], depth, shades[side[1]]);
         }
         for p in band.iter().map(|&i| &self.pins[i]) {
             quads.rect(p.hx + ox * p.fd - half, p.hy + oy * p.fd - half, size, size, colors.face[usize::from(p.lv)][shade_of(p.e.max(p.z))]);

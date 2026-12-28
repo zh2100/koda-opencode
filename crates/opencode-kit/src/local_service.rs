@@ -1,11 +1,8 @@
 //! Discovers the local background service when `OPENCODE_SERVER_PASSWORD` is unset. Koda's
-//! registration under `<state>/koda/service.json` is preferred, with the legacy
-//! `<state>/opencode/service.json` path retained for existing CLI installations. `<state>` is
-//! `XDG_STATE_HOME`, else `<home>/.local/state` on every platform and `<home>` is `USERPROFILE`
-//! on Windows. `service-local.json` is used for the local channel
-//! (`OPENCODE_DESKTOP_SERVER_CHANNEL=local`). The CLI's own config (`hostname`, `port`,
-//! `password` in `OPENCODE_CONFIG_DIR`, else `<config>/opencode/service.json`) comes after, for a
-//! service that hasn't registered.
+//! Koda service registration is resolved only inside the active Koda profile. The bundled CLI may
+//! still write the compatibility `<profile>/service/state/opencode/service.json` file, so the
+//! Koda-owned `<profile>/service/state/koda/service.json` alias is preferred. OpenCode's user
+//! config and state directories are never used as runtime fallbacks.
 
 use std::ffi::OsString;
 use std::path::{Path, PathBuf};
@@ -21,6 +18,41 @@ pub struct LocalService {
     pub base: String,
     pub port: u16,
     pub password: Option<String>,
+}
+
+/// Returns Koda's profile root for the current build channel. This is deliberately independent
+/// of OpenCode's `OPENCODE_CONFIG_DIR` and XDG config fallbacks.
+pub fn koda_profile_dir() -> Option<PathBuf> {
+    if let Some(root) = std::env::var_os("KODA_ROOT").filter(|value| !value.is_empty()) {
+        return Some(PathBuf::from(root));
+    }
+    let appdata = std::env::var_os("APPDATA").filter(|value| !value.is_empty())?;
+    let profile = if cfg!(debug_assertions) {
+        "koda.debug"
+    } else {
+        match option_env!("KODA_BUILD_CHANNEL").or(option_env!("OPENCODE_RUNE_BUILD_CHANNEL")) {
+            Some("stable") => "koda.stable",
+            Some("beta") => "koda.beta",
+            _ => "koda",
+        }
+    };
+    Some(PathBuf::from(appdata).join(profile))
+}
+
+/// The only configuration directory a Koda-managed local service may use.
+pub fn koda_service_config_dir() -> Option<PathBuf> {
+    if let Some(root) = std::env::var_os("KODA_SERVICE_ROOT").filter(|value| !value.is_empty()) {
+        return Some(PathBuf::from(root).join("config"));
+    }
+    Some(koda_profile_dir()?.join("service").join("config"))
+}
+
+/// The only state directory a Koda-managed local service may use.
+pub fn koda_service_state_dir() -> Option<PathBuf> {
+    if let Some(root) = std::env::var_os("KODA_SERVICE_ROOT").filter(|value| !value.is_empty()) {
+        return Some(PathBuf::from(root).join("state"));
+    }
+    Some(koda_profile_dir()?.join("service").join("state"))
 }
 
 /// Parses a `service.json` written by `opencode serve --service`: the registration (`url`) or the
@@ -53,37 +85,21 @@ pub fn parse_service_json(text: &str) -> Option<LocalService> {
 /// The files to try, in order, from an environment lookup (see the module docs).
 fn candidate_paths(var: impl Fn(&str) -> Option<OsString>) -> Vec<PathBuf> {
     let set = |k: &str| var(k).filter(|v| !v.is_empty()).map(PathBuf::from);
-    let home = rune::dirs::home_from(&var);
-    let xdg = |k: &str, fallback: &[&str]| set(k).or_else(|| Some(fallback.iter().fold(home.clone()?, |p, part| p.join(part))));
     let local = var("OPENCODE_DESKTOP_SERVER_CHANNEL").is_some_and(|c| c == "local");
     let registration = if local { "service-local.json" } else { "service.json" };
-    let koda_root = set("KODA_ROOT").map(|root| root.join("state").join("server.json"));
-    // Match `apps/desktop/src/workspace/system/dirs.rs` and the installer. Stable and beta
-    // keep side-by-side profiles, while local release builds use `koda`.
-    let profile = if cfg!(debug_assertions) {
-        "koda.debug"
-    } else {
-        match option_env!("KODA_BUILD_CHANNEL").or(option_env!("OPENCODE_RUNE_BUILD_CHANNEL")) {
-            Some("stable") => "koda.stable",
-            Some("beta") => "koda.beta",
-            _ => "koda",
-        }
+    let Some(state) = set("KODA_SERVICE_ROOT")
+        .map(|root| root.join("state"))
+        .or_else(|| koda_service_state_dir())
+    else {
+        return Vec::new();
     };
-    let koda_appdata = set("APPDATA").map(|appdata| appdata.join(profile).join("service").join("state").join("server.json"));
-    let koda_registration = set("APPDATA").map(|appdata| {
-        appdata.join(profile).join("service").join("state").join("opencode").join(registration)
-    });
-    [
-        koda_root,
-        koda_appdata,
-        koda_registration,
-        xdg("XDG_STATE_HOME", &[".local", "state"]).map(|d| d.join("opencode").join(registration)),
-        set("OPENCODE_CONFIG_DIR").map(|d| d.join("service.json")),
-        xdg("XDG_CONFIG_HOME", &[".config"]).map(|d| d.join("opencode").join("service.json")),
+    // Koda owns both registration candidates below. The `opencode` child directory is retained
+    // only because the bundled CLI still writes that filename. It is never the user's OpenCode
+    // state directory.
+    vec![
+        state.join("koda").join(registration),
+        state.join("opencode").join(registration),
     ]
-    .into_iter()
-    .flatten()
-    .collect()
 }
 
 pub fn read_local_service_from(paths: &[PathBuf]) -> Option<LocalService> {
@@ -95,7 +111,7 @@ fn read_one(path: &Path) -> Option<LocalService> {
     parse_service_json(&text)
 }
 
-/// Reads the first valid `service.json` where OpenCode's clients look.
+/// Reads the first valid service registration in the active Koda profile.
 pub fn read_local_service() -> Option<LocalService> {
     read_local_service_from(&candidate_paths(|k| std::env::var_os(k)))
 }

@@ -466,15 +466,19 @@ impl<S> LifecycleScheduler<S> {
         self.schedule_mut().close.push(CloseEntry { name, run: f });
     }
 
-    /// Runs every system registered in `phase`. Returns `true` if any system reported a change.
-    pub fn run_phase(&self, phase: Phase, state: &mut S, now: f64, tx: &mut rune::Tx) -> bool {
-        let Some(inner) = self.inner.as_deref() else { return false };
+    fn phase_systems(&self, phase: Phase) -> &[SystemEntry<S>] {
+        let Some(inner) = self.inner.as_deref() else { return &[] };
         assert!(
             inner.resolved,
             "LifecycleScheduler: schedule has unresolved registrations; call resolve() or KernelBuilder::build() before running"
         );
+        &inner.phases[phase.index()]
+    }
+
+    /// Runs every system registered in `phase`. Returns `true` if any system reported a change.
+    pub fn run_phase(&self, phase: Phase, state: &mut S, now: f64, tx: &mut rune::Tx) -> bool {
         let mut changed = false;
-        for system in &inner.phases[phase.index()] {
+        for system in self.phase_systems(phase) {
             if (system.run)(state, now, tx) {
                 changed = true;
             }
@@ -487,6 +491,20 @@ impl<S> LifecycleScheduler<S> {
         let mut changed = false;
         for phase in Phase::ALL {
             changed |= self.run_phase(phase, state, now, tx);
+        }
+        changed
+    }
+
+    /// Like `run_all`, reporting each system's wall time to a native debug profiler.
+    #[cfg(all(debug_assertions, not(target_arch = "wasm32")))]
+    pub fn run_all_timed(&self, state: &mut S, now: f64, tx: &mut rune::Tx, mut record: impl FnMut(&'static str, std::time::Duration)) -> bool {
+        let mut changed = false;
+        for phase in Phase::ALL {
+            for system in self.phase_systems(phase) {
+                let start = rune::time::Instant::now();
+                changed |= (system.run)(state, now, tx);
+                record(system.name, start.elapsed());
+            }
         }
         changed
     }

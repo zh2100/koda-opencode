@@ -315,10 +315,15 @@ impl Transcript {
                 match self.assistant_at(&mid) {
                     // A retried step starts again under its own id.
                     Some((at, a)) => {
+                        // Redelivery after reconnect must not erase a completed step's usage.
+                        if d["started"].as_i64().is_some_and(|t| t < a.created || (t == a.created && a.retry.is_none())) {
+                            return None;
+                        }
                         a.retry = None;
                         a.error = None;
                         a.failure = None;
                         a.created = started;
+                        a.tokens = None;
                         a.first_token = None;
                         a.streamed = None;
                         a.completed = None;

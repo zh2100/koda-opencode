@@ -1,0 +1,239 @@
+{
+  "scales": [
+    100,
+    125,
+    150,
+    175,
+    200,
+    250,
+    300
+  ],
+  "files": [
+    {
+      "name": "complete-light-100.png",
+      "width": 112,
+      "height": 112,
+      "alpha": true,
+      "bytes": 16505
+    },
+    {
+      "name": "complete-light-125.png",
+      "width": 140,
+      "height": 140,
+      "alpha": true,
+      "bytes": 24089
+    },
+    {
+      "name": "complete-light-150.png",
+      "width": 168,
+      "height": 168,
+      "alpha": true,
+      "bytes": 32500
+    },
+    {
+      "name": "complete-light-175.png",
+      "width": 196,
+      "height": 196,
+      "alpha": true,
+      "bytes": 41666
+    },
+    {
+      "name": "complete-light-200.png",
+      "width": 224,
+      "height": 224,
+      "alpha": true,
+      "bytes": 51172
+    },
+    {
+      "name": "complete-light-250.png",
+      "width": 280,
+      "height": 280,
+      "alpha": true,
+      "bytes": 73323
+    },
+    {
+      "name": "complete-light-300.png",
+      "width": 336,
+      "height": 336,
+      "alpha": true,
+      "bytes": 97362
+    },
+    {
+      "name": "error-light.png",
+      "width": 72,
+      "height": 72,
+      "alpha": true,
+      "bytes": 1737
+    },
+    {
+      "name": "folder-light.png",
+      "width": 72,
+      "height": 72,
+      "alpha": true,
+      "bytes": 734
+    },
+    {
+      "name": "header-light-100.png",
+      "width": 720,
+      "height": 88,
+      "alpha": false,
+      "bytes": 35270
+    },
+    {
+      "name": "header-light-125.png",
+      "width": 900,
+      "height": 110,
+      "alpha": false,
+      "bytes": 51054
+    },
+    {
+      "name": "header-light-150.png",
+      "width": 1080,
+      "height": 132,
+      "alpha": false,
+      "bytes": 69766
+    },
+    {
+      "name": "header-light-175.png",
+      "width": 1260,
+      "height": 154,
+      "alpha": false,
+      "bytes": 92608
+    },
+    {
+      "name": "header-light-200.png",
+      "width": 1440,
+      "height": 176,
+      "alpha": false,
+      "bytes": 114773
+    },
+    {
+      "name": "header-light-250.png",
+      "width": 1800,
+      "height": 220,
+      "alpha": false,
+      "bytes": 164557
+    },
+    {
+      "name": "header-light-300.png",
+      "width": 2160,
+      "height": 264,
+      "alpha": false,
+      "bytes": 223057
+    },
+    {
+      "name": "info-light.png",
+      "width": 72,
+      "height": 72,
+      "alpha": true,
+      "bytes": 1670
+    },
+    {
+      "name": "koda-128.png",
+      "width": 128,
+      "height": 128,
+      "alpha": true,
+      "bytes": 26671
+    },
+    {
+      "name": "koda-16.png",
+      "width": 16,
+      "height": 16,
+      "alpha": true,
+      "bytes": 911
+    },
+    {
+      "name": "koda-20.png",
+      "width": 20,
+      "height": 20,
+      "alpha": true,
+      "bytes": 1289
+    },
+    {
+      "name": "koda-24.png",
+      "width": 24,
+      "height": 24,
+      "alpha": true,
+      "bytes": 1716
+    },
+    {
+      "name": "koda-256.png",
+      "width": 256,
+      "height": 256,
+      "alpha": true,
+      "bytes": 81497
+    },
+    {
+      "name": "koda-28.png",
+      "width": 28,
+      "height": 28,
+      "alpha": true,
+      "bytes": 2167
+    },
+    {
+      "name": "koda-32.png",
+      "width": 32,
+      "height": 32,
+      "alpha": true,
+      "bytes": 2672
+    },
+    {
+      "name": "koda-40.png",
+      "width": 40,
+      "height": 40,
+      "alpha": true,
+      "bytes": 3879
+    },
+    {
+      "name": "koda-48.png",
+      "width": 48,
+      "height": 48,
+      "alpha": true,
+      "bytes": 5178
+    },
+    {
+      "name": "koda-512.png",
+      "width": 512,
+      "height": 512,
+      "alpha": true,
+      "bytes": 229637
+    },
+    {
+      "name": "koda-64.png",
+      "width": 64,
+      "height": 64,
+      "alpha": true,
+      "bytes": 8395
+    },
+    {
+      "name": "koda-96.png",
+      "width": 96,
+      "height": 96,
+      "alpha": true,
+      "bytes": 16276
+    },
+    {
+      "name": "setup.ico",
+      "sizes": [
+        16,
+        20,
+        24,
+        32,
+        40,
+        48,
+        64,
+        96,
+        128,
+        256
+      ],
+      "bytes": 150283
+    },
+    {
+      "name": "warning-light.png",
+      "width": 72,
+      "height": 72,
+      "alpha": true,
+      "bytes": 1115
+    }
+  ]
+}

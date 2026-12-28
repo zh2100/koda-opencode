@@ -181,14 +181,15 @@ fn copy_verified(
     release: &Release,
     on_progress: &mut dyn FnMut(u64, Option<u64>),
 ) -> Result<(), Fault> {
-    let mut reader = File::open(src).map_err(|_| Fault::NotPublished)?;
+    let bundled = super::source::bundled();
+    let mut reader = File::open(src).map_err(|_| if bundled { Fault::Corrupt } else { Fault::NotPublished })?;
     let mut out = File::create(dest).map_err(|e| err_write(&e))?;
     let mut hasher = Sha256::new();
     let mut buf = vec![0u8; 64 * 1024];
     let mut written: u64 = 0;
     on_progress(0, Some(release.size));
     loop {
-        let n = reader.read(&mut buf).map_err(|e| io_fault(&release.url, &e))?;
+        let n = reader.read(&mut buf).map_err(|e| if bundled { Fault::Corrupt } else { io_fault(&release.url, &e) })?;
         if n == 0 {
             break;
         }

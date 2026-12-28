@@ -1,4 +1,9 @@
 /target
+/build/
+/.cache/
+/Cargo.toml.koda-temp
+/Cargo.lock.koda-temp
+/apps/desktop/pgo/*.package-backup
 /captures
 .DS_Store
 __pycache__/

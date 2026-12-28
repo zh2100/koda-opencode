@@ -29,8 +29,24 @@ const APPIMAGE_ENV: &[&str] = &["APPIMAGE", "APPDIR", "ARGV0", "OWD"];
 /// OpenCode configuration.
 const DISABLE_LEGACY_IMAGE_GENERATION: &str = r#"{"experimental":{"image_generate":false}}"#;
 
+const CONFIG_ENV: &[&str] = &[
+    "OPENCODE_CONFIG_DIR",
+    "OPENCODE_CONFIG_CONTENT",
+    "OPENCODE_SERVER_URL",
+    "OPENCODE_SERVER_PASSWORD",
+    "XDG_CONFIG_HOME",
+    "KODA_ROOT",
+    "KODA_SERVICE_ROOT",
+];
+
 fn strip_appimage_env(env: &mut BTreeMap<String, String>) {
     for key in APPIMAGE_ENV {
+        env.remove(*key);
+    }
+}
+
+fn strip_config_env(env: &mut BTreeMap<String, String>) {
+    for key in CONFIG_ENV {
         env.remove(*key);
     }
 }
@@ -76,6 +92,7 @@ fn apply_unix_shell_env(env: &mut BTreeMap<String, String>, shell_env: &BTreeMap
 }
 
 fn apply_service_overrides(env: &mut BTreeMap<String, String>, _isolated: bool) {
+    strip_config_env(env);
     env.insert("OPENCODE_EXPERIMENTAL_ICON_DISCOVERY".into(), "true".into());
     env.insert("OPENCODE_EXPERIMENTAL_FILEWATCHER".into(), "true".into());
     env.insert("OPENCODE_CLIENT".into(), "desktop".into());
@@ -86,7 +103,12 @@ fn apply_service_overrides(env: &mut BTreeMap<String, String>, _isolated: bool) 
     // deterministic location to initialize before the first launch.
     if let Some(data) = crate::dirs::data() {
         let service_root = data.join("service");
+        env.insert("KODA_ROOT".into(), data.to_string_lossy().into_owned());
         env.insert("KODA_SERVICE_ROOT".into(), service_root.to_string_lossy().into_owned());
+        env.insert(
+            "OPENCODE_CONFIG_DIR".into(),
+            service_root.join("config").to_string_lossy().into_owned(),
+        );
         env.insert("XDG_STATE_HOME".into(), service_root.join("state").to_string_lossy().into_owned());
     }
 

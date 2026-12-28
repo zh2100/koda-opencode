@@ -314,9 +314,10 @@ impl App {
 
     pub(crate) fn sync_browser_openers(&mut self) -> bool {
         let mut changed = self.sync_browser_strip_tabs();
-        if let Some(sid) = self.panel_session_id().map(str::to_owned)
-            && let Some(active) = self.active_browser_tab_id()
+        if let Some(sid) = self.panel_session_id()
+            && let Some(active) = self.strip_browser_tab(sid)
         {
+            let sid = sid.to_owned();
             let prev = self.workspace_panes.browser.openers.last_selected.insert(sid, active);
             if prev != Some(active) {
                 self.workspace_panes.browser.openers.on_select(prev, active);

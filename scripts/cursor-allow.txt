@@ -30,6 +30,7 @@ crates/session-view/src/user_quotes.rs | Pointer | 1 | a quote that expands: pac
 features/composer-input/src/attachments/toast.rs | Pointer | 1 | an upload's cancel: packages/app/src/composer/attachments/attachments.css:85
 features/settings/src/mode_card.rs | Pointer | 1 | the layout and navigation cards: packages/app/src/settings/general/interface-mode.css:23
 features/settings/src/pages/about.rs | Pointer | 1 | the version that copies: packages/app/src/settings/settings.css:313 .settings-about-version
+features/settings/src/pages/providers/rows.rs | Pointer | 2 | Console group toggle and provider item: packages/app/src/settings/settings.css:1107,1154
 features/settings/src/pages/about/notices.rs | Pointer | 1 | a notice's License disclosure: packages/app/src/settings/settings.css:466 .settings-notice summary
 features/settings/src/pages/console_link.rs | Pointer | 2 | Console's name and "replaced" links: packages/app/src/settings/settings.css:2359 and :2390
 features/settings/src/pages/project.rs | Pointer | 1 | Retry after a failed save: packages/app/src/settings/workspaces/project.css:298
@@ -54,6 +55,7 @@ crates/opencode-ui/src/widgets.rs | NotAllowed | 1 | `not_allowed`, for a disabl
 crates/session-view/src/dock/mod.rs | NotAllowed | 1 | a dock's disabled button (button-v2): packages/ui/src/actions/button/button.css:112-344, submit.css:79
 crates/session-view/src/dock/question/classic.rs | NotAllowed | 1 | a progress segment while sending (a disabled button): packages/session-ui/src/components/question-prompt.css:140
 features/settings/src/pages/worktrees.rs | NotAllowed | 2 | More options and Delete while busy (IconButton disabled, packages/app/src/settings/workspaces/workspaces.tsx:476,550): packages/ui/src/actions/icon-button/icon-button.css:126
+features/settings/src/pages/controls.rs | NotAllowed | 1 | disabled ghost and ghost-muted buttons: packages/ui/src/actions/button/button.css:244,282
 features/office/src/pages.rs | NotAllowed | 1 | a disabled preview control (ghost-muted IconButton): packages/ui/src/actions/icon-button/icon-button.css:126
 apps/desktop/src/shell/view/home/projects.rs | NotAllowed | 1 | Add project while the server is down (IconButton disabled, packages/app/src/home/projects/view.tsx:250): icon-button.css:126
 apps/desktop/src/shell/view/home/servers.rs | NotAllowed | 1 | a server row's Add project while it is down (IconButton disabled, packages/app/src/home/projects/view.tsx:541): icon-button.css:126
@@ -73,7 +75,7 @@ crates/session-view/src/tools/plain.rs | link | 1 | a URL in a tool's text: offi
 crates/session-view/src/turn_errors.rs | link | 1 | Switch model, with the arrow (see its Default above)
 features/connect/src/welcome.rs | link | 1 | the usage link, with the arrow (see its Default above)
 features/settings/src/rows.rs | link | 1 | a.settings-link: packages/app/src/settings/settings.css:777 pointer
-features/settings/src/pages/about.rs | link | 3 | .settings-about-content a and .settings-about-link: packages/app/src/settings/settings.css:395 and :410 pointer
+features/settings/src/pages/about.rs | link | 1 | third-party notices: packages/app/src/settings/settings.css:388,403 (.settings-about-content a and .settings-about-link)
 features/settings/src/pages/about/notices.rs | link | 2 | a notice's name, with the arrow (see its Default above)
 features/settings/src/pages/appearance.rs | link | 1 | a.settings-link (the themes docs): packages/app/src/settings/settings.css:777 pointer
 features/settings/src/pages/extensions.rs | link | 1 | .settings-extension-link: packages/desktop/src/renderer/styles.css:47-49 pointer

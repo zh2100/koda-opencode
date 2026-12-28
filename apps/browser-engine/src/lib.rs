@@ -7,43 +7,46 @@
 //! The main thread sleeps until something happens: a message from the app, a connection, or
 //! the time CEF asked to do its work at (`external_message_pump`). Nothing polls.
 
-mod context;
-#[cfg(windows)]
-mod d3d_frames;
-mod downloads;
-#[cfg(target_os = "linux")]
-mod dmabuf_frames;
-mod engine;
-mod extensions;
-pub mod helper;
-mod output;
-mod permissions;
-mod handlers;
-mod keys;
-#[cfg(target_os = "linux")]
-mod linux_gpu;
-#[cfg(target_os = "macos")]
-mod mac_app;
+mod connection;
+use connection::accept_connections;
+
 mod agent;
 mod cdp_ledger;
 mod cef_runtime;
 mod clear_storage;
 mod clipboard_gate;
+mod context;
 mod cookies;
+#[cfg(windows)]
+mod d3d_frames;
 mod diagnostics;
+#[cfg(target_os = "linux")]
+mod dmabuf_frames;
+mod downloads;
+mod engine;
+mod extensions;
 mod favicon;
+mod find;
 mod frame_authority;
 mod frame_crop;
-mod find;
+mod handlers;
+pub mod helper;
 mod input_fps;
 mod input_guard;
+mod keys;
+#[cfg(target_os = "linux")]
+mod linux_gpu;
+#[cfg(target_os = "macos")]
+mod mac_app;
 mod media_gate;
-mod notification_gate;
 mod menu;
 mod menu_extras;
 #[cfg(windows)]
 mod modal_pump;
+mod notification_gate;
+mod output;
 mod passkeys;
+mod permissions;
 mod preview;
 mod profile;
 mod prompts;
@@ -95,8 +98,13 @@ const FRAME_RETRY: Duration = Duration::from_millis(2);
 /// What wakes the main thread.
 pub enum Event {
     /// Connection `id`, and the half the engine writes to; its messages follow as `Host`.
-    Connected { id: u64, writer: UnixStream },
-    Disconnected { id: u64 },
+    Connected {
+        id: u64,
+        writer: UnixStream,
+    },
+    Disconnected {
+        id: u64,
+    },
     Host(Box<HostMsg>),
     /// CEF wants `cef::do_message_loop_work` in this many milliseconds (now when 0 or less).
     Pump(i64),
@@ -160,9 +168,7 @@ pub unsafe extern "C" fn RunWinMain(
         "Windows browser engine RunWinMain requires non-null sandbox_info from CEF bootstrap.exe"
     );
     let _ = cef::api_hash(cef::sys::CEF_API_VERSION_LAST, 0);
-    let main_args = cef::MainArgs {
-        instance: cef::sys::HINSTANCE(h_instance.cast()),
-    };
+    let main_args = cef::MainArgs { instance: cef::sys::HINSTANCE(h_instance.cast()) };
     let mut helper_app = helper::new_helper_app();
     let exit_code = cef::execute_process(Some(&main_args), Some(&mut helper_app), sandbox_info.cast());
     if exit_code >= 0 {
@@ -171,10 +177,7 @@ pub unsafe extern "C" fn RunWinMain(
     run_browser(sandbox_info, Some(main_args))
 }
 
-pub fn run_browser(
-    sandbox_info: *mut std::ffi::c_void,
-    main_args_override: Option<cef::MainArgs>,
-) -> i32 {
+pub fn run_browser(sandbox_info: *mut std::ffi::c_void, main_args_override: Option<cef::MainArgs>) -> i32 {
     let args: Vec<String> = std::env::args().collect();
     if args.iter().any(|a| a == "--print-cef-dir") {
         if let Some(dir) = option_env!("OPENCODE_CEF_DIR") {
@@ -189,23 +192,23 @@ pub fn run_browser(
     #[cfg(target_os = "macos")]
     if cfg!(debug_assertions) && args.iter().any(|a| a == "--print-profile-decision") {
         let profile = profile::Profile::open();
-        println!(
-            "key={} lasting={} root={}",
-            mac_app::cookie_key().name(),
-            !profile.temporary,
-            profile.root.display()
-        );
+        println!("key={} lasting={} root={}", mac_app::cookie_key().name(), !profile.temporary, profile.root.display());
         return 0;
     }
     let arg = |name: &str| args.iter().position(|a| a == name).and_then(|i| args.get(i + 1));
     // `--trace-startup` (or OPENCODE_BROWSER_ENGINE_TRACE in the environment, which reaches an
     // engine the app starts): each start step's µs since main and its wall time, on stderr.
     let entered = Instant::now();
-    let trace = args.iter().any(|a| a == "--trace-startup") || std::env::var_os("OPENCODE_BROWSER_ENGINE_TRACE").is_some();
+    let trace =
+        args.iter().any(|a| a == "--trace-startup") || std::env::var_os("OPENCODE_BROWSER_ENGINE_TRACE").is_some();
     let step = |name: &str| {
         if trace {
             let wall = std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).unwrap_or_default();
-            eprintln!("engine-startup {name} {:.1} unix {:.6}", entered.elapsed().as_secs_f64() * 1e6, wall.as_secs_f64());
+            eprintln!(
+                "engine-startup {name} {:.1} unix {:.6}",
+                entered.elapsed().as_secs_f64() * 1e6,
+                wall.as_secs_f64()
+            );
         }
     };
     step("main");
@@ -214,11 +217,7 @@ pub fn run_browser(
     end_children_with_engine();
     #[cfg(windows)]
     let mut high_res_timer = HighResTimer::new();
-    let ext_specs: Vec<String> = args
-        .windows(2)
-        .filter(|w| w[0] == "--extension")
-        .map(|w| w[1].clone())
-        .collect();
+    let ext_specs: Vec<String> = args.windows(2).filter(|w| w[0] == "--extension").map(|w| w[1].clone()).collect();
     // Unix: reserve FDs 3 and 4 BEFORE `UnixListener::bind` so the IPC socket lands on FD >= 5
     // and is never clobbered when `CdpPipe::create` places Chromium's pipe ends on FDs 3 and 4.
     if !ext_specs.is_empty() {
@@ -295,24 +294,17 @@ pub fn run_browser(
         }
         None
     };
-    let io_pipes_switch = ext_pipe_bundle
-        .as_ref()
-        .and_then(|(p, _, _)| p.io_pipes_switch().map(str::to_owned));
+    let io_pipes_switch = ext_pipe_bundle.as_ref().and_then(|(p, _, _)| p.io_pipes_switch().map(str::to_owned));
 
     // Full parallel hardware-accelerated SHA-256 tree verification runs concurrently with
     // `cef::initialize()` (~35-60 ms hidden completely behind CEF's ~135 ms init).
     if !candidates.is_empty() {
         let verify_tx = events.clone();
         let verify_stub_root = stub_root.clone();
-        let _ = std::thread::Builder::new()
-            .name("engine-ext-verify".into())
-            .spawn(move || {
-                let res = extensions::integrity::verify_candidates_parallel(
-                    candidates,
-                    verify_stub_root.as_deref(),
-                );
-                let _ = verify_tx.send(Event::ExtensionsVerified(res));
-            });
+        let _ = std::thread::Builder::new().name("engine-ext-verify".into()).spawn(move || {
+            let res = extensions::integrity::verify_candidates_parallel(candidates, verify_stub_root.as_deref());
+            let _ = verify_tx.send(Event::ExtensionsVerified(res));
+        });
     }
     let client_writer: Arc<Mutex<Option<(u64, Arc<UnixStream>)>>> = Arc::default();
     accept_connections(listener, events.clone(), Arc::clone(&previews));
@@ -356,14 +348,7 @@ pub fn run_browser(
     let menu_storage_dir = _cef.download_roots().profile.join("opencode-ext-menus");
     let ext_host = ext_pipe_bundle.map(|(pipe, rx_in, wake)| {
         pipe.mark_adopted_by_cef();
-        extensions::ExtensionHost::new(
-            pipe,
-            rx_in,
-            wake,
-            stub_dirs_by_id,
-            stub_root.clone(),
-            Some(menu_storage_dir),
-        )
+        extensions::ExtensionHost::new(pipe, rx_in, wake, stub_dirs_by_id, stub_root.clone(), Some(menu_storage_dir))
     });
     step("cef_initialized");
     #[cfg(windows)]
@@ -419,14 +404,8 @@ pub fn run_browser(
         pre_rejected,
     );
     #[cfg(target_os = "macos")]
-    let mut manager = EngineManager::new(
-        out_tx,
-        _cef.download_roots(),
-        events.clone(),
-        previews,
-        ext_host,
-        pre_rejected,
-    );
+    let mut manager =
+        EngineManager::new(out_tx, _cef.download_roots(), events.clone(), previews, ext_host, pre_rejected);
     step("manager");
     let mut first_message = true;
     let start = Instant::now();
@@ -527,11 +506,7 @@ pub fn run_browser(
         }
         let now = Instant::now();
         #[cfg(target_os = "macos")]
-        let max_pump = if !manager.has_awake_tabs() {
-            IDLE_PUMP_DELAY
-        } else {
-            MAX_PUMP_DELAY
-        };
+        let max_pump = if !manager.has_awake_tabs() { IDLE_PUMP_DELAY } else { MAX_PUMP_DELAY };
         #[cfg(not(target_os = "macos"))]
         let max_pump = MAX_PUMP_DELAY;
         let cap = if now < busy_until { BUSY_PUMP_DELAY } else { max_pump };
@@ -603,101 +578,6 @@ pub fn run_browser(
     0
 }
 
-/// Accepts the app's connections on a thread of its own (the last one is the app) and starts
-/// reading each at once, so its first messages wait in the queue while CEF starts.
-fn accept_connections(
-    listener: UnixListener,
-    events: Sender<Event>,
-    previews: Arc<preview::PreviewRegistry>,
-) {
-    std::thread::Builder::new()
-        .name("engine-sock-accept".into())
-        .spawn(move || {
-            for (id, stream) in (1u64..).zip(listener.incoming()) {
-                let Ok(stream) = stream else { continue };
-                let Ok(writer) = stream.try_clone() else { continue };
-                if events.send(Event::Connected { id, writer }).is_err() {
-                    break;
-                }
-                read_messages(id, stream, events.clone(), Arc::clone(&previews));
-            }
-        })
-        .expect("spawn engine-sock-accept");
-}
-
-/// Reads connection `id`'s messages on a thread of its own until it closes.
-/// Routes preview data frames (`PreviewResponse{Head,Chunk,End}`) directly into `previews` so
-/// streaming preview bytes NEVER enter the lossless control `events` channel.
-fn read_messages(
-    id: u64,
-    stream: UnixStream,
-    events: Sender<Event>,
-    previews: Arc<preview::PreviewRegistry>,
-) {
-    let _ = std::thread::Builder::new().name("engine-sock-rx".into()).spawn(move || {
-        // Hard cap on one NDJSON command line from the host (32 MiB accommodates large cookie
-        // import batches and base64 preview chunks while stopping unbounded allocation).
-        const MAX_WIRE_LINE_BYTES: usize = 32 * 1024 * 1024;
-        let mut reader = BufReader::new(stream);
-        let mut buf: Vec<u8> = Vec::new();
-        'outer: loop {
-            buf.clear();
-            let mut oversized = false;
-            loop {
-                let Ok(avail) = reader.fill_buf() else { break 'outer };
-                if avail.is_empty() {
-                    if buf.is_empty() {
-                        break 'outer;
-                    }
-                    break;
-                }
-                if let Some(pos) = avail.iter().position(|&b| b == b'\n') {
-                    if !oversized && buf.len() + pos <= MAX_WIRE_LINE_BYTES {
-                        buf.extend_from_slice(&avail[..pos]);
-                    } else {
-                        oversized = true;
-                    }
-                    reader.consume(pos + 1);
-                    break;
-                }
-                let n = avail.len();
-                if !oversized && buf.len() + n <= MAX_WIRE_LINE_BYTES {
-                    buf.extend_from_slice(avail);
-                } else {
-                    oversized = true;
-                    buf.clear();
-                }
-                reader.consume(n);
-            }
-            if oversized || buf.is_empty() {
-                continue;
-            }
-            let Ok(line) = std::str::from_utf8(&buf) else { continue };
-            if line.trim().is_empty() {
-                continue;
-            }
-            let Ok(msg) = serde_json::from_str::<HostMsg>(line) else { continue };
-            match msg {
-                HostMsg::PreviewResponseHead { req_id, ok, status, mime, content_length, content_range } => {
-                    previews.deliver_head(req_id, ok, status, &mime, content_length, content_range);
-                }
-                HostMsg::PreviewResponseChunk { req_id, data_b64 } => {
-                    previews.deliver_chunk(req_id, &data_b64);
-                }
-                HostMsg::PreviewResponseEnd { req_id, ok } => {
-                    previews.deliver_end(req_id, ok);
-                }
-                other => {
-                    if events.send(Event::Host(Box::new(other))).is_err() {
-                        return;
-                    }
-                }
-            }
-        }
-        let _ = events.send(Event::Disconnected { id });
-    });
-}
-
 /// Puts the engine in a job that ends every process in it when the engine's last handle to it
 /// goes, that is when the engine exits however it exits: CEF's renderers, GPU and utility
 /// processes never outlive it.
@@ -705,8 +585,8 @@ fn read_messages(
 #[allow(unsafe_code)]
 fn end_children_with_engine() {
     use windows::Win32::System::JobObjects::{
-        AssignProcessToJobObject, CreateJobObjectW, JOB_OBJECT_LIMIT_KILL_ON_JOB_CLOSE, JOBOBJECT_EXTENDED_LIMIT_INFORMATION,
-        JobObjectExtendedLimitInformation, SetInformationJobObject,
+        AssignProcessToJobObject, CreateJobObjectW, JOB_OBJECT_LIMIT_KILL_ON_JOB_CLOSE,
+        JOBOBJECT_EXTENDED_LIMIT_INFORMATION, JobObjectExtendedLimitInformation, SetInformationJobObject,
     };
     use windows::Win32::System::Threading::GetCurrentProcess;
     // SAFETY: plain Win32 calls on a job this process owns; the handle is kept open on purpose
@@ -715,7 +595,12 @@ fn end_children_with_engine() {
         let Ok(job) = CreateJobObjectW(None, windows::core::PCWSTR::null()) else { return };
         let mut limits = JOBOBJECT_EXTENDED_LIMIT_INFORMATION::default();
         limits.BasicLimitInformation.LimitFlags = JOB_OBJECT_LIMIT_KILL_ON_JOB_CLOSE;
-        let set = SetInformationJobObject(job, JobObjectExtendedLimitInformation, (&raw const limits).cast(), size_of::<JOBOBJECT_EXTENDED_LIMIT_INFORMATION>() as u32);
+        let set = SetInformationJobObject(
+            job,
+            JobObjectExtendedLimitInformation,
+            (&raw const limits).cast(),
+            size_of::<JOBOBJECT_EXTENDED_LIMIT_INFORMATION>() as u32,
+        );
         if set.is_ok() {
             let _ = AssignProcessToJobObject(job, GetCurrentProcess());
         }
@@ -731,9 +616,7 @@ fn default_socket_path() -> PathBuf {
 fn default_socket_path() -> PathBuf {
     let home = std::env::var("HOME").unwrap_or_else(|_| "/tmp".into());
     let uid = unsafe { libc::geteuid() };
-    PathBuf::from(home)
-        .join("Library/Caches/co.anomaly.opencode")
-        .join(format!("browser-{uid}.sock"))
+    PathBuf::from(home).join("Library/Caches/co.anomaly.opencode").join(format!("browser-{uid}.sock"))
 }
 
 /// Explicit state machine scoping Windows' 1 ms timer period (`timeBeginPeriod(1)`) to active
@@ -781,8 +664,8 @@ impl HighResTimer {
     fn new() -> Self {
         use windows::Win32::System::Threading::{
             GetCurrentProcess, PROCESS_POWER_THROTTLING_CURRENT_VERSION,
-            PROCESS_POWER_THROTTLING_IGNORE_TIMER_RESOLUTION, PROCESS_POWER_THROTTLING_STATE,
-            ProcessPowerThrottling, SetProcessInformation,
+            PROCESS_POWER_THROTTLING_IGNORE_TIMER_RESOLUTION, PROCESS_POWER_THROTTLING_STATE, ProcessPowerThrottling,
+            SetProcessInformation,
         };
         let state = PROCESS_POWER_THROTTLING_STATE {
             Version: PROCESS_POWER_THROTTLING_CURRENT_VERSION,

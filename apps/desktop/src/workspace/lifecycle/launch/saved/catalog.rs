@@ -84,7 +84,7 @@ pub(crate) fn save(s: &App) {
                 "id": m.id,
                 "providerID": m.provider,
                 "name": if m.latest { format!("{} (latest)", m.name) } else { m.name.clone() },
-                "variants": m.variants.iter().map(|id| json!({ "id": id })).collect::<Vec<_>>(),
+                "variants": pickers.cached_efforts(m),
                 // Whether its tokens cost money is all the header's usage asks of the cost, and
                 // whether its input does all that makes one of OpenCode's models free.
                 "cost": [{ "input": if paid(m) && !m.free { 1.0 } else { 0.0 }, "output": if paid(m) { 1.0 } else { 0.0 } }],

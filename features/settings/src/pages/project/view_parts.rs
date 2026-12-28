@@ -382,8 +382,3 @@ pub fn options_with<H: SettingsHost + PopupHost + 'static>(
         })
         .child(icon(&ic::OUTLINE_DOTS, 16.0).color(p.icon_muted))
 }
-
-
-
-
-

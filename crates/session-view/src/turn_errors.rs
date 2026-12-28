@@ -11,7 +11,6 @@ use opencode_kit::model::{Assistant, Notice, NoticeKind, Retry, StepError, capit
 use rune::{El, Link, LinkPaint, LocalTime, Span, Tx, col, icon, row, text};
 
 use crate::TimelineHost;
-use crate::pickers::variant_label;
 use crate::palette::Pal;
 use crate::style::{UI, UI_MED, readable};
 
@@ -633,7 +632,7 @@ fn switched_divider<S: TimelineHost>(
             } else {
                 opencode_i18n::t!(
                     "ui.sessionTimeline.notice.variantSwitched",
-                    variant = variant_label(&model.provider, &model.variant)
+                    variant = s.model_effort_label(model)
                 )
             };
             (label, None)
@@ -655,10 +654,13 @@ fn switched_divider<S: TimelineHost>(
             .child(dot("lead-dot"));
     }
     words = words.child(faint("label", label));
-    if let Some(v) = variant {
-        words = words
-            .child(dot("dot"))
-            .child(text(variant_label(&model.provider, v)).key("variant").font(UI).color(p.faint));
+    if variant.is_some() {
+        words = words.child(dot("dot")).child(
+            text(s.model_effort_label(model))
+                .key("variant")
+                .font(UI)
+                .color(p.faint),
+        );
     }
     crate::compaction::divider_of(s, p, words, run)
 }

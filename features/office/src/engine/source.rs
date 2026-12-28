@@ -19,6 +19,18 @@ use super::installer::{Distrust, Fault, OFFICE_ENGINE_REVISION, TRUST_MARKER, Ve
 #[cfg(not(target_arch = "wasm32"))]
 pub(crate) const MAX_ARCHIVE_BYTES: u64 = 512 * 1024 * 1024;
 
+// For the OOXML formats in packages/app/src/components/prompt-input/files.ts,
+// Koda's Windows viewer uses the engine shipped next to koda.exe. An invalid
+// pin or a missing archive must never switch it back to a remote release.
+#[cfg(windows)]
+const BUNDLE: Option<&str> = option_env!("KODA_OFFICE_BUNDLE");
+#[cfg(not(windows))]
+const BUNDLE: Option<&str> = None;
+
+pub(crate) fn bundled() -> bool {
+    BUNDLE.is_some()
+}
+
 /// The index's URL: `https://`, `http://` (loopback only, unless the trust rule is a publisher or
 /// hashes), or `file:`. Set when the app is built (`OPENCODE_OFFICE_ENGINE_SOURCE`).
 pub const SOURCE: &str = match option_env!("OPENCODE_OFFICE_ENGINE_SOURCE") {
@@ -114,17 +126,66 @@ fn inputs() -> (String, String) {
 
 /// Whether this build has both a source and a trust rule to download an office engine.
 pub fn configured() -> bool {
+    if bundled() {
+        return true;
+    }
     let (source, trust) = inputs();
     TARGET != "unsupported" && !source.trim().is_empty() && !trust.trim().is_empty()
 }
 
 /// The configured source URL (for diagnostics and `--office-check`).
 pub fn source_url() -> String {
+    if bundled() {
+        return "koda-office.tar.zst".to_owned();
+    }
     inputs().0
 }
 
 #[cfg(not(target_arch = "wasm32"))]
+fn bundle_identity(pin: &str) -> Result<(Version, u64, &str), Fault> {
+    let mut fields = pin.split(':');
+    if fields.next() != Some("koda-office-v1") || fields.next() != Some(TARGET) {
+        return Err(Fault::Untrusted(Distrust::Rule));
+    }
+    let version = fields.next().and_then(Version::parse).ok_or(Fault::Corrupt)?;
+    if !version.accepted() {
+        return Err(Fault::Incompatible { expected: OFFICE_ENGINE_REVISION, served: version });
+    }
+    let size = fields
+        .next()
+        .and_then(|s| s.parse::<u64>().ok())
+        .filter(|n| (1..=MAX_ARCHIVE_BYTES).contains(n))
+        .ok_or(Fault::Corrupt)?;
+    let hash = fields.next().ok_or(Fault::Corrupt)?;
+    if fields.next().is_some() || hash.len() != 64 || !hash.bytes().all(|b| b.is_ascii_hexdigit()) {
+        return Err(Fault::Untrusted(Distrust::Rule));
+    }
+    Ok((version, size, hash))
+}
+
+#[cfg(not(target_arch = "wasm32"))]
+fn bundled_release(pin: &str) -> Result<Release, Fault> {
+    let (version, size, hash) = bundle_identity(pin)?;
+    let path = std::env::current_exe().map_err(|_| Fault::Corrupt)?.with_file_name("koda-office.tar.zst");
+    if super::installer::is_reparse_or_symlink(&path) || !path.metadata().is_ok_and(|m| m.is_file() && m.len() == size) {
+        return Err(Fault::Corrupt);
+    }
+    // file_path decodes percent escapes, including literal % sequences in a Windows folder name.
+    let path = path.to_str().ok_or(Fault::Corrupt)?.replace('%', "%25");
+    Ok(Release {
+        version,
+        url: format!("file:{path}"),
+        size,
+        sha256: hash.to_owned(),
+        trust: Trust::Sha256(vec![hash.to_owned()]),
+    })
+}
+
+#[cfg(not(target_arch = "wasm32"))]
 pub(crate) fn latest() -> Result<Release, Fault> {
+    if let Some(pin) = BUNDLE {
+        return bundled_release(pin);
+    }
     let (source, trust) = inputs();
     let source = source.trim();
     if source.is_empty() || trust.trim().is_empty() {
@@ -187,7 +248,16 @@ pub(crate) fn marker(trust: &Trust, sha256: &str) -> String {
 
 #[cfg(not(target_arch = "wasm32"))]
 pub(crate) fn accepts_install(version_dir: &std::path::Path) -> bool {
-    let Some(trust) = parse_trust(&inputs().1) else { return false };
+    let trust = if let Some(pin) = BUNDLE {
+        let Ok((version, _, hash)) = bundle_identity(pin) else { return false };
+        if version_dir.file_name().and_then(|s| s.to_str()).and_then(Version::parse) != Some(version) {
+            return false;
+        }
+        Trust::Sha256(vec![hash.to_owned()])
+    } else {
+        let Some(trust) = parse_trust(&inputs().1) else { return false };
+        trust
+    };
     let marker = std::fs::read_to_string(version_dir.join(TRUST_MARKER)).ok();
     match (marker.as_deref().map(str::trim), &trust) {
         (_, Trust::Local) => true,

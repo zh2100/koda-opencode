@@ -1,8 +1,11 @@
 pub mod background_notice;
 pub mod idle;
-pub mod image_generation;
+#[path = "image/edit.rs"]
 pub mod image_edit;
+#[path = "image/editor.rs"]
 pub mod image_editor;
+#[path = "image/generation.rs"]
+pub mod image_generation;
 pub mod jobs;
 pub mod launch;
 pub mod new_session;

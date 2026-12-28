@@ -51,7 +51,7 @@ pub(super) fn session_body(s: &App, p: &Pal, id: &str, page: El, with_header: bo
             // Nor does a session whose folder is gone (`region.tsx`: `above` hides while `missing()`).
             let pill_list = if child || crate::location_missing::replaces_composer(s) { Vec::new() } else { pills(s, p, id) };
             let has_pills = !pill_list.is_empty();
-            // A long transcript's projection fills in above its newest rows on the frame after its first.
+            // History may take several polls to project. Invalidate once when the older rows land.
             let inputs = (
                 (p.theme, p.generation, p.dark, p.readable, opencode_ui::readability::stamp()),
                 opencode_i18n::locale().id(),
@@ -77,35 +77,40 @@ pub(super) fn session_body(s: &App, p: &Pal, id: &str, page: El, with_header: bo
             );
             let lane = session_view::jump::lane(has_pills);
             let top = if with_header { session_view::style::HEADER_H } else { 0.0 };
+            let transcript = rune::Tracked::untracked(&s.transcripts)
+                .get(shown)
+                .filter(|_| !s.loading_session(id));
             let scroll_fade = rune::region_with("timeline-fade", (id, shown, inputs), || {
-                let t = rune::Tracked::untracked(&s.transcripts).get(shown).filter(|_| !s.loading_session(id));
                 // The header scrolls with the timeline and sticks over its top (`virtualizer.tsx:1175`).
                 // A session its server hasn't listed yet (a launch offline) is named by what its tab saved.
                 let saved = s.session(shown).is_none().then(|| s.tabs.iter().find(|t| t.id == shown && t.kind == crate::tabs::TabKind::Session && !t.title.is_empty())).flatten().map(|t| {
                     opencode_kit::model::SessionInfo { id: t.id.clone(), title: t.title.clone(), directory: t.directory.clone(), ..Default::default() }
                 });
-                let head = with_header.then(|| header(s, p, s.session(shown).or(saved.as_ref()), t));
-                let scroll = session_view::timeline::timeline(s, p, shown, t, lane, head);
+                let head = with_header.then(|| header(s, p, s.session(shown).or(saved.as_ref()), transcript));
+                let scroll = session_view::timeline::timeline(s, p, shown, transcript, lane, head);
                 session_view::jump::timeline_scroll(s, p, shown, scroll, has_pills)
             });
             // Previous and Next message read the prompt in view from where it lies (`message_nav`).
             // Scope scrollbar hover to the timeline area above `composer_dock`, matching
             // `jump::over` (`jump.rs:308`) and official `screen.tsx:446-455` + `session-composer-region.tsx:52-60`
             // (where the composer dock is a `z-[70]` sibling above `viewRoot`, not inside it).
-            session_view::jump::over_scroll(s, p, shown, scroll_fade, pill_list, top)
+            let body = session_view::jump::over_scroll(s, p, shown, scroll_fade, pill_list, top)
                 .scroll_bar_hover(&format!("scroll-{shown}"))
                 .on_layout_tx(|s: &mut App, r: [f32; 4], tx: &mut Tx| {
-                s.kernel.slots.get_mut(&crate::message_nav::MESSAGE_NAV).view = Some(r);
-                if let Some((id, row, place_y)) = s.layout.narrow.reading.borrow_mut().take()
-                    && s.narrow() && s.active_session_id() == Some(id.as_str()) && !s.timeline_fx.ends.due(&id)
-                {
-                    // Official preserves `scrollTop` across the wide-to-narrow crossing while
-                    // dropping the 48 pt wide header offset (`virtualizer.tsx:155,1206`: 64 -> 16).
-                    tx.scroll_key_to(row, place_y - session_view::style::HEADER_H);
-                    return;
-                }
-                tx.live_only();
-            })
+                    s.kernel.slots.get_mut(&crate::message_nav::MESSAGE_NAV).view = Some(r);
+                    if let Some((id, row, place_y)) = s.layout.narrow.reading.borrow_mut().take()
+                        && s.narrow()
+                        && s.active_session_id() == Some(id.as_str())
+                        && !s.timeline_fx.ends.due(&id)
+                    {
+                        // Official preserves `scrollTop` across the wide-to-narrow crossing while
+                        // dropping the 48 pt wide header offset (`virtualizer.tsx:155,1206`: 64 -> 16).
+                        tx.scroll_key_to(row, place_y - session_view::style::HEADER_H);
+                        return;
+                    }
+                    tx.live_only();
+                });
+            session_view::node_navigation::overlay(s, p, shown, transcript, body, top)
         }
         None => {
             let head = with_header.then(|| {

@@ -220,8 +220,11 @@ pub fn open(kind: Kind, bytes: Vec<u8>, size: usize, waker: Option<rune::Waker>,
                     },
                 );
             }
-            EngineStatus::Starting if engine::is_installed() => {
-                // Already on disk: sidecar starts in milliseconds, so wait briefly for real metadata.
+            EngineStatus::Starting | EngineStatus::Verifying | EngineStatus::Downloading { .. }
+                if (kind == Kind::Spreadsheet && engine::source::bundled()) || matches!(current_status, EngineStatus::Starting) && engine::is_installed() =>
+            {
+                // The plugin keeps the sheet names returned by OpenAsync for the lifetime of
+                // the workbook. Wait through local installation so the first workbook gets tabs.
                 r.docs.insert(
                     id,
                     Doc {

@@ -13,7 +13,7 @@ pub const NOTIFICATION_ICON: &str = "notification-icon.png";
 
 const UNINSTALL: &str = r"Software\Microsoft\Windows\CurrentVersion\Uninstall";
 
-fn entry_key(p: &Product) -> String {
+pub(super) fn entry_key(p: &Product) -> String {
     format!(r"{UNINSTALL}\{}", p.id())
 }
 
@@ -139,7 +139,7 @@ pub fn write_identity(p: &Product, root: &Path) -> Result<(), String> {
 }
 
 
-fn identity_key(p: &Product) -> String {
+pub(super) fn identity_key(p: &Product) -> String {
     format!(r"Software\Classes\AppUserModelId\{}", p.id())
 }
 

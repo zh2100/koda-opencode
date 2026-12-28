@@ -416,4 +416,3 @@ pub(super) const ROWS: &[Row] = &[
         "bash zsh powershell",
     ),
 ];
-

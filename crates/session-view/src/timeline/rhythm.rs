@@ -152,7 +152,21 @@ pub(crate) fn prose_bottom_trim(body: &str) -> f32 {
     {
         return 0.0;
     }
-    // Streaming inside an unclosed fenced block: the final rendered block is a code card, not prose.
+    // Most replies have no fences. Avoid splitting and trimming every line of those replies.
+    if may_have_fence(trimmed) && has_open_fence(trimmed) {
+        return 0.0;
+    }
+    line_insets(atx_heading(last).unwrap_or_else(|| crate::style::md_font(true))).1
+}
+
+/// Byte searches are exact for ASCII delimiters, including inside UTF-8 text. Keep the
+/// line parser below as the authority on whether a candidate actually opens a fence.
+pub(super) fn may_have_fence(body: &str) -> bool {
+    memchr::memmem::find(body.as_bytes(), b"```").is_some()
+        || memchr::memmem::find(body.as_bytes(), b"~~~").is_some()
+}
+
+fn has_open_fence(trimmed: &str) -> bool {
     let mut open_fence: Option<u8> = None;
     for line in trimmed.lines() {
         let l = line.trim_start();
@@ -166,10 +180,7 @@ pub(crate) fn prose_bottom_trim(body: &str) -> f32 {
             open_fence = Some(b'~');
         }
     }
-    if open_fence.is_some() {
-        return 0.0;
-    }
-    line_insets(atx_heading(last).unwrap_or_else(|| crate::style::md_font(true))).1
+    open_fence.is_some()
 }
 
 /// Words. Every prose row trims its own bottom half-leading via `.mb(-prose_bottom_trim(body))`

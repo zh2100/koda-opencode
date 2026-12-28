@@ -216,6 +216,3 @@ pub fn no_results_words(p: &Pal, query: &str) -> Vec<El> {
         })
         .collect()
 }
-
-
-

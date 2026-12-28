@@ -108,7 +108,8 @@ if (-not (Test-Path (Join-Path $cefDir 'archive.json'))) {
   Get-ChildItem (Join-Path $root 'Resources') | Move-Item -Destination $cefDir
   foreach ($name in 'CMakeLists.txt', 'cmake', 'include', 'libcef_dll', 'CREDITS.html', 'LICENSE.txt') { Move-Item (Join-Path $root $name) $cefDir }
   $sha1 = (Get-FileHash -Algorithm SHA1 $download).Hash.ToLower()
-  @{ type = 'minimal'; name = $archiveName; sha1 = $sha1 } | ConvertTo-Json | Set-Content -Encoding utf8NoBOM (Join-Path $cefDir 'archive.json')
+  $metadata = @{ type = 'minimal'; name = $archiveName; sha1 = $sha1 } | ConvertTo-Json
+  [IO.File]::WriteAllText((Join-Path $cefDir 'archive.json'), $metadata)
   Remove-Item -Recurse -Force $unpack
 }
 
@@ -118,7 +119,17 @@ if ($Component -ne 'Cef' -and -not $SkipBuild) {
   $cargoArgs = @('build', '--release', '--locked', '--manifest-path', (Join-Path $Engine 'Cargo.toml'), '--lib', '--target', $T.Triple, '--target-dir', $TargetDir)
   $rustflags = $env:RUSTFLAGS
   $env:RUSTFLAGS = '-C target-feature=+crt-static -C link-arg=/NODEFAULTLIB:libucrt.lib -C link-arg=/DEFAULTLIB:ucrt.lib'
-  try { if ($Cargo -like '*.ps1') { & pwsh -NoProfile $Cargo @cargoArgs } else { & $Cargo @cargoArgs } } finally { $env:RUSTFLAGS = $rustflags }
+  try {
+    if ($Cargo -like '*.ps1' -and (Test-Path -LiteralPath $Cargo)) {
+      & pwsh -NoProfile $Cargo @cargoArgs
+    } elseif (Test-Path -LiteralPath $Cargo -PathType Leaf) {
+      & $Cargo @cargoArgs
+    } else {
+      # Also accept the desktop packager's command prefix (e.g. cargo +1.99.1).
+      $parts = $Cargo -split ' '
+      & $parts[0] @($parts | Select-Object -Skip 1) @cargoArgs
+    }
+  } finally { $env:RUSTFLAGS = $rustflags }
   if ($LASTEXITCODE -ne 0) { throw 'cargo build failed' }
 }
 $bin = Join-Path $TargetDir "$($T.Triple)\release"
@@ -137,7 +148,7 @@ New-Item -ItemType Directory -Force $app | Out-Null
 $locales = @()
 if ($Component -ne 'Wrapper') {
   New-Item -ItemType Directory -Force (Join-Path $app 'locales') | Out-Null
-  $appLocales = (Get-Content -Raw (Join-Path $Repo 'crates\opencode-i18n\locales\locales.json') | ConvertFrom-Json).locales.id
+  $appLocales = (Get-Content -Raw -Encoding UTF8 (Join-Path $Repo 'crates\opencode-i18n\locales\locales.json') | ConvertFrom-Json).locales.id
   $alias = @{ en = 'en-US'; zh = 'zh-CN'; zht = 'zh-TW'; no = 'nb' }
   $locales = @($appLocales | ForEach-Object { if ($alias[$_]) { $alias[$_] } else { $_ } } |
     Where-Object { Test-Path (Join-Path $cefDir "locales\$_.pak") } | Sort-Object -Unique)
@@ -202,12 +213,13 @@ $targetKey = switch ($Component) {
   'Cef'      { "windows-$Arch-cef" }
   'Wrapper'  { "windows-$Arch-wrapper" }
 }
-$index = if (Test-Path $indexPath) { Get-Content -Raw $indexPath | ConvertFrom-Json -AsHashtable } else { $null }
+$index = if (Test-Path $indexPath) { Get-Content -Raw $indexPath | ConvertFrom-Json } else { $null }
 if (-not $index -or $index.release.version -ne "$CefBuild-$Revision") {
-  $index = @{ schema = 1; artifact = 'browser-engine'; release = @{ version = "$CefBuild-$Revision"; targets = @{} } }
+  $index = @{ schema = 1; artifact = 'browser-engine'; release = @{ version = "$CefBuild-$Revision"; targets = [pscustomobject]@{} } }
 }
-$index.release.targets[$targetKey] = @{ url = $name; size = $size; sha256 = $sha256 }
-$index | ConvertTo-Json -Depth 6 | Set-Content -Encoding utf8NoBOM $indexPath
+$index.release.targets | Add-Member -Force -NotePropertyName $targetKey -NotePropertyValue @{ url = $name; size = $size; sha256 = $sha256 }
+# .NET's default WriteAllText writes UTF-8 without a BOM even on Windows PowerShell 5.1.
+[IO.File]::WriteAllText($ExecutionContext.SessionState.Path.GetUnresolvedProviderPathFromPSPath($indexPath), ($index | ConvertTo-Json -Depth 6))
 
 $raw = (Get-ChildItem $app -Recurse -File | Measure-Object Length -Sum).Sum
 Write-Host ("{0}: {1:N0} bytes ({2:N0} unpacked, {3} files, {4} locales)" -f $name, $size, $raw, $entries.Count, $locales.Count)

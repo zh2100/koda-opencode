@@ -25,6 +25,10 @@ fn main() {
         Some(path) => std::fs::read(path).unwrap_or_else(|e| panic!("KODA_SETUP_PAYLOAD {path}: {e}")),
         None => Vec::new(),
     };
+    // Ask bsdtar for the actual file sizes, including when wrapping an already signed archive.
+    // Never derive percentages from compressed byte counts or a previous build's staging tree.
+    let size = payload.as_deref().and_then(unpacked_size).unwrap_or_default();
+    println!("cargo:rustc-env=KODA_UNPACKED_BYTES={size}");
     if std::fs::read(&out).ok().as_deref() != Some(bytes.as_slice()) {
         std::fs::write(&out, &bytes).unwrap_or_else(|e| panic!("{}: {e}", out.display()));
     }
@@ -40,4 +44,15 @@ fn main() {
     if let Err(e) = win_install::resources::embed(&resources) {
         panic!("{e}");
     }
+}
+
+fn unpacked_size(path: &str) -> Option<u64> {
+    let listing = std::process::Command::new("tar").args(["-tvf", path]).output().ok()?;
+    if !listing.status.success() {
+        return None;
+    }
+    let listing = String::from_utf8_lossy(&listing.stdout);
+    listing.lines().filter(|s| s.starts_with('-')).try_fold(0u64, |total, line| {
+        total.checked_add(line.split_whitespace().nth(4)?.parse::<u64>().ok()?)
+    })
 }

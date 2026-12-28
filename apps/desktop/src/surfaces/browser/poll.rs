@@ -440,7 +440,7 @@ impl App {
             || self.workspace_panes.browser.visibility.window.is_hidden()
             || self.settings_open()
             || self.narrow();
-        let session_id = self.panel_session_id().map(str::to_owned);
+        let session_id = self.panel_session_id();
         let panes = OpenPanes::from_open(self.side_open(), self.bottom_open());
         let current_with_pane = self.visible_browser_tabs_with_pane();
         let current: Vec<u64> = current_with_pane.iter().map(|&(_, id)| id).collect();
@@ -487,7 +487,7 @@ impl App {
             let same_track = matches!(
                 &vis.track,
                 PaneTrack::Observed { session_id: prev_sid, panes: prev_panes, visible: prev_vis, visible_panes: prev_vp }
-                    if *prev_sid == session_id && *prev_panes == panes && *prev_vis == current && *prev_vp == current_panes
+                    if prev_sid.as_deref() == session_id && *prev_panes == panes && *prev_vis == current && *prev_vp == current_panes
             );
             if matches!(vis.slide, CloseSlide::Idle)
                 && !side_closing
@@ -498,6 +498,7 @@ impl App {
             }
         }
 
+        let session_id = session_id.map(str::to_owned);
         let now = Instant::now();
         let mut effective = current.clone();
         let pane_vps = rune::Tracked::untracked(&self.workspace_panes.browser).visibility.pane_viewports.get();
@@ -696,7 +697,6 @@ impl App {
         // Wake any visible hibernated tab immediately so returning to a session or switching
         // tabs restores the page seamlessly (skipping offline remote/artifact previews and capping
         // `browser.proxy.required` recovery to one attempt per registered proxy endpoint).
-        let active_id = self.active_browser_tab_id();
         let mut to_wake: Vec<(u64, Option<String>)> = Vec::new();
         for id in self.visible_browser_tabs() {
             let Some(t) = self.workspace_panes.browser.host.tab(id) else { continue };
@@ -723,6 +723,7 @@ impl App {
                 }
             }
         }
+        let active_id = if to_wake.is_empty() { None } else { self.active_browser_tab_id() };
         for (id, proxy_key) in to_wake {
             if let Some(pk) = proxy_key {
                 self.workspace_panes.browser.proxy_wake_tried.insert(id, pk);

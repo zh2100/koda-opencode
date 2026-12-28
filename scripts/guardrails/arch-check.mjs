@@ -317,7 +317,7 @@ for (const coreLib of CORE_FORBID_UNSAFE) {
   }
 }
 
-// Collect tracked files once for Rules 4, 5, 7, 8, 9, 10, 11
+// Collect tracked files and new Rust modules once for Rules 4, 5, 7, 8, 9, 10, 11
 const allTracked = gitLsFiles(root);
 const trackedRs = allTracked.filter((f) => /^(apps|crates|features)\//.test(f) && f.endsWith(".rs"));
 
@@ -463,7 +463,7 @@ let appFieldStats = { direct: 0, wrappers: 0, wrapperSubfields: 0, effective: 0 
   }
 }
 
-// ── Rules 7, 8, 10: Tracked Rust source scans ─────────────────────────────────
+// ── Rules 7, 8, 10: Rust source scans ─────────────────────────────────────────
 
 const TEST_PATH_RE = /(^|\/)(tests\.rs|[^/]+_tests?\.rs|tests\/)/;
 const TEST_ATTR_RE = /#\[\s*(?:test\b|cfg\s*\([^)]*\btest\b)/;

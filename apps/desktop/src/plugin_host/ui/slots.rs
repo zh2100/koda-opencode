@@ -11,7 +11,7 @@ use opencode_plugin_spec::{SlotName, SlotSpec};
 use rune::{El, el};
 use rune_psychoscript::{Data, JsFn};
 
-use super::surfaces::{each, render_opt, render_opt_hashed, want_asleep};
+use super::surfaces::{render_opt, render_opt_hashed, want_asleep};
 use crate::App;
 use crate::palette::Pal;
 use crate::plugin_host::services::map;
@@ -45,31 +45,31 @@ pub fn message_footer_version(app: &App) -> u64 {
     h.finish().max(1)
 }
 
-fn find_slots(app: &App, name: &str) -> Vec<(usize, (SlotSpec, Option<JsFn>))> {
-    let found = each::<(), _>(app, |c| {
-        c.slots
-            .iter()
-            .filter(|s| s.spec.at.as_str() == name)
-            .map(|s| (s.spec.clone(), s.f("render").cloned()))
-            .collect()
-    });
+type Slot = (usize, (SlotSpec, Option<JsFn>));
+
+fn find_slots(app: &App, name: &str) -> Vec<Slot> {
+    // Snapshot all matches before waking plugins or entering a VM. Contributions can
+    // change on reload, and no RefCell borrow may cross a callback.
+    let mut found = Vec::new();
+    for (i, plugin) in app.plugins.listed() {
+        let contribs = plugin.half.contribs.borrow();
+        for slot in &contribs.slots {
+            if slot.spec.at.as_str() == name {
+                found.push((i, (slot.spec.clone(), slot.f("render").cloned())));
+            }
+        }
+    }
     want_asleep(app, &found, true);
     found
 }
 
-fn render_ordered(
-    app: &App,
-    p: &Pal,
-    found: Vec<(usize, (SlotSpec, Option<JsFn>))>,
-    surface_key: impl Fn(&SlotSpec) -> String,
-    props: Data,
-    props_hash: Option<u64>,
-) -> Vec<El> {
+fn render_ordered(app: &App, p: &Pal, found: Vec<Slot>, surface_key: impl Fn(&SlotSpec) -> String, props: Data, props_hash: Option<u64>) -> Vec<El> {
     let mut all = found
         .into_iter()
         .filter_map(|(i, (spec, f))| {
+            let f = f?;
             let key = surface_key(&spec);
-            let built = render_opt_hashed(app, p, i, &key, &f?, props.clone(), props_hash)?;
+            let built = render_opt_hashed(app, p, i, &key, &f, &props, props_hash)?;
             Some((spec.order.unwrap_or(0), built))
         })
         .collect::<Vec<_>>();
@@ -111,11 +111,15 @@ pub fn slot(app: &App, p: &Pal, name: &str, session: &str) -> Vec<El> {
 /// [`slot`] as the session header draws it: `active` for the routed session, `compact` in a
 /// narrow header. In `order`.
 pub fn slot_with(app: &App, p: &Pal, name: &str, session: &str, active: bool, compact: bool) -> Vec<El> {
-    let directory = app.session(session).map_or("", |s| s.directory.as_str()).to_owned();
+    // Keep the tracked session read even when there is no renderer.
+    let directory = app.session(session).map_or("", |s| s.directory.as_str());
     let found = find_slots(app, name);
+    if found.iter().all(|(_, (_, f))| f.is_none()) {
+        return Vec::new();
+    }
     let props = map([
         ("sessionId", Data::String(session.to_owned())),
-        ("directory", Data::String(directory)),
+        ("directory", Data::String(directory.to_owned())),
         ("active", Data::Bool(active)),
         ("compact", Data::Bool(compact)),
         ("shown", Data::Bool(true)),
@@ -133,11 +137,14 @@ pub fn new_tab_slot(
     width: f32,
     focus_token: Option<u64>,
 ) -> Vec<El> {
-    let directory = app.session(session).map_or("", |s| s.directory.as_str()).to_owned();
+    let directory = app.session(session).map_or("", |s| s.directory.as_str());
     let found = find_slots(app, name);
+    if found.iter().all(|(_, (_, f))| f.is_none()) {
+        return Vec::new();
+    }
     let mut props = map([
         ("sessionId", Data::String(session.to_owned())),
-        ("directory", Data::String(directory)),
+        ("directory", Data::String(directory.to_owned())),
         ("pane", Data::String(pane.to_owned())),
         ("width", Data::Number(f64::from(width))),
     ]);
@@ -275,7 +282,8 @@ pub fn window_overlay_slots(app: &App, p: &Pal) -> Vec<El> {
     let mut all = found
         .into_iter()
         .filter_map(|(i, (spec, f))| {
-            let built = render_opt(app, p, i, &format!("slot:window.overlay:{}", spec.id), &f?, props.clone())?;
+            let f = f?;
+            let built = render_opt(app, p, i, &format!("slot:window.overlay:{}", spec.id), &f, &props)?;
             let plugin_id = app.plugins.list[i].manifest.id.as_str();
             // Positioned full-window without `.hit()`, so pointer events pass through empty areas
             // to window chrome underneath unless the plugin's own child takes input.

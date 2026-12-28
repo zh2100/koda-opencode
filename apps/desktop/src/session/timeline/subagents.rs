@@ -106,7 +106,8 @@ impl SubagentsHost for App {
         };
         let provider = self.composer_ext.pickers.provider_label(&m);
         let name = self.composer_ext.pickers.model_name(&m);
-        let variant = (!m.variant.is_empty() && m.variant != "default").then(|| m.variant.clone());
+        let variant = (!m.variant.is_empty() && m.variant != "default")
+            .then(|| self.composer_ext.pickers.effort_label(&m.key(), &m.variant));
         Some(SubagentModel { provider, name, variant })
     }
 

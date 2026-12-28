@@ -1,28 +1,25 @@
-//! The lodger in the final "e" (Desktop's `new-session/wordmark.tsx` `mountLodger`): eyes peek out
+//! The lodger in the final "a" (Desktop's `new-session/wordmark.tsx` `mountLodger`): eyes peek out
 //! when the pointer comes near; dragging them pulls the lodger and a single corner pin out on a
 //! stretchy neck; pull far enough and the pin sets off the pin board. From its perch beside the
 //! board it can be carried back into the hole, tapped to hop, or dropped on the composer to play.
-//! Lengths are the logo's 234x42 units; the stage maps them to panel points.
+//! Lengths are in the pin grid's stage units; the stage maps them to panel points.
 
 mod steps;
 pub mod render;
 
 use super::wordmark::{self, Event, State};
-use super::{FrameLoop, FrameLoopEvent};
+use super::{FrameLoop, FrameLoopEvent, mark};
 
-pub const W: f64 = 234.0;
-pub const HOLE: [f64; 2] = [222.0, 15.0];
-pub const REST: [f64; 2] = [222.0, 21.0];
-pub const PIN_SLOT: [f64; 2] = [226.5, 10.5];
-pub const GROUND: f64 = 36.0;
-pub const HOME: f64 = 246.0;
+pub const W: f64 = mark::WIDTH;
+pub const HOLE: [f64; 2] = mark::COUNTER;
+pub const REST: [f64; 2] = [HOLE[0], HOLE[1] + 6.0];
+pub const PIN_SLOT: [f64; 2] = [(mark::SLOT[0] + 0.5) * mark::CELL, (mark::SLOT[1] + 0.5) * mark::CELL];
+pub const GROUND: f64 = mark::BASELINE;
+pub const HOME: f64 = W + 12.0;
 const SLIP: f64 = 60.0;
 const HOLE_MAGNET: f64 = 24.0;
 /// A blink (`blinkOnce`): the eyes close to a tenth and open again over 160 ms, eased in and out.
 pub const BLINK: f64 = 0.16;
-
-/// Each letter's bottom-centre pivot.
-pub const LETTER_CX: [f64; 8] = [12.0, 42.0, 72.0, 102.0, 132.0, 162.0, 192.0, 222.0];
 
 /// Everything the lodger draws, as `render` writes it (`c` in Desktop).
 #[derive(Clone, Copy, Debug)]
@@ -122,7 +119,7 @@ pub enum Ask {
 
 pub struct Lodger {
     pub c: Critter,
-    pub poses: [LetterPose; 8],
+    pub poses: [LetterPose; mark::PARTS],
     pub pointer: Pointer,
     /// Squash and stretch on landings: when and how hard (`impacts`).
     pub impacts: Vec<(f64, f64)>,
@@ -145,7 +142,7 @@ impl Lodger {
     pub fn new(still: bool, stage: Stage) -> Lodger {
         Lodger {
             c: Critter::default(),
-            poses: [LetterPose::REST; 8],
+            poses: [LetterPose::REST; mark::PARTS],
             pointer: Pointer { x: HOLE[0], y: HOLE[1], inside: false, down_x: HOLE[0], down_y: HOLE[1] },
             impacts: Vec::with_capacity(8),
             blink: Blink::Open,
@@ -166,7 +163,7 @@ impl Lodger {
     }
 
     fn reset_poses(&mut self, opacity: f64) {
-        self.poses = [LetterPose { opacity, ..LetterPose::REST }; 8];
+        self.poses = [LetterPose { opacity, ..LetterPose::REST }; mark::PARTS];
     }
 
     /// Panel points to logo units (`toUnits`).
@@ -300,7 +297,7 @@ impl Lodger {
     // Pointer input, in panel points.
 
     /// The pointer moved over the panel (`onMove`). Moves only ask for a frame when the lodger
-    /// visibly changes; far from the "e" they do nothing.
+    /// visibly changes; far from the "a" they do nothing.
     pub fn pointer_move(&mut self, x: f64, y: f64, now: f64, state: State) -> bool {
         let [ux, uy] = self.to_units(x, y);
         self.pointer.x = ux;
@@ -316,7 +313,7 @@ impl Lodger {
             State::Hidden => {
                 let eyes = self.c.near * 0.55;
                 let same = eyes == self.c.eyes;
-                // Far from the "e" (eyes shut) a move does nothing.
+                // Far from the "a" (eyes shut) a move does nothing.
                 if same && eyes == 0.0 {
                     return false;
                 }

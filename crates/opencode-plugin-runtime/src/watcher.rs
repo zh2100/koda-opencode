@@ -4,7 +4,7 @@
 
 #![forbid(unsafe_code)]
 
-use std::cell::RefCell;
+use std::cell::{OnceCell, RefCell};
 use std::collections::{HashMap, HashSet, VecDeque};
 use std::path::{Component, Path};
 #[cfg(not(target_arch = "wasm32"))]
@@ -367,7 +367,8 @@ impl WatchEntry {
 #[derive(Default)]
 pub struct Watchers {
     entries: RefCell<HashMap<u64, WatchEntry>>,
-    inbox: Arc<Mutex<WatchInbox>>,
+    // Allocate on the first WatchPath; closing a handle can race a final notification.
+    inbox: OnceCell<Arc<Mutex<WatchInbox>>>,
 }
 
 impl Drop for Watchers {
@@ -385,8 +386,9 @@ impl Watchers {
     /// Drains up to [`MAX_DRAIN_PER_POLL`] queued path change notifications for `vm`, returning
     /// `(deliveries, has_more)`.
     pub fn drain(&self, vm: u64) -> (Vec<(JsVal, Data)>, bool) {
+        let Some(inbox) = self.inbox.get() else { return (Vec::new(), false) };
         let mut popped = Vec::new();
-        let has_more = match self.inbox.lock() {
+        let has_more = match inbox.lock() {
             Ok(mut q) => {
                 if q.queue.is_empty() {
                     return (Vec::new(), false);
@@ -439,7 +441,10 @@ impl Watchers {
             }
             keep
         });
-        if !removed.is_empty() && let Ok(mut q) = self.inbox.lock() {
+        if !removed.is_empty()
+            && let Some(inbox) = self.inbox.get()
+            && let Ok(mut q) = inbox.lock()
+        {
             let mut kept = VecDeque::with_capacity(q.queue.len());
             while let Some((id, rel)) = q.queue.pop_front() {
                 if removed.contains(&id) {
@@ -517,7 +522,7 @@ impl Watchers {
             );
 
             // Set up the OS watcher off the UI thread so recursive directory watches never stall frames.
-            let inbox = self.inbox.clone();
+            let inbox = self.inbox.get_or_init(Arc::default).clone();
             crate::tasks::run(move || {
                 install_watcher(id, canon_root, watch_dir, is_dir, skip_ignored, target_file, phase, watcher_slot, inbox, waker);
             });

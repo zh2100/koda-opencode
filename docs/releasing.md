@@ -65,7 +65,9 @@ On a fully active day the schedule can build 24 OS/architecture combinations, up
 
 ## Browser engine
 
-The desktop starts without CEF and downloads the embedded browser engine on first use from `https://anoma.ly/release/opencode-rune/browser-engine/stable.json` (app `opencode-rune`, artifact `browser-engine`, channel `stable`). Each release atomically publishes 18 targets across all six desktop architectures:
+**Koda Windows release packages** built by `apps/installer/scripts/package.ps1` ship a combined `koda-browser.tar.zst` beside `koda.exe`. The desktop pins the target, version, size and SHA-256 at compile time and installs locally. These packages update the engine with the desktop and skip the remote index. Keep the archive unchanged when signing and rewrapping the payload. See [Koda build instructions](koda-build.md#6-windows-安装包构建).
+
+The following publication and update rules apply to unbundled builds. The desktop starts without CEF and downloads the embedded browser engine on first use from `https://anoma.ly/release/opencode-rune/browser-engine/stable.json` (app `opencode-rune`, artifact `browser-engine`, channel `stable`). Each release atomically publishes 18 targets across all six desktop architectures:
 
 - **CEF runtime (`<os>-<arch>-cef`, ~127–142 MB):** `windows-x64-cef`, `windows-arm64-cef`, `macos-arm64-cef`, `macos-x64-cef`, `linux-x64-cef`, `linux-arm64-cef`. Built, signed, and uploaded only when the pinned `cef-dll-sys` CEF version in `apps/browser-engine/Cargo.lock` changes; subsequent `ENGINE_REVISION` bumps carry forward the already-stored R2 files atomically via `release-client.sh --existing-target` with zero re-upload and zero publish gap. Cached once on disk under `browser-engine/cef/<cef>/`.
 - **Engine wrapper (`<os>-<arch>-wrapper`, ~1.8–3.4 MB):** `windows-x64-wrapper`, `windows-arm64-wrapper`, `macos-arm64-wrapper`, `macos-x64-wrapper`, `linux-x64-wrapper`, `linux-arm64-wrapper`. When `ENGINE_REVISION` bumps without a CEF update, rev-31+ clients download only the lightweight wrapper and pair it with their cached `browser-engine/cef/<cef>/` runtime:
@@ -84,6 +86,8 @@ The desktop starts without CEF and downloads the embedded browser engine on firs
 
 An engine release version is `<cef>-<ENGINE_REVISION>` (`crates/browser-pane/src/installer.rs`), and the paired CEF runtime version is `<cef>` (`apps/browser-engine/Cargo.lock`).
 
+`node scripts/guardrails/engine-revision.mjs` checks the source record, including new, non-ignored Rust modules before they enter the Git index. After a revision bump, refresh `scripts/guardrails/engine-inputs.txt` with `node scripts/guardrails/engine-revision.mjs --write`. For a source-only reorganization that keeps the published engine compatible, use `--write --same-revision "<reason>"` and review the recorded reason and file list.
+
 - An engine change under `apps/browser-engine/` that must reach users bumps `ENGINE_REVISION` in `crates/browser-pane/src/installer.rs`. `opencode-rune-plan.sh` distinguishes `build-cef` (true only when `browser-engine/stable.json` lacks `*-cef` targets for `<cef>`, or on `check`) from `build-wrapper` (true when `browser-engine/stable.json` lacks `<cef>-<revision>`), refusing to republish a complete version.
 - **Higher CEF build at the same revision (`installer.rs`, `prefetch.rs`, `sidecar.rs`):** installed Windows and macOS apps check the index once per run after the first tab opens, download and install the newer engine beside the running one for the next start, and retain the newest version per revision. Installed Linux apps pin a single archive SHA-256 (`source.rs`), so they ignore a different archive hash and keep running their installed engine until the desktop app updates (fresh installs of an older pinned Linux build also need the updated desktop build).
 - **Bumped `ENGINE_REVISION` (for example, 2 to 3):** apps require exact revision equality (`version.revision == ENGINE_REVISION`), so an installed revision-2 app ignores revision 3 and continues running its installed revision-2 engine; a fresh install of an older app reports `Fault::Incompatible` until the desktop app updates.
@@ -94,7 +98,9 @@ Dispatch `release.yml` from `dev` with `channel=engine-linux` to build the x86_6
 
 ## Office engine
 
-The desktop starts without BetterOffice or Vello and downloads the standalone `opencode-office-engine` sidecar on first `.docx`, `.xlsx`, or `.pptx` open from `https://anoma.ly/release/opencode-rune/office-engine/stable.json` (app `opencode-rune`, artifact `office-engine`, channel `stable`). All six desktop targets ship an office engine: `windows-x64`, `windows-arm64`, `macos-arm64`, `macos-x64`, `linux-x64`, and `linux-arm64`.
+**Koda Windows release packages** include `koda-office.tar.zst` beside `koda.exe`. The desktop pins its target, version, size and SHA-256 via `KODA_OFFICE_BUNDLE`. Keep this archive unchanged when signing and rewrapping. The engine installs locally on first use and updates with Koda. Optional CJK fonts are fetched separately on demand.
+
+The following publication and trust defaults apply to unbundled builds. The desktop downloads the standalone `opencode-office-engine` sidecar on first `.docx`, `.xlsx`, or `.pptx` open from `https://anoma.ly/release/opencode-rune/office-engine/stable.json` (app `opencode-rune`, artifact `office-engine`, channel `stable`). All six desktop targets ship an office engine: `windows-x64`, `windows-arm64`, `macos-arm64`, `macos-x64`, `linux-x64`, and `linux-arm64`.
 
 ### Trust defaults (`features/office/src/engine/source.rs`)
 

@@ -60,7 +60,7 @@ pub fn brand() -> rune::El {
         .child(rune::el().key("app-brand").size(24.0, 24.0).pixels_fit(brand_pixels(), SurfaceFit::Fit))
 }
 
-fn brand_pixels() -> &'static rune::Pixels {
+pub(crate) fn brand_pixels() -> &'static rune::Pixels {
     BRAND_PIXELS.get_or_init(|| {
         let image = image::load_from_memory(include_bytes!("../../../assets/icon/koda-brand-icon.png"))
             .expect("embedded Koda brand icon must decode")

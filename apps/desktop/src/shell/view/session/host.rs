@@ -110,6 +110,46 @@ impl session_view::TimelineHost for App {
     fn timeline_frame(&self) -> Option<&'static str> {
         Some("session")
     }
+    fn navigation_store(&self) -> &session_view::node_navigation::NavigationStore {
+        &self.timeline_fx.navigation
+    }
+    fn navigation_rule(&self, session: &str, a: &opencode_kit::model::Assistant) -> session_view::node_navigation::usage::Rule {
+        crate::session::request_rules::historical(self, session, a)
+    }
+    fn navigation_preferences(&self) -> session_view::node_navigation::usage::Preferences {
+        self.settings.input_alerts.clone()
+    }
+    fn navigation_terms_ready(&self, session: &str) -> bool {
+        crate::session::request_rules::ready(self, session)
+    }
+    fn navigation_store_mut(&mut self) -> &mut session_view::node_navigation::NavigationStore {
+        &mut self.timeline_fx.navigation
+    }
+    fn navigation_service_generation(&self) -> u64 {
+        let server = crate::servers::runtime::active(self);
+        let runtime = crate::servers::runtime::version();
+        let reconnect = crate::reconnect::generation(self, server.as_str());
+        runtime.wrapping_shl(32) | (reconnect & u64::from(u32::MAX))
+    }
+    fn navigation_history_generation(&self, session: &str) -> u64 {
+        self.pages.history_generation(session)
+    }
+    fn navigation_history_loading(&self, session: &str) -> bool {
+        self.pages.history_loading(session)
+    }
+    fn navigation_history_failed(&self, session: &str) -> bool {
+        self.pages.history_failed(session)
+    }
+    fn navigation_prepend(&self, before: u64, after: u64) -> Option<usize> {
+        let (from, to, shift) = self.pages.prepended?;
+        (from == before && to == after).then_some(shift)
+    }
+    fn navigation_failed(&mut self, reason: String) {
+        crate::status_toast::fail(self, opencode_i18n::t!("common.requestFailed"), reason);
+    }
+    fn request_navigation_history(&mut self, session: &str, tx: &mut Tx) -> bool {
+        self.read_toward_place(session, tx)
+    }
     fn active_session_id(&self) -> Option<&str> {
         match &*self.route {
             Route::Session { id, .. } => Some(id.as_str()),
@@ -291,6 +331,9 @@ impl session_view::TimelineHost for App {
     }
     fn focus_composer(&mut self, tx: &mut Tx) {
         App::focus_composer(self, tx);
+    }
+    fn model_effort_label(&self, model: &opencode_kit::model::ModelRef) -> String {
+        self.composer_ext.pickers.effort_label(&model.key(), &model.variant)
     }
     fn model_name(&self, model: &opencode_kit::model::ModelRef) -> String {
         self.composer_ext.pickers.model_name(model)

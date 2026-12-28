@@ -1,0 +1,47 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="720" height="88" viewBox="0 0 720 88">
+  <defs>
+    <linearGradient id="sky" x2="1" y2="0">
+      <stop stop-color="#f5f9ff"/><stop offset=".56" stop-color="#ecf6fd"/>
+      <stop offset=".85" stop-color="#e9f5ff"/><stop offset="1" stop-color="#f1edff"/>
+    </linearGradient>
+    <linearGradient id="aqua" x1="0" y1="0" x2=".36" y2="1">
+      <stop stop-color="#00f7ff" stop-opacity=".36"/><stop offset=".39" stop-color="#00f7ff" stop-opacity=".94"/>
+      <stop offset=".61" stop-color="#00e1f8" stop-opacity=".76"/><stop offset="1" stop-color="#00b5f9" stop-opacity=".35"/>
+    </linearGradient>
+    <linearGradient id="silk" gradientUnits="userSpaceOnUse" x1="548" y1="25" x2="587" y2="103">
+      <stop stop-color="#00f7ff" stop-opacity=".58"/><stop offset=".28" stop-color="#00e1f8" stop-opacity=".86"/>
+      <stop offset=".43" stop-color="#00b5f9" stop-opacity=".98"/><stop offset=".56" stop-color="#127ef8" stop-opacity=".97"/>
+      <stop offset=".70" stop-color="#3c57f7" stop-opacity=".96"/><stop offset=".83" stop-color="#5b11f5" stop-opacity=".91"/>
+      <stop offset="1" stop-color="#bf1ef8" stop-opacity=".72"/>
+    </linearGradient>
+    <linearGradient id="hem" gradientUnits="userSpaceOnUse" x1="460" y1="45" x2="714" y2="45">
+      <stop stop-color="#00b5f9" stop-opacity="0"/><stop offset=".45" stop-color="#3c57f7" stop-opacity=".65"/>
+      <stop offset=".67" stop-color="#5b11f5" stop-opacity=".88"/><stop offset=".84" stop-color="#8d19ff" stop-opacity=".96"/><stop offset="1" stop-color="#bf1ef8" stop-opacity=".94"/>
+    </linearGradient>
+    <linearGradient id="haze"><stop stop-color="#ecf6fd"/><stop offset=".19" stop-color="#ecf6fd" stop-opacity=".96"/><stop offset=".65" stop-color="#ecf6fd" stop-opacity=".13"/><stop offset="1" stop-color="#ecf6fd" stop-opacity="0"/></linearGradient>
+    <filter id="soft" x="-30%" y="-40%" width="160%" height="180%"><feGaussianBlur stdDeviation="4"/></filter>
+    <filter id="glint" x="-15%" y="-25%" width="130%" height="150%"><feGaussianBlur stdDeviation="1.15"/></filter>
+    <path id="crest" d="M363 50 C432 5 473 104 554 50 S634 11 692 21 Q719 26 752 9"/>
+    <path id="edge" d="M380 57 C450 22 524 115 592 63 S677 28 744 52"/>
+    <path id="lift" d="M415 39 C520 108 543 37 600 8 S673 -4 750 8"/>
+  </defs>
+  <rect width="720" height="88" fill="url(#sky)"/>
+  <g fill="none" filter="url(#soft)">
+    <use href="#crest" stroke="#00c8fb" stroke-width="11" opacity=".17"/>
+    <use href="#edge" stroke="#7e17f7" stroke-width="15" opacity=".2"/>
+  </g>
+  <path fill="url(#aqua)" d="M415 39 C520 108 543 37 600 8 S673 -4 750 8 L750 26 C657 -8 623 37 555 57 S460 55 415 39"/>
+  <path fill="url(#aqua)" d="M400 39 C529 84 560 45 607 13 S686 -6 747 -14 C682 15 645 3 609 27 S536 78 400 39" opacity=".48" filter="url(#glint)"/>
+  <path fill="url(#hem)" d="M410 41 C497 56 502 118 604 66 S681 11 753 39 L741 85 C658 40 660 50 585 78 S466 49 410 58" opacity=".82" filter="url(#glint)"/>
+  <path fill="url(#hem)" d="M490 61 C603 119 588 -5 744 26 L744 61 C600 6 613 116 490 61" opacity=".64" filter="url(#soft)"/>
+  <path fill="url(#silk)" d="M363 50 C432 5 473 104 554 50 S634 11 692 21 Q719 26 752 9 L744 52 C677 28 660 11 592 63 S450 22 380 57Z"/>
+  <path fill="#f8ffff" opacity=".4" d="M375 56 C454 -4 460 110 554 50 C478 94 433 7 375 56"/>
+  <path fill="#fff" opacity=".32" filter="url(#glint)" d="M417 49 C485 44 532 102 598 57 S651 34 692 21 C634 15 613 55 575 72 S474 49 417 49"/>
+  <g fill="none" stroke="white" stroke-linecap="round">
+    <g filter="url(#glint)" opacity=".64" stroke-width="2.4"><use href="#crest"/><use href="#edge"/></g>
+    <use href="#crest" stroke-width=".9" opacity=".91"/><use href="#edge" stroke-width=".85" opacity=".88"/>
+    <use href="#lift" stroke-width=".8" opacity=".82"/>
+    <path stroke-width=".55" opacity=".56" d="M456 44 C564 110 557 -1 663 -9 M493 59 C575 111 598 11 685 35 S733 39 747 33 M496 63 C590 119 617 12 724 60"/>
+  </g>
+  <rect x="350" width="205" height="88" fill="url(#haze)"/>
+</svg>

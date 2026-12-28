@@ -387,7 +387,7 @@ enum Opened {
 
 fn open_source(url: &str, from: u64, low: &Arc<AtomicBool>) -> Result<Opened, Fault> {
     if let Some(path) = source::file_path(url) {
-        let mut file = File::open(path).map_err(|_| Fault::NotPublished)?;
+        let mut file = File::open(path).map_err(|_| if source::bundled() { Fault::Corrupt } else { Fault::NotPublished })?;
         file.seek(SeekFrom::Start(from)).map_err(|e| err_write(&e))?;
         return Ok(Opened::From(Source::File(file)));
     }

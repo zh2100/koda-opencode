@@ -9,7 +9,7 @@ use rune::{Align, Color, El, Side, TextStyle, Transition, Tx, col, el, icon, row
 use rune_theme_opencode::icons as ic;
 
 use super::hover::ModelHover;
-use super::{Kind, PickerHost, variant_label};
+use super::{Kind, PickerHost};
 use crate::palette::Pal;
 use crate::popover::{self as pop, MENU};
 use crate::style::UI;
@@ -102,7 +102,7 @@ pub fn view<S: PickerHost>(s: &S, p: &Pal) -> Option<El> {
         let label = if effort.is_empty() {
             opencode_i18n::t!("common.default").to_owned()
         } else {
-            variant_label(&model.provider, &effort)
+            pk.effort_label(&model.key, &effort)
         };
         let id = format!(
             "effort-{}",

@@ -201,58 +201,67 @@ mod native {
             .map_err(|error| format!("Unable to read Koda configuration: {error}"))?;
         let documents = config_documents(&entries)
             .ok_or_else(|| "Koda returned an invalid configuration directory.".to_owned())?;
-        for document in documents
+        let config_dir = opencode_kit::local_service::koda_service_config_dir()
+            .ok_or_else(|| "Koda profile configuration directory is unavailable.".to_owned())?;
+        let reported = documents
             .iter()
             .filter(|entry| entry["type"].as_str() == Some("document"))
-        {
-            if let Some(info) = document["info"].as_object()
-                && info.get("image_generation").is_some()
-                && (info.get("provider").is_some() || info.get("providers").is_some())
-            {
-                return Ok(document["info"].clone());
-            }
-        }
-
-        let mut paths = Vec::new();
-        if let Some(root) = std::env::var_os("KODA_SERVICE_ROOT") {
-            paths.push(
-                std::path::PathBuf::from(root)
-                    .join("config")
-                    .join("opencode.jsonc"),
-            );
-        }
-        if let Some(data) = crate::dirs::data() {
-            paths.push(data.join("service").join("config").join("opencode.jsonc"));
-        }
-        paths.extend(
-            documents
-                .iter()
-                .filter(|entry| entry["type"].as_str() == Some("document"))
-                .filter_map(|entry| entry["path"].as_str().map(std::path::PathBuf::from)),
-        );
-
-        for path in paths {
-            let Ok(text) = std::fs::read_to_string(&path) else {
-                continue;
-            };
-            let mut config = parse_jsonc(&text)?;
-            let sidecar = path
+            .filter_map(|entry| entry["path"].as_str())
+            .map(std::path::PathBuf::from)
+            .find(|path| {
+                path.file_name()
+                    .and_then(|name| name.to_str())
+                    .is_some_and(|name| matches!(name, "opencode.json" | "opencode.jsonc"))
+            })
+            .or_else(|| {
+                // CLI 2.6.x may omit `path` from `/api/config` while still returning the
+                // document marker. The active profile resolver is the only safe fallback.
+                documents.iter().any(|entry| entry["type"].as_str() == Some("document")).then(|| config_dir.clone())
+            })
+            .ok_or_else(|| "Koda service returned no configuration document.".to_owned())?;
+        if reported != config_dir {
+            let parent = reported
                 .parent()
-                .map(|parent| parent.join("koda-image-generation.json"));
-            if let Some(sidecar) = sidecar
-                && let Ok(sidecar_text) = std::fs::read_to_string(sidecar)
-                && let Ok(image) = serde_json::from_str::<Value>(&sidecar_text)
-                && image.is_object()
-            {
-                config["image_generation"] = image;
-            }
-            if config.get("image_generation").is_some()
-                && (config.get("provider").is_some() || config.get("providers").is_some())
-            {
-                return Ok(config);
+                .ok_or_else(|| "Koda service returned an invalid configuration path.".to_owned())?;
+            if !same_path(parent, &config_dir) {
+                return Err(format!(
+                    "Koda configuration isolation failed. Service points to {}, expected {}.",
+                    parent.display(),
+                    config_dir.display()
+                ));
             }
         }
-        Err("Koda returned no readable image configuration.".to_owned())
+
+        let path = [config_dir.join("opencode.jsonc"), config_dir.join("opencode.json")]
+            .into_iter()
+            .find(|path| path.is_file())
+            .ok_or_else(|| "Koda profile has no readable configuration document.".to_owned())?;
+        let text = std::fs::read_to_string(&path)
+            .map_err(|error| format!("Koda configuration could not be read: {error}"))?;
+        let mut config = parse_jsonc(&text)?;
+        let sidecar = config_dir.join("koda-image-generation.json");
+        if let Ok(sidecar_text) = std::fs::read_to_string(sidecar)
+            && let Ok(image) = serde_json::from_str::<Value>(&sidecar_text)
+            && image.is_object()
+        {
+            config["image_generation"] = image;
+        }
+        if config.get("image_generation").is_some()
+            && (config.get("provider").is_some() || config.get("providers").is_some())
+        {
+            return Ok(config);
+        }
+        Err("Koda profile has no readable image configuration.".to_owned())
+    }
+
+    fn same_path(left: &std::path::Path, right: &std::path::Path) -> bool {
+        let left = std::fs::canonicalize(left).unwrap_or_else(|_| left.to_path_buf());
+        let right = std::fs::canonicalize(right).unwrap_or_else(|_| right.to_path_buf());
+        if cfg!(windows) {
+            left.to_string_lossy().eq_ignore_ascii_case(&right.to_string_lossy())
+        } else {
+            left == right
+        }
     }
 
     fn config_documents(value: &Value) -> Option<&Vec<Value>> {

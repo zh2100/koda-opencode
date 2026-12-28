@@ -104,9 +104,15 @@ pub fn surfaces_version(app: &App) -> u64 {
     for p in app.plugins.list.iter() {
         p.half.surface_version(p.script()).hash(&mut h);
         if !(reads_timeline_active && reads_composer_focus) {
-            for deps in p.half.reads.borrow().values() {
-                reads_timeline_active |= deps.contains(&cx::Dep::TimelineActive);
-                reads_composer_focus |= deps.contains(&cx::Dep::ComposerFocus);
+            for dep in p.half.reads.borrow().values().flatten() {
+                match dep {
+                    cx::Dep::TimelineActive => reads_timeline_active = true,
+                    cx::Dep::ComposerFocus => reads_composer_focus = true,
+                    _ => continue,
+                }
+                if reads_timeline_active && reads_composer_focus {
+                    break;
+                }
             }
         }
     }

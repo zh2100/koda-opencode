@@ -211,6 +211,3 @@ pub fn relative_time(now: i64, then: i64) -> String {
         }
     }
 }
-
-
-

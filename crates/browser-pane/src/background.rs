@@ -79,7 +79,8 @@ mod imp {
                 return Some(PauseReason::OnBattery);
             }
         }
-        metered().then_some(PauseReason::Metered)
+        // Installing the desktop's own archive uses disk and CPU, but no network.
+        (!crate::source::bundled() && metered()).then_some(PauseReason::Metered)
     }
 
     /// The internet connection costs per byte, roams, or is near or over its data limit. No

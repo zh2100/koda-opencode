@@ -233,25 +233,44 @@ pub fn fire_watched(app: &App, i: usize, vm: u64) -> bool {
             }
             continue;
         }
-        let Some((v, payload)) = observe(app, &half.id, &name) else { continue };
-        let was = half.seen.borrow_mut().insert(name.clone(), v);
-        if was.is_some_and(|w| w != v) {
-            fired |= super::super::fire_named(app, i, &name, payload);
+        // Poll only the revision for expensive records. First subscription still
+        // uses `observe` in full, including tracked reads made during a render.
+        let revision = match name.as_str() {
+            "Sessions.RoutedChanged" => Some(routed_version(app)),
+            "Updater.StateChanged" => Some(crate::updater::revision(app)),
+            _ => None,
+        };
+        if revision.is_some_and(|v| half.seen.borrow().get(&name) == Some(&v)) {
+            continue;
         }
+        let Some((v, payload)) = observe(app, &half.id, &name) else { continue };
+        {
+            let mut seen = half.seen.borrow_mut();
+            let Some(prev) = seen.get_mut(&name) else {
+                seen.insert(name, v);
+                continue;
+            };
+            if *prev == v {
+                continue;
+            }
+            *prev = v;
+        }
+        fired |= super::super::fire_named(app, i, &name, payload);
     }
     fired
+}
+
+// A restored tab knows its id before its session has loaded. `Routed` changes at both points.
+fn routed_version(app: &App) -> u64 {
+    let id = app.active_session_id();
+    hash((id, id.is_some_and(|id| app.session(id).is_some())))
 }
 
 /// What signal `name` of plugin `plugin` follows, as a version, and the payload it fires with.
 /// `Sessions.Changed`, which follows each session apart, isn't one.
 fn observe(app: &App, plugin: &str, name: &str) -> Option<(u64, Data)> {
     match name {
-        // The routed session, and whether its data has loaded: a window routed at launch
-        // (a restored tab) knows the id before the session, which `Routed` returns only then.
-        "Sessions.RoutedChanged" => {
-            let id = app.active_session_id();
-            Some((hash((id, id.is_some_and(|id| app.session(id).is_some()))), id.map_or(Data::Nil, |id| session_data(app, id))))
-        }
+        "Sessions.RoutedChanged" => Some((routed_version(app), app.active_session_id().map_or(Data::Nil, |id| session_data(app, id)))),
         "Models.Changed" => Some((super::session::models_version(app), Data::Nil)),
         "Composer.PickerChanged" => {
             let kind = app.composer_ext.pickers.open().map(crate::pickers::Kind::key);

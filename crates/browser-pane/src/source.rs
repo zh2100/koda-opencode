@@ -16,6 +16,18 @@ use serde_json::Value;
 
 use crate::installer::{Distrust, Fault, Version};
 
+// Koda's Windows installer ships the browser with the desktop, like Electron in
+// packages/desktop/electron-builder.config.ts. Only the compressed archive is external:
+// its identity is compiled into the desktop, never read from a writable index beside it.
+#[cfg(windows)]
+const BUNDLE: Option<&str> = option_env!("KODA_BROWSER_BUNDLE");
+#[cfg(not(windows))]
+const BUNDLE: Option<&str> = None;
+
+pub(crate) fn bundled() -> bool {
+    BUNDLE.is_some()
+}
+
 /// The index's URL: `https://`, `http://` (loopback only, unless the trust rule is a publisher or
 /// hashes), or `file:`. Set when the app is built (`OPENCODE_BROWSER_ENGINE_SOURCE`).
 pub const SOURCE: &str = match option_env!("OPENCODE_BROWSER_ENGINE_SOURCE") {
@@ -49,7 +61,7 @@ const RELEASE_SOURCE: &str = "https://anoma.ly/release/opencode-rune/browser-eng
 const DEV_SOURCE: &str = "http://127.0.0.1:47981/index.json";
 #[cfg(all(windows, debug_assertions))]
 const DEV_TRUST: &str = "local";
-/// Windows release builds verify every `.exe` and `.dll` in the engine archive against the app's
+/// Unbundled Windows releases verify every `.exe` and `.dll` in the engine archive against the app's
 /// Authenticode signer (`features/updater/src/windows.rs` `EXPECTED_PUBLISHER`).
 #[cfg(all(windows, not(debug_assertions)))]
 const DEV_SOURCE: &str = RELEASE_SOURCE;
@@ -166,17 +178,23 @@ fn cef_trust() -> Option<Trust> {
 /// Whether this build has both a source and a trust rule to download an engine (else the pane
 /// says the browser isn't available).
 pub(crate) fn configured() -> bool {
+    if bundled() {
+        return true;
+    }
     let (source, trust) = inputs();
     TARGET != "unsupported" && !source.trim().is_empty() && !trust.trim().is_empty()
 }
 
 /// Whether the source is on this machine (a development build's stand-in, or a `file:` index).
 pub(crate) fn local() -> bool {
-    is_local(inputs().0.trim())
+    bundled() || is_local(inputs().0.trim())
 }
 
 /// Whether this build has a valid trust rule for an installed engine.
 pub(crate) fn has_trust() -> bool {
+    if let Some(pin) = BUNDLE {
+        return bundle_identity(pin).is_ok();
+    }
     TARGET != "unsupported" && parse_trust(&inputs().1).is_some()
 }
 
@@ -210,6 +228,9 @@ fn parse_target_artifact(source: &str, target: &Value, trust: &Trust) -> Result<
 /// (`<TARGET>-cef` + `<TARGET>-wrapper`) when configured and present, with clean fallback to the
 /// legacy combined `<TARGET>` target.
 pub(crate) fn latest() -> Result<Release, Fault> {
+    if let Some(pin) = BUNDLE {
+        return bundled_release(pin);
+    }
     let (source, trust) = inputs();
     let source = source.trim();
     if source.is_empty() || trust.trim().is_empty() {
@@ -261,6 +282,43 @@ pub(crate) fn latest() -> Result<Release, Fault> {
     })
 }
 
+// The same identity gates both a fresh install and reuse of a previous install.
+fn bundle_identity(pin: &str) -> Result<(Version, u64, &str), Fault> {
+    let mut fields = pin.split(':');
+    if fields.next() != Some("koda-browser-v1") || fields.next() != Some(TARGET) {
+        return Err(Fault::Untrusted(Distrust::Rule));
+    }
+    let version = fields.next().and_then(Version::parse).ok_or(Fault::Corrupt)?;
+    if !version.accepted() {
+        return Err(Fault::Incompatible { expected: crate::installer::ENGINE_REVISION, served: version });
+    }
+    let size = fields.next().and_then(|s| s.parse::<u64>().ok()).filter(|n| *n > 0).ok_or(Fault::Corrupt)?;
+    let sha256 = fields.next().ok_or(Fault::Corrupt)?;
+    if fields.next().is_some() || sha256.len() != 64 || !sha256.bytes().all(|b| b.is_ascii_hexdigit()) {
+        return Err(Fault::Untrusted(Distrust::Rule));
+    }
+    Ok((version, size, sha256))
+}
+
+fn bundled_release(pin: &str) -> Result<Release, Fault> {
+    let (version, size, hash) = bundle_identity(pin)?;
+    let path = std::env::current_exe().map_err(|_| Fault::Corrupt)?.with_file_name("koda-browser.tar.zst");
+    if crate::installer::is_reparse_or_symlink(&path) || !path.metadata().is_ok_and(|m| m.is_file() && m.len() == size) {
+        return Err(Fault::Corrupt);
+    }
+    // file_path decodes percent escapes; the archive format check strips a URL query.
+    let path = path.to_str().ok_or(Fault::Corrupt)?.replace('%', "%25").replace('?', "%3F");
+    Ok(Release {
+        version,
+        payload: Payload::Combined(Artifact {
+            url: format!("file:{path}"),
+            size,
+            sha256: hash.to_owned(),
+            trust: Trust::Sha256(vec![hash.to_owned()]),
+        }),
+    })
+}
+
 /// What an install records of the rule that accepted it (`installer::TRUST_MARKER`): the
 /// archive's hash, the publisher, or `local`.
 pub(crate) fn marker(trust: &Trust, sha256: &str) -> String {
@@ -280,7 +338,16 @@ pub(crate) fn current_trust() -> Option<Trust> {
 /// Whether this build starts the engine installed in `version_dir`: one its own rule would have
 /// installed.
 pub(crate) fn accepts_install(version_dir: &std::path::Path) -> bool {
-    let Some(trust) = parse_trust(&inputs().1) else { return false };
+    let trust = if let Some(pin) = BUNDLE {
+        let Ok((version, _, hash)) = bundle_identity(pin) else { return false };
+        if version_dir.file_name().and_then(|s| s.to_str()).and_then(Version::parse) != Some(version) {
+            return false;
+        }
+        Trust::Sha256(vec![hash.to_owned()])
+    } else {
+        let Some(trust) = parse_trust(&inputs().1) else { return false };
+        trust
+    };
     let marker = std::fs::read_to_string(version_dir.join(crate::installer::TRUST_MARKER)).ok();
     let trusted = match (marker.as_deref().map(str::trim), &trust) {
         (_, Trust::Local) => true,

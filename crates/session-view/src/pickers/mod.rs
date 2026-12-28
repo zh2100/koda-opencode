@@ -9,6 +9,9 @@
 //! The state is [`Pickers`]; a host implements [`PickerHost`] for the session it shows, mounts
 //! [`view::layer`] over its window and calls [`hover::poll`] each frame.
 
+mod capabilities;
+use capabilities::{inputs, is_free, outputs, shown_models};
+
 pub mod choices;
 pub mod dialog;
 pub mod drawer;
@@ -29,8 +32,8 @@ pub mod workspace;
 use std::collections::{HashMap, HashSet};
 use std::sync::Arc;
 
-use opencode_kit::model::{ModelRef, capitalize};
 pub use opencode_kit::model::{AttachmentInput, Model};
+use opencode_kit::model::{ModelRef, capitalize};
 use rune::TextEdit;
 use serde_json::Value;
 
@@ -102,26 +105,26 @@ pub fn normalized_variant(variant: &str) -> &str {
     if variant == "default" { "" } else { variant }
 }
 
-/// The product-facing label for an OpenAI reasoning tier. The wire value remains the original
-/// variant id (`low`, `xhigh`, and so on).
+/// Koda's effort names (packages/app/src/context/model-variant.ts). A custom
+/// provider's ID says nothing about the reasoning tiers of its models.
 pub fn variant_label(provider: &str, variant: &str) -> String {
-    if provider == "openai" {
-        let chinese = matches!(opencode_i18n::locale().id(), "zh" | "zht");
-        return match (variant, chinese) {
-            ("low", true) => "轻度".to_owned(),
-            ("medium", true) => "中".to_owned(),
-            ("high", true) => "高".to_owned(),
-            ("xhigh", true) => "极高".to_owned(),
-            ("low", false) => "Light".to_owned(),
-            ("medium", false) => "Medium".to_owned(),
-            ("high", false) => "High".to_owned(),
-            ("xhigh", false) => "Extra High".to_owned(),
-            ("max", _) => "Max".to_owned(),
-            ("ultra", _) => "Ultra".to_owned(),
-            _ => capitalize(variant),
-        };
+    let locale = opencode_i18n::locale().id();
+    let traditional = locale == "zht";
+    let chinese = traditional || locale == "zh";
+    match variant {
+        "none" if chinese => if traditional { "關閉" } else { "关闭" },
+        "minimal" if chinese => "最低",
+        "low" if chinese => if traditional { "輕度" } else { "轻度" },
+        "medium" if chinese => "中",
+        "high" if chinese => "高",
+        "xhigh" if chinese => if traditional { "極高" } else { "极高" },
+        "low" if provider == "openai" => "Light",
+        "xhigh" => "Extra High",
+        "max" => "Max",
+        "ultra" | "native-ultra" => "Ultra",
+        _ => return capitalize(variant),
     }
-    capitalize(variant)
+    .to_owned()
 }
 
 /// Whether two model refs name the same provider, model id, and effort variant
@@ -232,6 +235,8 @@ pub const FREE: &str = "Free";
 #[derive(Default)]
 pub struct Pickers {
     pub models: Vec<Model>,
+    /// Provider/model keys whose wire ID `ultra` actually selects `xhigh`.
+    legacy_xhigh: HashSet<String>,
     /// Provider names by id from the server's `/api/provider` (`console-openai-test` is
     /// "Anomaly / RITB"): what a model's group header says, and what a search matches.
     pub providers: HashMap<String, String>,
@@ -247,6 +252,9 @@ pub struct Pickers {
     pub configured: Option<ModelRef>,
     /// Context windows in tokens by `provider:id`, from the fixture or the server's `/api/model`.
     pub limits: HashMap<String, u64>,
+    pub request_rules: HashMap<String, crate::node_navigation::usage::Rule>,
+    pub special_pricing: std::collections::HashSet<String>,
+    pub special_agents: std::collections::HashSet<String>,
     /// Input token prices per 1M tokens by `provider:id` (`model.cost.input`, `usage/limits.ts`, `opencode#66845`).
     pub input_costs: HashMap<String, f64>,
     /// The `provider:id` of models whose tokens cost money (any `cost` tier above 0).
@@ -296,6 +304,7 @@ impl Pickers {
     pub fn swap_server_catalog(&mut self, other: &mut Self) {
         use std::mem::swap;
         swap(&mut self.models, &mut other.models);
+        swap(&mut self.legacy_xhigh, &mut other.legacy_xhigh);
         swap(&mut self.providers, &mut other.providers);
         swap(&mut self.provider_order, &mut other.provider_order);
         swap(
@@ -304,6 +313,9 @@ impl Pickers {
         );
         swap(&mut self.configured, &mut other.configured);
         swap(&mut self.limits, &mut other.limits);
+        swap(&mut self.request_rules, &mut other.request_rules);
+        swap(&mut self.special_pricing, &mut other.special_pricing);
+        swap(&mut self.special_agents, &mut other.special_agents);
         swap(&mut self.input_costs, &mut other.input_costs);
         swap(&mut self.paid, &mut other.paid);
         swap(&mut self.agents, &mut other.agents);
@@ -331,6 +343,8 @@ impl Pickers {
     pub fn resolve_selection(&self, mut pick: Selection, draft: bool) -> Selection {
         if pick.effort == Effort::Inherited {
             pick.model.variant = self.inherited_effort(&pick.agent, &pick.model.key(), draft);
+        } else {
+            self.resolve_effort(&mut pick.model);
         }
         pick
     }
@@ -364,6 +378,7 @@ impl Pickers {
     }
 
     pub fn load(&mut self, fixture: &Value) {
+        self.legacy_xhigh.clear();
         self.models = fixture["models"]
             .as_array()
             .into_iter()
@@ -371,15 +386,10 @@ impl Pickers {
             .map(|v| {
                 let s = |key: &str| v[key].as_str().unwrap_or("").to_owned();
                 let (provider, id) = (s("provider"), s("id"));
-                let variants = v["variants"]
-                    .as_array()
-                    .into_iter()
-                    .flatten()
-                    .filter_map(Value::as_str)
-                    .map(str::to_owned)
-                    .collect();
+                let key = format!("{provider}:{id}");
+                let variants = self.catalog_efforts(&key, v);
                 Model {
-                    key: format!("{provider}:{id}"),
+                    key,
                     id,
                     provider,
                     api_url: s("apiURL"),
@@ -414,6 +424,9 @@ impl Pickers {
     /// its id; the groups stay keyed by the id. A list that names nothing leaves
     /// the headers as they are, and a fixture may give one too.
     pub fn load_providers(&mut self, providers: &Value) {
+        self.special_pricing = providers.as_array().into_iter().flatten()
+            .filter(|p| crate::node_navigation::usage::custom_service(p))
+            .filter_map(|p| p["id"].as_str().map(str::to_owned)).collect();
         self.provider_order = providers
             .as_array()
             .into_iter()
@@ -480,19 +493,14 @@ impl Pickers {
             .collect();
         let shown = shown_models(&listed, now);
         let names = self.providers.clone();
+        self.legacy_xhigh.clear();
         self.models = listed
             .iter()
             .map(|v| {
                 let (id, provider) = (s(v, "id"), s(v, "providerID"));
                 let key = format!("{provider}:{id}");
                 let name = s(v, "name");
-                let variants = v["variants"]
-                    .as_array()
-                    .into_iter()
-                    .flatten()
-                    .filter_map(|x| x["id"].as_str().or(x.as_str()))
-                    .map(str::to_owned)
-                    .collect();
+                let variants = self.catalog_efforts(&key, v);
                 Model {
                     speed: speed::parse(&v["experimental"]["speed"]),
                     hidden: !shown.contains(&key),
@@ -523,6 +531,9 @@ impl Pickers {
     }
 
     pub fn load_agents(&mut self, agents: &Value) {
+        self.special_agents = agents.as_array().into_iter().flatten()
+            .filter(|a| crate::node_navigation::usage::custom_service(a))
+            .filter_map(|a| a["id"].as_str().map(str::to_owned)).collect();
         let s = |v: &Value, key: &str| v[key].as_str().unwrap_or("").to_owned();
         let agents: Vec<&Value> = agents
             .as_array()
@@ -629,11 +640,15 @@ impl Pickers {
 
     /// Reads `limit.context` from a list of models, keyed by `provider` or `providerID`.
     pub fn load_limits(&mut self, models: &Value) {
+        self.request_rules.clear();
         for m in models.as_array().into_iter().flatten() {
             let provider = m["providerID"]
                 .as_str()
                 .or(m["provider"].as_str())
                 .unwrap_or("");
+            if let Some(id) = m["id"].as_str() {
+                self.request_rules.insert(format!("{provider}:{id}"), crate::node_navigation::usage::Rule::catalog(m));
+            }
             if let (Some(id), Some(n)) = (m["id"].as_str(), m["limit"]["context"].as_u64()) {
                 self.limits.insert(format!("{provider}:{id}"), n);
             }
@@ -732,90 +747,4 @@ impl Pickers {
                 .unwrap_or_else(|| m.provider.clone()),
         )
     }
-}
-
-/// The server's `capabilities.input` (a list, or Desktop's `{ text: true, … }`) in Desktop's
-/// order (`details.tsx:13`).
-fn inputs(m: &Value) -> Vec<String> {
-    let input = &m["capabilities"]["input"];
-    let has = |kind: &str| {
-        input.as_array().map_or_else(
-            || input[kind].as_bool().unwrap_or(false),
-            |list| list.iter().any(|v| v == kind),
-        )
-    };
-    ["text", "image", "pdf", "audio", "video"]
-        .into_iter()
-        .filter(|k| has(k))
-        .map(str::to_owned)
-        .collect()
-}
-
-fn outputs(m: &Value) -> Vec<String> {
-    let output = &m["capabilities"]["output"];
-    let has = |kind: &str| {
-        output.as_array().map_or_else(
-            || output[kind].as_bool().unwrap_or(false),
-            |list| list.iter().any(|v| v == kind),
-        )
-    };
-    ["text", "image", "audio", "video", "pdf"]
-        .into_iter()
-        .filter(|k| has(k))
-        .map(str::to_owned)
-        .collect()
-}
-
-/// OpenCode's models that cost nothing (Desktop's `isFreeModel`): the untiered cost's input is 0.
-fn is_free(m: &Value) -> bool {
-    m["providerID"] == "opencode"
-        && m["cost"]
-            .as_array()
-            .and_then(|c| c.iter().find(|c| c.get("tier").is_none()).or(c.first()))
-            .is_none_or(|c| c["input"].as_f64() == Some(0.0))
-}
-
-/// Desktop's default model list (`models.tsx:128-140` `visible`): each provider's newest model
-/// in a family released in the last six months, OpenCode's free models, and models with no
-/// release date. A search finds the rest. `time.released` 0 is no date
-/// (`global-sync/utils.ts:122`), so a configured model the server knows no date for stays listed.
-fn shown_models(models: &[&Value], now_ms: i64) -> HashSet<String> {
-    const SIX_MONTHS: f64 = 6.0 * 30.436875 * 24.0 * 3600.0 * 1000.0;
-    let key = |m: &Value| {
-        format!(
-            "{}:{}",
-            m["providerID"].as_str().unwrap_or(""),
-            m["id"].as_str().unwrap_or("")
-        )
-    };
-    let free = |m: &Value| is_free(m);
-    let mut out = HashSet::new();
-    let mut newest: HashMap<String, (i64, String)> = HashMap::new();
-    for m in models {
-        let Some(released) = m["time"]["released"].as_f64().filter(|r| *r != 0.0) else {
-            out.insert(key(m));
-            continue;
-        };
-        if free(m) {
-            out.insert(key(m));
-        }
-        if (now_ms as f64 - released).abs() >= SIX_MONTHS {
-            continue;
-        }
-        let family = format!(
-            "{}/{}/{}",
-            m["providerID"].as_str().unwrap_or(""),
-            m["family"].as_str().unwrap_or(""),
-            free(m)
-        );
-        // A tie keeps the first listed.
-        if newest
-            .get(&family)
-            .is_none_or(|(t, _)| released as i64 > *t)
-        {
-            newest.insert(family, (released as i64, key(m)));
-        }
-    }
-    out.extend(newest.into_values().map(|(_, k)| k));
-    out
 }

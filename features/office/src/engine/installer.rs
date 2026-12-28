@@ -154,6 +154,7 @@ impl std::fmt::Display for Fault {
             Self::Blocked { host, status } | Self::Server { host, status } => write!(f, "{host} answered HTTP {status}."),
             Self::Unexpected { host } => write!(f, "{host} answered with a page that isn't the Office engine index."),
             Self::Interrupted { have, total } => write!(f, "Download stopped at {} of {} MB.", mb(have), mb(total)),
+            Self::Corrupt if super::source::bundled() => write!(f, "koda-office.tar.zst is missing or damaged. Reinstall Koda to restore Office previews."),
             Self::Corrupt => write!(f, "The downloaded Office engine didn't match its expected size and SHA-256."),
             Self::Untrusted(Distrust::Signer { file, signer }) => write!(f, "{file} is signed by unexpected publisher {signer}."),
             Self::Untrusted(Distrust::Unsigned { file }) => write!(f, "{file} has no valid code signature."),
@@ -205,7 +206,7 @@ pub(crate) fn is_complete(version_dir: &Path) -> bool {
         return false;
     }
     let bin = bin_in(version_dir);
-    !is_reparse_or_symlink(&bin) && bin.is_file()
+    !is_reparse_or_symlink(&bin) && bin.metadata().is_ok_and(|m| m.is_file() && m.len() > 0)
 }
 
 #[cfg(not(target_arch = "wasm32"))]

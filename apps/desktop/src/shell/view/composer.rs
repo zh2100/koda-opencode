@@ -81,6 +81,11 @@ pub(super) fn composer_dock(s: &App, p: &Pal) -> El {
             .px(crate::view::DOCK_SIDE)
             .pb(crate::view::DOCK_SIDE)
             .children(queue)
+            .children(if missing || crate::free_limit::replaces_composer(s) {
+                None
+            } else {
+                crate::session::input_forecast::view(s, p)
+            })
             .child(body)
     })
 }
@@ -391,7 +396,7 @@ fn toolbar_items(s: &App, p: &Pal, scope: &str, queues: bool) -> Vec<El> {
     let effort = if model.variant.is_empty() {
         t!("common.default").into()
     } else {
-        model::capitalize(&model.variant)
+        s.composer_ext.pickers.effort_label(&model.key(), &model.variant)
     };
     let model_name = s.composer_ext.pickers.composer_model_name(&model);
     // The composer shows the model name without its provider prefix.

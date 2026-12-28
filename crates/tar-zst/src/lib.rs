@@ -51,6 +51,12 @@ pub fn unpack_slice(bytes: &[u8], dest: &Path, policy: Policy) -> Result<(), Str
 
 /// Unpacks a `.tar.zst` stream from a buffered reader into a fresh real directory `dest`.
 pub fn unpack<R: BufRead>(reader: R, dest: &Path, policy: Policy) -> Result<(), String> {
+    unpack_with_progress(reader, dest, policy, |_| Ok(()))
+}
+
+/// Report cumulative file bytes after each successful write. An error stops extraction;
+/// the owner of the fresh destination handles cleanup, just like on a write failure.
+pub fn unpack_with_progress<R: BufRead>(reader: R, dest: &Path, policy: Policy, mut progress: impl FnMut(u64) -> Result<(), String>) -> Result<(), String> {
     let dest_meta = std::fs::symlink_metadata(dest).map_err(|e| format!("could not inspect unpack dir: {e}"))?;
     if dest_meta.file_type().is_symlink() || !dest_meta.is_dir() {
         return Err("unpack destination is not a real directory".into());
@@ -147,6 +153,7 @@ pub fn unpack<R: BufRead>(reader: R, dest: &Path, policy: Policy) -> Result<(), 
                     read_exact_zstd(&mut decoder, &mut buf[..n])?;
                     out.write_all(&buf[..n]).map_err(|e| format!("could not write {}: {e}", rel.display()))?;
                     left -= n as u64;
+                    progress(total_bytes - left)?;
                 }
                 out.flush().map_err(|e| format!("could not flush {}: {e}", rel.display()))?;
                 skip_padding(&mut decoder, size)?;

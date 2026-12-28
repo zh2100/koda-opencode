@@ -31,18 +31,18 @@ pub fn note_error() {
 /// whose render fails draws nothing and isn't run again until the plugin reloads; the console
 /// has the error. Other surfaces show the error card with Reload.
 pub fn render(app: &App, p: &Pal, i: usize, surface: &str, f: &JsFn, props: Data) -> El {
-    render_opt_hashed(app, p, i, surface, f, props, None).unwrap_or_else(el)
+    render_opt(app, p, i, surface, f, &props).unwrap_or_else(el)
 }
 
 /// Like [`render`], returning `None` when a `slot:*` surface failed or returned `null`/`undefined`
 /// so callers never wrap empty plugin slots in padded/margined host containers.
-pub(super) fn render_opt(app: &App, p: &Pal, i: usize, surface: &str, f: &JsFn, props: Data) -> Option<El> {
+pub(super) fn render_opt(app: &App, p: &Pal, i: usize, surface: &str, f: &JsFn, props: &Data) -> Option<El> {
     render_opt_hashed(app, p, i, surface, f, props, None)
 }
 
 /// Like [`render_opt`], accepting a precomputed `props_hash` to avoid formatting large prop
 /// payloads (such as full message text) on every frame.
-pub(super) fn render_opt_hashed(app: &App, p: &Pal, i: usize, surface: &str, f: &JsFn, props: Data, props_hash: Option<u64>) -> Option<El> {
+pub(super) fn render_opt_hashed(app: &App, p: &Pal, i: usize, surface: &str, f: &JsFn, props: &Data, props_hash: Option<u64>) -> Option<El> {
     let plugin = &app.plugins.list[i];
     let script = plugin.adopted_script()?;
     let half = &plugin.half;
@@ -66,18 +66,16 @@ pub(super) fn render_opt_hashed(app: &App, p: &Pal, i: usize, surface: &str, f: 
     app.plugins.dark.set(p.dark);
     let reduced_motion = *app.appearance_state.reduced_motion;
     script.set_reduced_motion(reduced_motion);
-    let reads = half.reads.borrow().get(surface).cloned().unwrap_or_default();
+    let stamp = cx::stamp(app, half.reads.borrow().get(surface).map_or(&[], Vec::as_slice));
     let mut h = std::hash::DefaultHasher::new();
-    (half.surface_version(Some(script)), epoch(), p.theme, p.generation, p.dark, reduced_motion, cx::stamp(app, &reads)).hash(&mut h);
+    (half.surface_version(Some(script)), epoch(), p.theme, p.generation, p.dark, reduced_motion, stamp).hash(&mut h);
     match props_hash {
         Some(ph) => ph.hash(&mut h),
-        None => hash_data(&props, &mut h),
+        None => hash_data(props, &mut h),
     }
     let version = h.finish();
     let before = script.metrics().renders;
-    let props_for_bench = crate::flag("--plugin-bench").then(|| props.clone());
-    let trace_args = crate::files::trace::on().then(|| format!("{props:?}"));
-    let t0 = crate::files::trace::on().then(rune::time::Instant::now);
+    let trace = crate::files::trace::on().then(rune::time::Instant::now);
     let id = half.id.clone();
     let _ = opencode_plugin_runtime::contribs::take_last_slot_returned_nil();
     let embed_guard = crate::plugin_host::native::embeds::begin_surface_render();
@@ -85,9 +83,7 @@ pub(super) fn render_opt_hashed(app: &App, p: &Pal, i: usize, surface: &str, f: 
     let _split_guard = super::split_pane::begin_surface_render();
     let (built, read) = cx::recording(|| {
         cx::rendering_as(&id, || {
-            super::tooltip::with_surface(surface, || {
-                cx::enter(app, || script.render_fn::<App>(surface, version, p.dark, f, &[props]))
-            })
+            super::tooltip::with_surface(surface, || cx::enter(app, || script.render_fn::<App>(surface, version, p.dark, f, std::slice::from_ref(props))))
         })
     });
     let executed = script.metrics().renders > before;
@@ -110,10 +106,13 @@ pub(super) fn render_opt_hashed(app: &App, p: &Pal, i: usize, surface: &str, f: 
                 half.empty.borrow_mut().remove(surface);
             }
         }
-        if let (Some(t0), Some(args_str)) = (t0, trace_args) {
-            crate::files::trace::plugin(&plugin.manifest.id, "render", surface, &args_str, t0.elapsed().as_micros() as u64);
+        if let Some(t0) = trace {
+            let elapsed = t0.elapsed().as_micros() as u64;
+            crate::files::trace::plugin(&plugin.manifest.id, "render", surface, &format!("{props:?}"), elapsed);
         }
-        bench(app, p, script, surface, f, &props_for_bench);
+        if crate::flag("--plugin-bench") {
+            bench(app, p, script, surface, f, props);
+        }
         half.reads.borrow_mut().insert(surface.to_owned(), read);
         app.plugins.renders.set(app.plugins.renders.get() + 1);
     } else {
@@ -122,8 +121,7 @@ pub(super) fn render_opt_hashed(app: &App, p: &Pal, i: usize, surface: &str, f: 
     // A render inside another plugin's (a file viewer under the Files panel's `ui.codeView`)
     // hands what it reads, and its own plugin's state, to the render around it, which otherwise
     // keeps the view it built until its own reads move.
-    half.reads.borrow().get(surface).into_iter().flatten().for_each(|dep| cx::read(dep.clone()));
-    cx::read(cx::Dep::Plugin(id));
+    cx::inherit_surface(half, surface);
     if chrome && half.empty.borrow().contains(surface) {
         return None;
     }
@@ -168,11 +166,10 @@ fn hash_data(d: &Data, h: &mut impl Hasher) {
 /// data arrives), runs its render 1,000 more times and prints the p50 and p99 time of one
 /// rebuild (script and `El` construction): `rebuild`, every memo missing; `warm`, as a following
 /// frame sees it, the surface missing and the script's own `view:Memo`s holding what didn't change.
-fn bench(app: &App, p: &Pal, script: &Script, surface: &str, f: &JsFn, props: &Option<Data>) {
+fn bench(app: &App, p: &Pal, script: &Script, surface: &str, f: &JsFn, props: &Data) {
     thread_local! {
         static DONE: std::cell::RefCell<std::collections::HashMap<String, u32>> = std::cell::RefCell::default();
     }
-    let Some(props) = props else { return };
     let key = surface.split(':').take(2).collect::<Vec<_>>().join(":");
     let nth = DONE.with_borrow_mut(|d| {
         let n = d.entry(key).or_default();

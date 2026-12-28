@@ -14,7 +14,11 @@ use crate::App;
 
 /// Escape in the window: true when an overlay or registered page layer took it.
 pub(crate) fn key(s: &mut App, ev: &KeyEvent, tx: &mut Tx) -> bool {
-    if s.kernel.overlays.top().is_some_and(|top| top.dismiss_on_escape) {
+    if s.kernel
+        .overlays
+        .top()
+        .is_some_and(|top| top.dismiss_on_escape)
+    {
         let effects = s.kernel.step_overlay(opencode_kernel::OverlayEvent::Escape);
         if !effects.is_empty() {
             let dispatcher = s.kernel.overlay_dispatcher.clone();
@@ -26,6 +30,9 @@ pub(crate) fn key(s: &mut App, ev: &KeyEvent, tx: &mut Tx) -> bool {
     if dispatcher.handle_escape(s, ev, tx) {
         return true;
     }
+    if session_view::node_navigation::close_preview(s, tx) {
+        return true;
+    }
     #[cfg(not(target_arch = "wasm32"))]
     if !(ev.mods.ctrl || ev.mods.cmd || ev.mods.alt || ev.mods.shift) {
         if s.workspace_panes.browser.host.popup_tab_id().is_some() {
@@ -34,7 +41,12 @@ pub(crate) fn key(s: &mut App, ev: &KeyEvent, tx: &mut Tx) -> bool {
             return true;
         }
         if let Some(id) = s.active_browser_tab_id() {
-            if s.workspace_panes.browser.host.tab(id).is_some_and(|t| t.inspecting) {
+            if s.workspace_panes
+                .browser
+                .host
+                .tab(id)
+                .is_some_and(|t| t.inspecting)
+            {
                 s.workspace_panes.browser.host.toggle_inspect(id);
                 tx.instant();
                 return true;

@@ -4,6 +4,13 @@
 //! ones this build accepts, `download` and `unpack` fetch and install it, `prefetch` runs the job.
 
 #[cfg(feature = "engine")]
+mod socket;
+#[cfg(feature = "engine")]
+pub(crate) use socket::{custom_socket, exe_tag};
+#[cfg(feature = "engine")]
+pub use socket::{socket_name_for, socket_path, try_socket_path};
+
+#[cfg(feature = "engine")]
 use std::path::{Path, PathBuf};
 
 use rune::time::Instant;
@@ -18,6 +25,15 @@ use sha2::{Digest, Sha256};
 /// protocol change); a release of a newer CEF with the same revision is an update for every app
 /// that accepts it.
 pub const ENGINE_REVISION: u32 = 36;
+
+/// Whether first use installs from an archive shipped beside the executable.
+pub fn bundled() -> bool {
+    #[cfg(feature = "engine")]
+    return crate::source::bundled();
+    #[cfg(not(feature = "engine"))]
+    false
+}
+
 #[cfg(not(any(windows, target_os = "linux")))]
 pub const ENGINE_BUNDLE_NAME: &str = "OpenCode Browser Engine.app";
 #[cfg(not(any(windows, target_os = "linux")))]
@@ -52,11 +68,9 @@ pub(crate) const NO_DIRS: &str = "the OS has no folder for the browser's data";
 /// `OPENCODE_BROWSER_SOCKET`): read only in a debug build, as
 /// `source::inputs` reads `_SOURCE` and `_TRUST`, so a variable can't make a shipped app run an
 /// engine past its trust rule (whoever sets one could also pass a headless flag).
+#[cfg(feature = "engine")]
 pub(crate) fn dev_override(name: &str) -> Option<std::ffi::OsString> {
-    cfg!(debug_assertions)
-        .then(|| std::env::var_os(name))
-        .flatten()
-        .filter(|v| !v.is_empty())
+    cfg!(debug_assertions).then(|| std::env::var_os(name)).flatten().filter(|v| !v.is_empty())
 }
 
 /// What went wrong getting the engine or keeping it running: each one names its cause and what
@@ -161,11 +175,17 @@ impl std::fmt::Display for Fault {
         let mb = |b: &u64| b.div_ceil(1_000_000);
         match self {
             Self::NotPublished => write!(f, "this build has no browser engine download for its platform"),
-            Self::Incompatible { expected, served } => write!(f, "no compatible browser engine is published (expected revision {expected}, manifest served {served})"),
+            Self::Incompatible { expected, served } => write!(
+                f,
+                "no compatible browser engine is published (expected revision {expected}, manifest served {served})"
+            ),
             Self::Unreachable { host, why } => write!(f, "couldn't reach {host} ({why:?})"),
-            Self::Blocked { host, status } | Self::Server { host, status } => write!(f, "{host} answered HTTP {status}"),
+            Self::Blocked { host, status } | Self::Server { host, status } => {
+                write!(f, "{host} answered HTTP {status}")
+            }
             Self::Unexpected { host } => write!(f, "{host} answered with a page that isn't the engine's index"),
             Self::Interrupted { have, total } => write!(f, "the download stopped at {} of {} MB", mb(have), mb(total)),
+            Self::Corrupt if bundled() => write!(f, "koda-browser.tar.zst is missing or damaged; reinstall Koda"),
             Self::Corrupt => write!(f, "the download didn't match its size and SHA-256"),
             Self::Untrusted(Distrust::Signer { file, signer }) => write!(f, "{file} is signed by {signer}"),
             Self::Untrusted(Distrust::Unsigned { file }) => write!(f, "{file} has no valid signature"),
@@ -183,7 +203,11 @@ impl std::fmt::Display for Fault {
             Self::Exited(None) => write!(f, "the engine ended while starting"),
             Self::Stopped { ended, stderr } => {
                 let ended = ended.map(|e| format!(" ({e})")).unwrap_or_default();
-                write!(f, "the engine stopped unexpectedly{ended}{}", stderr.as_ref().map(|s| format!(": {s}")).unwrap_or_default())
+                write!(
+                    f,
+                    "the engine stopped unexpectedly{ended}{}",
+                    stderr.as_ref().map(|s| format!(": {s}")).unwrap_or_default()
+                )
             }
             Self::OutOfMemory => write!(f, "the engine ran out of memory"),
             Self::Hung => write!(f, "the engine isn't responding"),
@@ -218,7 +242,10 @@ pub enum EngineStatus {
     Unchecked,
 
     NotInstalled,
-    Downloading { downloaded_bytes: u64, total_bytes: Option<u64> },
+    Downloading {
+        downloaded_bytes: u64,
+        total_bytes: Option<u64>,
+    },
     /// The archive is in; its hash and signatures are checked and it moves into place.
     Verifying,
     /// The background download waits for the OS to allow it. Opening the pane goes ahead anyway.
@@ -408,7 +435,10 @@ pub fn installed() -> Option<Installed> {
     if let Some(bin) = dev_override("OPENCODE_BROWSER_ENGINE_BIN").map(PathBuf::from).filter(|p| p.is_file()) {
         return Some(Installed { version: None, bin });
     }
-    if let Some(bin) = dev_override("OPENCODE_BROWSER_ENGINE_APP").map(|app| PathBuf::from(app).join(ENGINE_BIN_REL)).filter(|p| p.is_file()) {
+    if let Some(bin) = dev_override("OPENCODE_BROWSER_ENGINE_APP")
+        .map(|app| PathBuf::from(app).join(ENGINE_BIN_REL))
+        .filter(|p| p.is_file())
+    {
         return Some(Installed { version: None, bin });
     }
     let root = try_engines_root()?;
@@ -440,6 +470,9 @@ pub(crate) fn is_complete(version_dir: &Path) -> bool {
     }
     #[cfg(windows)]
     {
+        if bundled() && !crate::cef_runtime::is_complete(version_dir) {
+            return false;
+        }
         for name in ["opencode-browser-engine.dll", "chrome_elf.dll", "libcef.dll"] {
             let file = bin.with_file_name(name);
             if is_reparse_or_symlink(&file) || !file.is_file() {
@@ -507,7 +540,9 @@ pub(crate) fn remove_old(root: &Path, keep: Version) {
         }
         #[cfg(target_os = "linux")]
         let _executables = {
-            if Some(v) == other || *v == keep { continue; }
+            if Some(v) == other || *v == keep {
+                continue;
+            }
             let bin = bin_in(&dir);
             // Linux denies a write-open on a running ELF (ETXTBSY), and denies exec while a
             // write descriptor is held. Hold both through removal; this covers older engines
@@ -597,11 +632,15 @@ pub(crate) fn sweep_partials(root: &Path) {
     for entry in entries.flatten() {
         let name = entry.file_name();
         // `.<version>-<16 hex of the archive's hash>.part`
-        let ours = name.to_str().and_then(|name| name.strip_prefix('.')?.strip_suffix(".part")?.rsplit_once('-')).is_some_and(|(version, hash)| {
-            Version::parse(version).is_some() && hash.len() == 16 && hash.bytes().all(|b| b.is_ascii_hexdigit())
-        });
+        let ours = name
+            .to_str()
+            .and_then(|name| name.strip_prefix('.')?.strip_suffix(".part")?.rsplit_once('-'))
+            .is_some_and(|(version, hash)| {
+                Version::parse(version).is_some() && hash.len() == 16 && hash.bytes().all(|b| b.is_ascii_hexdigit())
+            });
         let path = entry.path();
-        let stale = entry.metadata().and_then(|m| m.modified()).is_ok_and(|at| at.elapsed().is_ok_and(|age| age >= STALE));
+        let stale =
+            entry.metadata().and_then(|m| m.modified()).is_ok_and(|at| at.elapsed().is_ok_and(|age| age >= STALE));
         if !ours || !stale || is_reparse_or_symlink(&path) {
             continue;
         }
@@ -611,184 +650,6 @@ pub(crate) fn sweep_partials(root: &Path) {
             std::fs::remove_file(&path).ok();
         }
     }
-}
-
-/// The socket for this app. Connections use `try_socket_path` to report directory errors.
-#[cfg(feature = "engine")]
-pub fn socket_path() -> PathBuf {
-    try_socket_path().unwrap_or_else(|_| fallback_dir().join(socket_name()))
-}
-
-#[cfg(feature = "engine")]
-pub fn try_socket_path() -> Result<PathBuf, &'static str> {
-    if let Some(custom) = dev_override("OPENCODE_BROWSER_SOCKET") {
-        return custom_socket(Path::new(&custom));
-    }
-    let dirs = engine_dirs().ok_or(NO_DIRS)?;
-    let name = socket_name();
-    #[cfg(target_os = "linux")]
-    {
-        use std::os::unix::fs::DirBuilderExt;
-        // The cache may already be shared with other callers. Create a dedicated socket
-        // directory with private permissions from the outset, and validate it before use.
-        let dir = dirs.cache().join("ipc");
-        std::fs::DirBuilder::new().recursive(true).mode(0o700).create(&dir).map_err(|_| "Couldn't create the browser socket directory.")?;
-        let dir = dir.canonicalize().map_err(|_| "Couldn't resolve the browser socket directory.")?;
-        custom_socket(&dir.join(name)).map_err(|_| "The browser IPC directory must be owned by you with mode 0700 and have secure parent directories.")
-    }
-    #[cfg(not(target_os = "linux"))]
-    {
-        create_private_dir(dirs.cache()).ok();
-        fit_socket(dirs.cache().join(name))
-    }
-}
-
-/// The longest path a socket binds: `sun_path` holds 104 bytes on macOS and 108 on Windows, with
-/// the NUL. Past it the engine can't listen and ends while starting. (Linux keeps its path: the
-/// same limit applies there, but nothing has run this on Linux yet.)
-#[cfg(all(feature = "engine", not(target_os = "linux")))]
-const SOCKET_PATH_MAX: usize = if cfg!(target_os = "macos") { 103 } else { 107 };
-
-/// `path`, or when it is too long for a socket (a long home folder or `RUNE_DIRS_ROOT`: the
-/// cache's own part of it is about 60 bytes on macOS), `s-<hash of path>.sock` in a folder only
-/// this user can open under the system's short per-user temporary folder. A path that fits stays
-/// where every app and engine before this looked; a long one never worked, so no running engine
-/// is lost. The hash keeps two apps, or one app with two homes, apart.
-#[cfg(all(feature = "engine", not(target_os = "linux")))]
-fn fit_socket(path: PathBuf) -> Result<PathBuf, &'static str> {
-    const ERR: &str = "Couldn't create the browser socket directory.";
-    if path.as_os_str().len() <= SOCKET_PATH_MAX {
-        return Ok(path);
-    }
-    let digest = Sha256::digest(path.as_os_str().as_encoded_bytes());
-    let hash: String = digest[..8].iter().map(|b| format!("{b:02x}")).collect();
-    let dir = short_socket_dir();
-    create_private_dir(&dir).map_err(|_| ERR)?;
-    let short = dir.join(format!("s-{hash}.sock"));
-    if short.as_os_str().len() > SOCKET_PATH_MAX {
-        return Err(ERR);
-    }
-    Ok(short)
-}
-
-/// macOS: `TMPDIR` (the system's per-user `/var/folders/…/T`, private to the user and about 50
-/// bytes, unless it was moved), or when that is too long too, the folder the system names.
-#[cfg(all(feature = "engine", target_os = "macos"))]
-#[allow(unsafe_code)]
-fn short_socket_dir() -> PathBuf {
-    use std::os::unix::ffi::OsStrExt;
-    // `/s-<16 hex>.sock` inside `opencode-browser`.
-    const LEAF: usize = 24;
-    let tmp = std::env::temp_dir();
-    let candidate = tmp.join("opencode-browser");
-    if candidate.as_os_str().len() + LEAF <= SOCKET_PATH_MAX {
-        return candidate;
-    }
-    let mut buf = [0u8; 1024];
-    // SAFETY: confstr writes at most `buf.len()` bytes, NUL included, and returns the length the
-    // whole value needs (0 on failure).
-    let n = unsafe { libc::confstr(libc::_CS_DARWIN_USER_TEMP_DIR, buf.as_mut_ptr().cast(), buf.len()) };
-    let base = if n > 1 && n <= buf.len() { PathBuf::from(std::ffi::OsStr::from_bytes(&buf[..n - 1])) } else { tmp };
-    base.join("opencode-browser")
-}
-
-/// Windows: the user's own temporary folder, or when its path is too long (a long user folder name,
-/// or a short one in a script whose UTF-8 bytes add up: Cyrillic, CJK), the same folder by its 8.3
-/// name where the volume keeps them, or a short folder only this user can open (`private_dir`)
-/// where it doesn't. Without them such a user had no browser at all: "Couldn't create the browser
-/// socket directory."
-#[cfg(all(feature = "engine", windows))]
-#[allow(unsafe_code)]
-fn short_socket_dir() -> PathBuf {
-    use std::os::windows::ffi::{OsStrExt, OsStringExt};
-    // `\s-<16 hex>.sock` inside `opencode-browser`.
-    const LEAF: usize = 24;
-    let tmp = std::env::temp_dir();
-    let candidate = tmp.join("opencode-browser");
-    if candidate.as_os_str().len() + LEAF <= SOCKET_PATH_MAX {
-        return candidate;
-    }
-    let wide: Vec<u16> = tmp.as_os_str().encode_wide().chain(Some(0)).collect();
-    let mut buf = [0u16; 1024];
-    // SAFETY: `wide` is a NUL-terminated path that outlives the call; the call writes at most
-    // `buf.len()` units, NUL included, and returns the length written without it (0 on failure, or
-    // the size it needs when `buf` is too small).
-    let n = unsafe { windows::Win32::Storage::FileSystem::GetShortPathNameW(windows::core::PCWSTR(wide.as_ptr()), Some(&mut buf)) } as usize;
-    let base = if n > 0 && n < buf.len() { PathBuf::from(std::ffi::OsString::from_wide(&buf[..n])) } else { tmp };
-    let short = base.join("opencode-browser");
-    if short.as_os_str().len() + LEAF <= SOCKET_PATH_MAX {
-        return short;
-    }
-    // No 8.3 name either (8.3 off, ReFS, a Dev Drive): a short folder only this user can open.
-    crate::private_dir::private_short_dir().unwrap_or(short)
-}
-
-/// The engine chmods its socket's parent. On Linux, only pass an override in an already private
-/// directory, using a path that another user can't replace between this check and spawn.
-#[cfg(feature = "engine")]
-pub(crate) fn custom_socket(path: &Path) -> Result<PathBuf, &'static str> {
-    #[cfg(target_os = "linux")]
-    {
-        use std::os::unix::fs::MetadataExt;
-        const ERR: &str = "Choose an existing private directory (mode 0700, no symlinks) for the browser socket.";
-        let path = std::path::absolute(path).map_err(|_| ERR)?;
-        let parent = path.parent().ok_or(ERR)?;
-        let uid = user_id();
-        let mut prefix = PathBuf::new();
-        for component in parent.components() {
-            prefix.push(component);
-            let meta = prefix.symlink_metadata().map_err(|_| ERR)?;
-            if !meta.is_dir() || (meta.uid() != 0 && meta.uid() != uid) {
-                return Err(ERR);
-            }
-            if prefix == parent {
-                if meta.uid() != uid || meta.mode() & 0o7777 != 0o700 {
-                    return Err(ERR);
-                }
-            } else if meta.mode() & 0o022 != 0 && meta.mode() & 0o1000 == 0 {
-                // A sticky ancestor (e.g. /tmp) protects the next owned directory.
-                return Err(ERR);
-            }
-        }
-        path.file_name().ok_or(ERR)?;
-        Ok(path)
-    }
-    #[cfg(not(target_os = "linux"))]
-    Ok(path.to_owned())
-}
-
-/// The engine serves one app at a time: the last to connect takes every frame and tab update,
-/// and every app numbers its tabs from 1. So each app (by executable path) runs its own engine.
-#[cfg(feature = "engine")]
-pub fn socket_name_for(exe: &Path, uid: u32) -> String {
-    format!("browser-{uid}-{}.sock", exe_tag(exe))
-}
-
-#[cfg(feature = "engine")]
-fn socket_name() -> String {
-    #[cfg(unix)]
-    let uid = user_id();
-    #[cfg(windows)]
-    let uid = 0;
-    socket_name_for(&std::env::current_exe().unwrap_or_default(), uid)
-}
-
-/// Eight hex digits of the executable path's hash, pairing an app's socket with its profile.
-#[cfg(feature = "engine")]
-pub(crate) fn exe_tag(exe: &Path) -> String {
-    let digest = Sha256::digest(exe.as_os_str().as_encoded_bytes());
-    digest[..4].iter().map(|b| format!("{b:02x}")).collect()
-}
-
-#[cfg(all(feature = "engine", not(target_os = "linux")))]
-fn create_private_dir(dir: &Path) -> std::io::Result<()> {
-    std::fs::create_dir_all(dir)?;
-    #[cfg(unix)]
-    {
-        use std::os::unix::fs::PermissionsExt;
-        std::fs::set_permissions(dir, std::fs::Permissions::from_mode(0o700))?;
-    }
-    Ok(())
 }
 
 /// A failed write's fault: no space left, or the OS's words for what else went wrong (access

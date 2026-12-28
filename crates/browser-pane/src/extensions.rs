@@ -11,6 +11,9 @@
 //! - Anchored popups follow Chrome's `[25..800]×[25..600]` bounds, RTL mirroring, and toolbar
 //!   floor clamping so a popup never covers the app's own chrome.
 
+mod events;
+mod popup;
+
 use std::collections::{HashSet, VecDeque};
 use std::sync::PoisonError;
 use std::time::Duration;
@@ -81,11 +84,7 @@ pub struct PopupRect {
 
 /// Computes clamped popup bounds within window `content` (`popup.ts:32-47`).
 /// Never lets a popup overlap above `anchor.bottom` or `page_top` (the app's own toolbar/bars).
-pub fn popup_bounds(
-    placement: PopupPlacement,
-    size: (u32, u32),
-    content: (f32, f32),
-) -> PopupRect {
+pub fn popup_bounds(placement: PopupPlacement, size: (u32, u32), content: (f32, f32)) -> PopupRect {
     let cw = whole_f(content.0, 1, 16_384);
     let ch = whole_f(content.1, 1, 16_384);
     let width = whole_i(size.0 as i32, POPUP_MIN_W as i32, (POPUP_MAX_W as i32).min(cw));
@@ -150,15 +149,10 @@ pub enum FilterGateState {
     Ready,
     /// Engine with DNR filter extensions is starting; hold `http(s)` navigations without ticking
     /// the 5 s filter deadline until `EngineMsg::Ready` arrives.
-    PendingReady {
-        held: Vec<(u64, String)>,
-    },
+    PendingReady { held: Vec<(u64, String)> },
     /// Engine is `Ready`; hold `http(s)` navigations until `EngineMsg::ExtensionFiltersReady` or
     /// `deadline` (5 s advisory ceiling).
-    Waiting {
-        deadline: Instant,
-        held: Vec<(u64, String)>,
-    },
+    Waiting { deadline: Instant, held: Vec<(u64, String)> },
 }
 
 impl FilterGateState {
@@ -189,9 +183,7 @@ impl FilterGateState {
     pub fn is_holding(&self, tab_id: u64) -> bool {
         match self {
             Self::Ready => false,
-            Self::PendingReady { held } | Self::Waiting { held, .. } => {
-                held.iter().any(|(id, _)| *id == tab_id)
-            }
+            Self::PendingReady { held } | Self::Waiting { held, .. } => held.iter().any(|(id, _)| *id == tab_id),
         }
     }
 
@@ -341,12 +333,7 @@ impl BrowserHost {
 
     #[cfg_attr(not(feature = "engine"), allow(dead_code))]
     pub(crate) fn record_launched_extensions(&mut self) {
-        self.extensions.launched_ext_ids = self
-            .extensions
-            .startup_specs
-            .iter()
-            .map(|s| s.id.clone())
-            .collect();
+        self.extensions.launched_ext_ids = self.extensions.startup_specs.iter().map(|s| s.id.clone()).collect();
         if self.extensions.startup_has_filters {
             self.extensions.filter_gate.arm_pending();
         } else {
@@ -374,15 +361,7 @@ impl BrowserHost {
 
     /// Opens an options or extension page tab for a user click (never isolated, never agent-driven).
     pub fn open_extension_page_tab(&mut self, raw_url: &str) -> u64 {
-        self.open_tab_full(
-            raw_url,
-            Vec::new(),
-            crate::protocol::ContextKind::Default,
-            false,
-            false,
-            true,
-            None,
-        )
+        self.open_tab_full(raw_url, Vec::new(), crate::protocol::ContextKind::Default, false, false, true, None)
     }
 
     /// Live toolbar action snapshots for loaded extensions.
@@ -419,11 +398,7 @@ impl BrowserHost {
             return;
         }
         self.close_extension_popup();
-        self.extensions.popup = PopupState::AwaitingUrl {
-            ext_id: ext_id.to_owned(),
-            placement,
-            about_tab,
-        };
+        self.extensions.popup = PopupState::AwaitingUrl { ext_id: ext_id.to_owned(), placement, about_tab };
         self.send(HostMsg::ClickExtension { ext_id: ext_id.to_owned() });
     }
 
@@ -440,10 +415,7 @@ impl BrowserHost {
                     self.extensions.popup_refocus_page = true;
                 }
                 surface.clear();
-                self.surfaces
-                    .lock()
-                    .unwrap_or_else(PoisonError::into_inner)
-                    .remove(&tab_id);
+                self.surfaces.lock().unwrap_or_else(PoisonError::into_inner).remove(&tab_id);
                 self.send(HostMsg::CloseTab { tab_id });
                 true
             }
@@ -620,326 +592,6 @@ impl BrowserHost {
         self.extensions.notifications_enabled = Some(enabled);
         if self.caps.extensions() {
             self.send(HostMsg::SetNotificationsEnabled { enabled });
-        }
-    }
-
-    /// Renders the open anchored extension popup's OSR surface (`[25..800]×[25..600]`) with
-    /// pointer, wheel, and keyboard forwarding (Escape dismisses the popup).
-    pub fn popup_surface_el<S: 'static>(
-        &self,
-        key: impl Into<String>,
-        scale: f32,
-        view_zoom: f32,
-        access: fn(&mut S) -> &mut BrowserHost,
-    ) -> Option<El> {
-        let PopupState::Open { tab_id, surface, size, placement, .. } = &self.extensions.popup else {
-            return None;
-        };
-        let tab_id = *tab_id;
-        let z = view_zoom.max(0.01);
-        let (w_pt, h_pt) = if let Some((pw, ph)) = self.extensions.pane_size {
-            let content = ((pw - 16.0).max(POPUP_MIN_W as f32), (ph - 12.0).max(POPUP_MIN_H as f32));
-            let rect = popup_bounds(*placement, *size, content);
-            (rect.width.max(POPUP_MIN_W) as f32, rect.height.max(POPUP_MIN_H) as f32)
-        } else {
-            (size.0 as f32, size.1 as f32)
-        };
-        let node = el()
-            .key(key.into())
-            .w(w_pt)
-            .h(h_pt)
-            .focusable(true)
-            .pointer_buttons([PointerButton::Middle]);
-        Some(
-            frame::draw(node, surface)
-                .surface_anchor(Align::Start, Align::Start)
-                .surface_unscaled(true)
-                .on_layout_tx(move |s: &mut S, [_, _, w, h], tx| {
-                    let host = access(s);
-                    let width_pt = (w * z).max(POPUP_MIN_W as f32);
-                    let height_pt = (h * z).max(POPUP_MIN_H as f32);
-                    let sc = scale.max(1.0);
-                    host.send(HostMsg::Resize { tab_id, width_pt, height_pt, scale: sc });
-                    tx.live_only();
-                })
-                .on_pointer_move_local(move |s: &mut S, p: PointerEvent, tx| {
-                    access(s).send(HostMsg::MouseMove {
-                        tab_id,
-                        x: p.x * z,
-                        y: p.y * z,
-                        mods: pack_mods(tx.mods()),
-                        leave: false,
-                    });
-                    tx.live_only();
-                })
-                .on_hover_change(move |s: &mut S, inside: bool, tx| {
-                    if !inside {
-                        access(s).send(HostMsg::MouseMove {
-                            tab_id,
-                            x: -1.0,
-                            y: -1.0,
-                            mods: 0,
-                            leave: true,
-                        });
-                    }
-                    tx.live_only();
-                })
-                .on_drag(move |s: &mut S, d: &mut Drag, tx| {
-                    let mods = pack_mods(tx.mods());
-                    let btn = PointerBtn::from(tx.button());
-                    let host = access(s);
-                    match d.phase {
-                        Phase::Down => {
-                            host.set_popup_focused(true);
-                            host.send(HostMsg::MouseButton {
-                                tab_id,
-                                x: d.x * z,
-                                y: d.y * z,
-                                button: btn,
-                                up: false,
-                                clicks: d.clicks.clamp(1, 3),
-                                mods,
-                            });
-                        }
-                        Phase::Move => {
-                            host.send(HostMsg::MouseMove {
-                                tab_id,
-                                x: d.x * z,
-                                y: d.y * z,
-                                mods,
-                                leave: false,
-                            });
-                            tx.live_only();
-                        }
-                        Phase::Up => {
-                            host.send(HostMsg::MouseButton {
-                                tab_id,
-                                x: d.x * z,
-                                y: d.y * z,
-                                button: btn,
-                                up: true,
-                                clicks: d.clicks.clamp(1, 3),
-                                mods,
-                            });
-                            tx.live_only();
-                        }
-                    }
-                })
-                .on_wheel(move |s: &mut S, w: WheelEvent, tx| {
-                    access(s).send(HostMsg::Wheel {
-                        tab_id,
-                        x: w.x * z,
-                        y: w.y * z,
-                        dx: w.dx,
-                        dy: w.dy,
-                        mods: pack_mods(w.mods),
-                    });
-                    tx.live_only();
-                    true
-                })
-                .on_key(move |s: &mut S, ev: &KeyEvent, tx| {
-                    if ev.key == Key::Escape {
-                        access(s).close_extension_popup();
-                        return true;
-                    }
-                    match access(s).forward_key(tab_id, ev, true) {
-                        crate::client::KeyForward::Ignored => false,
-                        crate::client::KeyForward::Forwarded => {
-                            tx.live_only();
-                            true
-                        }
-                        crate::client::KeyForward::StateChanged => true,
-                        crate::client::KeyForward::PasteHost => {
-                            tx.read_clipboard(move |s: &mut S, content, _| {
-                                access(s).paste_host_clipboard(tab_id, content.text());
-                            });
-                            tx.live_only();
-                            true
-                        }
-                    }
-                })
-                .on_key_up(move |s: &mut S, ev: &KeyEvent, tx| {
-                    if ev.key == Key::Escape {
-                        tx.live_only();
-                        return true;
-                    }
-                    match access(s).forward_key(tab_id, ev, false) {
-                        crate::client::KeyForward::Ignored => false,
-                        crate::client::KeyForward::Forwarded | crate::client::KeyForward::PasteHost => {
-                            tx.live_only();
-                            true
-                        }
-                        crate::client::KeyForward::StateChanged => true,
-                    }
-                }),
-        )
-    }
-
-    pub(crate) fn handle_extension_msg(&mut self, msg: EngineMsg) -> bool {
-        match msg {
-            EngineMsg::ExtensionsState { extensions, .. } => {
-                self.extensions.actions = extensions;
-                true
-            }
-            EngineMsg::ExtensionAction { action } => {
-                if let Some(existing) = self.extensions.actions.iter_mut().find(|a| a.ext_id == action.ext_id) {
-                    *existing = action;
-                } else {
-                    self.extensions.actions.push(action);
-                }
-                true
-            }
-            EngineMsg::ExtensionPopupRequested { ext_id, url } => {
-                let (placement, about_tab) = match std::mem::replace(&mut self.extensions.popup, PopupState::Closed) {
-                    PopupState::AwaitingUrl { ext_id: wanted, placement, about_tab } if wanted == ext_id => {
-                        (placement, about_tab)
-                    }
-                    PopupState::Open { tab_id, surface, .. } => {
-                        surface.clear();
-                        self.surfaces
-                            .lock()
-                            .unwrap_or_else(PoisonError::into_inner)
-                            .remove(&tab_id);
-                        self.send(HostMsg::CloseTab { tab_id });
-                        (PopupPlacement::default(), self.focused_tab_id())
-                    }
-                    _ => (PopupPlacement::default(), self.focused_tab_id()),
-                };
-                // Only allow opening a page of `ext_id`'s own `chrome-extension://<ext_id>/` origin.
-                let prefix = format!("chrome-extension://{ext_id}/");
-                if !url.starts_with(&prefix) {
-                    return true;
-                }
-                let tab_id = self.alloc_tab_id();
-                let surface = TabSurface::new();
-                if let Some(w) = &self.waker {
-                    frame::wake_window(&surface, w);
-                }
-                self.surfaces
-                    .lock()
-                    .unwrap_or_else(PoisonError::into_inner)
-                    .insert(tab_id, surface.clone());
-                let scale = self.last_viewport.1.max(1.0);
-                let init_size = (320u32, 420u32);
-                self.extensions.popup = PopupState::Open {
-                    ext_id,
-                    tab_id,
-                    url: url.clone(),
-                    placement,
-                    size: init_size,
-                    about_tab,
-                    surface,
-                };
-                self.extensions.popup_needs_focus = true;
-                self.extensions.popup_focused = true;
-                self.extensions.popup_refocus_page = false;
-                self.send(HostMsg::OpenTab {
-                    tab_id,
-                    url,
-                    width_pt: init_size.0 as f32,
-                    height_pt: init_size.1 as f32,
-                    scale,
-                    focused: true,
-                    file_roots: Vec::new(),
-                    context: crate::protocol::ContextKind::Default,
-                    preview: None,
-                    agent_driven: false,
-                    allow_extension_pages: true,
-                    is_popup: true,
-                    ext_open_request_id: None,
-                });
-                true
-            }
-            EngineMsg::ExtensionPopupResized { ext_id, width, height } => {
-                let w = width.clamp(POPUP_MIN_W, POPUP_MAX_W);
-                let h = height.clamp(POPUP_MIN_H, POPUP_MAX_H);
-                let mut resized_tab = None;
-                if let PopupState::Open { ext_id: open_id, tab_id, size, .. } = &mut self.extensions.popup
-                    && open_id == &ext_id
-                    && *size != (w, h)
-                {
-                    *size = (w, h);
-                    resized_tab = Some(*tab_id);
-                }
-                if let Some(tab_id) = resized_tab {
-                    let scale = self.last_viewport.1.max(1.0);
-                    self.send(HostMsg::Resize { tab_id, width_pt: w as f32, height_pt: h as f32, scale });
-                    return true;
-                }
-                false
-            }
-            EngineMsg::ExtensionOpenTab { request_id, ext_id, url, active } => {
-                // Bound pending extension tab-open requests (`review-rd274.md` binding condition).
-                if self.extensions.open_requests.len() >= 16 {
-                    self.send(HostMsg::CancelExtensionOpenTab { request_id });
-                    return false;
-                }
-                self.extensions.open_requests.push_back(ExtensionOpenRequest { request_id, ext_id, url, active });
-                true
-            }
-            EngineMsg::ExtensionFocusTab { tab_id } => {
-                self.extensions.focus_requests.push_back(tab_id);
-                true
-            }
-            EngineMsg::ExtensionFiltersReady => {
-                for (tab_id, url) in self.extensions.filter_gate.release() {
-                    self.send(HostMsg::Navigate { tab_id, url });
-                }
-                true
-            }
-            EngineMsg::ExtensionUninstalled { ext_id, ok, error } => {
-                if ok {
-                    self.extensions.actions.retain(|a| a.ext_id != ext_id);
-                }
-                self.extensions.lifecycle_events.push_back(ExtensionLifecycleEvent::Uninstalled { ext_id, ok, error });
-                true
-            }
-            EngineMsg::ExtensionReloaded { ext_id, ok, error } => {
-                self.extensions.lifecycle_events.push_back(ExtensionLifecycleEvent::Reloaded { ext_id, ok, error });
-                true
-            }
-            EngineMsg::ExtensionIntegrityFailed { ext_id } => {
-                self.extensions.integrity_failures.push_back(ext_id);
-                true
-            }
-            EngineMsg::ExtensionNotificationShow { ext_id, ext_name, notif_id, body } => {
-                if self.extensions.notification_ops.len() >= 64 {
-                    self.extensions.notification_ops.pop_front();
-                }
-                self.extensions.notification_ops.push_back(ExtensionNotificationOp::Show { ext_id, ext_name, notif_id, body });
-                true
-            }
-            EngineMsg::ExtensionNotificationClear { ext_id, notif_id } => {
-                if self.extensions.notification_ops.len() >= 64 {
-                    self.extensions.notification_ops.pop_front();
-                }
-                self.extensions.notification_ops.push_back(ExtensionNotificationOp::Clear { ext_id, notif_id });
-                true
-            }
-            _ => false,
-        }
-    }
-
-    pub(crate) fn on_extensions_ready(&mut self, extensions: bool) {
-        if extensions
-            && let Some(enabled) = self.extensions.notifications_enabled
-        {
-            self.send(HostMsg::SetNotificationsEnabled { enabled });
-        }
-        if !extensions || !self.extensions.startup_has_filters {
-            for (tab_id, url) in self.extensions.filter_gate.release() {
-                self.send(HostMsg::Navigate { tab_id, url });
-            }
-            return;
-        }
-        self.extensions.filter_gate.start_deadline(rune::time::Instant::now());
-        self.send(HostMsg::ListExtensions { request_id: 0 });
-    }
-
-    pub(crate) fn on_tab_closed_extensions(&mut self, id: u64) {
-        self.extensions.filter_gate.cancel_tab(id);
-        if matches!(self.extensions.popup, PopupState::Open { about_tab: Some(tid), .. } | PopupState::AwaitingUrl { about_tab: Some(tid), .. } if tid == id) {
-            self.close_extension_popup();
         }
     }
 }

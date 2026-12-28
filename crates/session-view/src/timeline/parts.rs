@@ -1,5 +1,8 @@
+mod markdown;
+pub use markdown::{markdown_colored, markdown_view, markdown_view_find};
+
 use opencode_kit::model::{self, InboxItem, Message, Part, Transcript};
-use rune::{Color, El, TextStyle, Tx, col, el, row, text};
+use rune::{El, TextStyle, Tx, col, el, row, text};
 
 use crate::TimelineHost;
 use crate::focus::FocusExt as _;
@@ -668,22 +671,33 @@ pub(crate) fn last_reply_text(message: &Message) -> Option<&str> {
 /// leading it (`sources`, 16 under): as much lower as the prose trimmed its bottom half-leading
 /// (`RowSpec::text_row`), and past a closing code block's 24, which the gap collapses into.
 pub(crate) fn footer_top(last_text: Option<&str>, sources: bool) -> f32 {
+    let code = last_text.is_some_and(ends_with_code);
+    let trim = last_text
+        .filter(|_| !code)
+        .map_or(0.0, super::rhythm::prose_bottom_trim);
+    footer_offset(code, trim, sources)
+}
+
+pub(super) fn footer_offset(code: bool, trim: f32, sources: bool) -> f32 {
     use crate::working::COPY_AT;
     let gap = if sources { 16.0 } else { COPY_AT.1 };
-    let Some(t) = last_text else { return gap };
-    let code = ends_with_code(t);
-    let trim = if code {
-        0.0
+    if code {
+        gap.max(COPY_AT.1 + 16.0)
     } else {
-        super::rhythm::prose_bottom_trim(t).round()
-    };
-    gap.max(if code { COPY_AT.1 + 16.0 } else { 0.0 }) + trim
+        gap + trim.round()
+    }
 }
 
 /// Whether a Markdown reply ends with a fenced code block (`pre` inside `[data-component="markdown-code"]`
 /// keeps its `margin-bottom: 24px`, collapsing with `[data-slot="text-part-copy-wrapper"]`'s `margin-top: 8px`
 /// to `24px`, i.e. 16 pt below `COPY_AT.1`, `markdown.css:486-488`).
-fn ends_with_code(src: &str) -> bool {
+pub(super) fn ends_with_code(src: &str) -> bool {
+    // A closing fence must be the last non-blank line. Only candidates need the
+    // full scan to match the opening marker and its length.
+    let end = src.trim_end();
+    if !end.ends_with("```") && !end.ends_with("~~~") {
+        return false;
+    }
     let mut fence: Option<(u8, usize)> = None;
     let mut last_code = false;
     for line in src.lines() {
@@ -712,140 +726,4 @@ fn ends_with_code(src: &str) -> bool {
         }
     }
     last_code && fence.is_none()
-}
-
-// ---------------------------------------------------------------------------------------------
-// Markdown
-
-pub fn markdown_view<S: TimelineHost>(p: &Pal, src: &str, fade: f32, streaming: bool) -> El {
-    markdown_tinted::<S>(p, src, fade, streaming, p.text, crate::style::content_w())
-}
-
-/// A reply's markdown, `message` being the reply it is: a right-click on it (or on one of its
-/// images) opens the reply's menu.
-/// `prompt` is the direction of the prompt the reply answers, which it reads in until its own
-/// words arrive.
-// Public markdown row helper kept stable for callers across apps and features.
-#[allow(clippy::too_many_arguments)]
-pub fn markdown_view_find<S: TimelineHost>(
-    s: &S,
-    p: &Pal,
-    row_key: &str,
-    src: &str,
-    fade: f32,
-    streaming: bool,
-    message: Option<&str>,
-    prompt: Option<rune::Direction>,
-) -> El {
-    // Session ids read as chips, except while Find marks the text as written.
-    let hits = s.find_row_hits(row_key);
-    let chips = if hits.is_none() {
-        crate::session_chips::chips(s, src)
-    } else {
-        None
-    };
-    let tips = if chips.is_some() {
-        crate::session_chips::tips(s, src)
-    } else {
-        Vec::new()
-    };
-    let src = chips.as_deref().unwrap_or(src);
-    let links = s.code_links(src, streaming);
-    // A reply with a ```ui outline in it draws it as parts (`genui`); any other takes this path.
-    let media = crate::images::markdown::MdMedia {
-        message: message.map(std::rc::Rc::from),
-        scope: Some(std::rc::Rc::from(row_key)),
-        ..crate::images::md_media(s)
-    };
-    let render = |body: &str, section_hits, highlights| {
-        crate::genui::reply(
-            s,
-            p,
-            row_key,
-            body,
-            fade,
-            streaming,
-            section_hits,
-            &tips,
-            links.clone(),
-        )
-        .unwrap_or_else(|| {
-            crate::style::markdown_styled_wrap::<S, _>(
-                p,
-                body,
-                fade,
-                streaming,
-                markdown_style(p, p.text, crate::genui::width(s)),
-                highlights,
-                crate::copied::current(s),
-                Some(media.clone()),
-                &tips,
-                prompt,
-                links.clone(),
-                crate::style::CodeWrap::of(s, row_key),
-            )
-        })
-    };
-    let el = crate::video::reply(s, p, row_key, src, streaming, |range, suffix| {
-        let marks = crate::genui::hits_in(hits, &range);
-        let active = marks.iter().position(|(_, _, on)| *on);
-        let ranges: Vec<_> = marks.iter().map(|(_, m, _)| m.clone()).collect();
-        let highlights = marks
-            .iter()
-            .map(|(i, m, on)| (m.as_slice(), crate::style::markdown_mark(p, *i, *on)))
-            .collect();
-        let owned;
-        let segment = if suffix.is_empty() {
-            &src[range.clone()]
-        } else {
-            owned = format!("{}{suffix}", &src[range.clone()]);
-            owned.as_str()
-        };
-        let seg_scope = format!("{row_key}-v-{}", range.start);
-        // Only segments with a generated UI block need its own Find ranges.
-        if let Some(view) = crate::genui::reply(
-            s,
-            p,
-            &seg_scope,
-            segment,
-            fade,
-            streaming,
-            hits.map(|_| (ranges.as_slice(), active)),
-            &tips,
-            links.clone(),
-        ) {
-            return view;
-        }
-        crate::style::markdown_styled_wrap::<S, _>(
-            p,
-            segment,
-            fade,
-            streaming,
-            markdown_style(p, p.text, crate::genui::width(s)),
-            highlights,
-            crate::copied::current(s),
-            Some(media.clone()),
-            &tips,
-            prompt,
-            links.clone(),
-            crate::style::CodeWrap::of(s, &seg_scope),
-        )
-    })
-    .unwrap_or_else(|| render(src, hits, s.find_markdown_highlights(p, row_key)));
-    match message {
-        Some(id) => crate::images::menu::on_message::<S>(el, "", id),
-        None => el,
-    }
-}
-
-/// Convenience wrapper with explicit body colour and diagram max width.
-pub fn markdown_colored<S: TimelineHost>(
-    p: &Pal,
-    src: &str,
-    fade: f32,
-    streaming: bool,
-    color: Color,
-    width: f32,
-) -> El {
-    markdown_tinted::<S>(p, src, fade, streaming, color, width)
 }

@@ -9,19 +9,23 @@
 //! 64-step prefix chunks (`turn_cache`) share immutable `Rc<[RowSpec]>` slices directly with
 //! [`Projection`], while mutable per-turn bounds (`end`, `live`) sit in [`Projection::turns`].
 
+mod fill;
+mod stamps;
+use fill::{Fill, fill};
+use stamps::{inbox_hash, refresh_shapes, stamp_all, stamps_of};
+
 use std::cell::{Cell, RefCell};
-use std::hash::{BuildHasher, Hash, Hasher};
 use std::ops::Range;
 use std::rc::Rc;
 
-use opencode_kit::model::{self, Message, NoticeKind, Part, Transcript};
+use opencode_kit::model::{self, Message, Transcript};
 
 use super::lru::SessionLru;
 use super::span::{self, Inputs, SpanOut};
 use super::{RowSpec, dividers, rhythm};
 use crate::TimelineHost;
 
-/// How many messages a span holds at least, above the newest.
+/// Target size for synchronous history spans. Background batches use `fill::batch_size`.
 const SPAN: usize = 1500;
 /// How many messages the first build of a session projects, newest first: its first screens.
 const FIRST: usize = 300;
@@ -44,6 +48,8 @@ pub struct Projection {
     len: usize,
     /// The rows where chunks meet, spaced against their neighbours, by index.
     seams: Vec<(usize, Rc<RowSpec>)>,
+    /// The viewport usually stays on the same key across many streaming frames.
+    last_lookup: Cell<Option<usize>>,
     /// Per-turn `(start, end, live)` sorted ascending by `start`.
     turns: Vec<TurnMeta>,
     older: bool,
@@ -79,6 +85,10 @@ impl Projection {
             starts,
             len,
             seams: Vec::new(),
+            last_lookup: Cell::new(
+                prev.filter(|p| p.generation == generation)
+                    .and_then(|p| p.last_lookup.get()),
+            ),
             turns,
             older,
             generation,
@@ -118,7 +128,30 @@ impl Projection {
     }
 
     pub fn iter(&self) -> impl Iterator<Item = &RowSpec> {
-        (0..self.len).filter_map(|i| self.get(i))
+        // Both lists are ordered. Merge them once instead of searching both for each row.
+        let mut seams = self.seams.iter().peekable();
+        self.spans
+            .iter()
+            .flat_map(|span| span.iter())
+            .enumerate()
+            .map(move |(i, row)| {
+                seams
+                    .next_if(|(at, _)| *at == i)
+                    .map_or(row, |(_, seam)| seam.as_ref())
+            })
+    }
+
+    /// Keep the first occurrence even if keys repeat. An index survives a new projection
+    /// only when the ordered keys match; always read the current row's message and bounds.
+    pub(super) fn lookup(&self, key: &str) -> Option<&RowSpec> {
+        if let Some(row) = self.last_lookup.get().and_then(|i| self.get(i))
+            && row.key == key
+        {
+            return Some(row);
+        }
+        let (index, row) = self.iter().enumerate().find(|(_, row)| row.key == key)?;
+        self.last_lookup.set(Some(index));
+        Some(row)
     }
 
     /// Current `(end, live)` for the turn starting at message `start`, falling back to
@@ -251,17 +284,6 @@ struct Session {
     fill: Fill,
 }
 
-/// The spans above a partial projection on their way: each landing costs the timeline's list a
-/// pass over all its keys, so they land at once, but a long transcript's take many frames of
-/// work to project, so each frame projects one span ([`SPAN`] messages) of them.
-#[derive(Default)]
-enum Fill {
-    #[default]
-    Idle,
-    /// Projected above `top`, newest first, each stamped as it was projected.
-    Climbing { top: usize, spans: Vec<Kept> },
-}
-
 impl Session {
     fn top(&self) -> usize {
         self.spans
@@ -350,7 +372,7 @@ fn tail_of<S: TimelineHost>(s: &S, t: &Transcript, inp: &Inputs) -> Tail {
 }
 
 /// A session's projection afresh: its newest span, then older ones, all of them, or (`partial`)
-/// until [`FIRST`] messages show, [`poll`] projecting the rest on the next frame.
+/// until [`FIRST`] messages show, [`poll`] projecting the rest over subsequent frames.
 #[allow(clippy::too_many_arguments)]
 fn first<S: TimelineHost>(
     s: &S,
@@ -429,7 +451,6 @@ fn update<S: TimelineHost>(
         };
         if by > 0 {
             moved_rows = true;
-            k.fill = Fill::Idle;
             for sp in &mut k.spans {
                 sp.range = sp.range.start + by..sp.range.end + by;
                 sp.out.shift_by(by);
@@ -471,6 +492,16 @@ fn update<S: TimelineHost>(
                 .unwrap_or(0)
         };
         dirty = from;
+        // Older spans also read the prompt group at the start of the visible projection.
+        // Keep unfinished work across tail deltas only when that entire prefix is intact.
+        let top = k.top();
+        if matches!(k.fill, Fill::Climbing(_))
+            && (by > 0
+                || (from <= super::delivery::end(0..0, &[], messages, top, &inp.detail)
+                    && !k.fill.still_valid(t, inp, top)))
+        {
+            k.fill.step(fill::Event::Invalidate);
+        }
         let mut stamps: Vec<u64> = k.spans.iter().map(|sp| sp.stamp).collect();
         let ranges: Vec<Range<usize>> = k.spans.iter().map(|s| s.range.clone()).collect();
         stamps_of(t, inp, &ranges, from, &mut stamps);
@@ -580,40 +611,6 @@ pub(super) fn shifted(r: &RowSpec, by: usize) -> RowSpec {
     r
 }
 
-/// Projects one more span above a partial projection; with the climb at the transcript's top,
-/// lands them all at once (each landing costs the timeline's list a pass over all its keys).
-/// Returns the session and whether the spans landed.
-fn fill<S: TimelineHost>(s: &S, t: &Transcript, inp: &Inputs, mut k: Session) -> (Session, bool) {
-    let messages = &t.messages[..inp.shown];
-    let (mut top, mut climbed) = match std::mem::take(&mut k.fill) {
-        Fill::Climbing { top, spans } if top <= k.top() => (top, spans),
-        _ => (k.top(), Vec::new()),
-    };
-    if top > 0 {
-        let range = older(messages, top, SPAN);
-        top = range.start;
-        let mut sp = vec![Kept {
-            stamp: 0,
-            out: span::project(s, t, inp, range.clone(), false),
-            range,
-        }];
-        stamp_all(t, inp, &mut sp);
-        climbed.extend(sp);
-    }
-    if top > 0 {
-        k.fill = Fill::Climbing {
-            top,
-            spans: climbed,
-        };
-        return (k, false);
-    }
-    climbed.reverse();
-    climbed.append(&mut k.spans);
-    k.spans = climbed;
-    k.top = messages.get(k.top()).map(|m| m.id().to_owned());
-    (assemble(t, inp, k), true)
-}
-
 /// Compares row keys across two chunked lists, skipping `Rc::ptr_eq` aligned chunks in `O(1)`.
 fn same_keys(
     old: &[Rc<[RowSpec]>],
@@ -703,243 +700,6 @@ fn older(messages: &[Message], top: usize, size: usize) -> Range<usize> {
     start..top
 }
 
-fn stamp_all(t: &Transcript, inp: &Inputs, spans: &mut [Kept]) {
-    let ranges: Vec<Range<usize>> = spans.iter().map(|s| s.range.clone()).collect();
-    let mut stamps = vec![0; ranges.len()];
-    stamps_of(t, inp, &ranges, 0, &mut stamps);
-    for (sp, stamp) in spans.iter_mut().zip(stamps) {
-        sp.stamp = stamp;
-    }
-}
-
-fn hasher() -> impl Hasher {
-    std::hash::BuildHasherDefault::<rustc_hash::FxHasher>::default().build_hasher()
-}
-
-/// Each span's stamp: everything about its messages its rows show, the prompts that start the
-/// next span, and the run under way where it starts.
-fn stamps_of(t: &Transcript, inp: &Inputs, ranges: &[Range<usize>], from: usize, out: &mut [u64]) {
-    let messages = &t.messages[..inp.shown];
-    for (k, r) in ranges.iter().enumerate() {
-        let end = if r.end < messages.len() {
-            super::delivery::end(0..0, &[], messages, r.end, &inp.detail)
-        } else {
-            r.end
-        };
-        if end <= from {
-            continue;
-        }
-        let mut h = hasher();
-        (
-            span::run_at(messages, r.start),
-            (r.start == 0).then_some(inp.older),
-        )
-            .hash(&mut h);
-        for m in &messages[r.start..end.min(messages.len())] {
-            shape(m, &inp.detail, inp.full_codemode, inp.flatten_code_mode).hash(&mut h);
-        }
-        out[k] = h.finish();
-    }
-}
-
-fn refresh_shapes(
-    t: &Transcript,
-    inp: &Inputs,
-    range: Range<usize>,
-    from: usize,
-    kept: &mut Vec<u64>,
-) -> bool {
-    let old_len = kept.len();
-    let mut changed = old_len != range.len();
-    kept.resize(range.len(), 0);
-    let from = from
-        .max(range.start)
-        .min(range.start + old_len)
-        .min(range.end);
-    for i in from..range.end {
-        let value = shape(
-            &t.messages[i],
-            &inp.detail,
-            inp.full_codemode,
-            inp.flatten_code_mode,
-        );
-        let slot = &mut kept[i - range.start];
-        changed |= *slot != value;
-        *slot = value;
-    }
-    changed
-}
-
-/// What a row shows of message `m`, hashed: its kind and id, what makes its parts show or not
-/// and how they fold, and nothing of what the row draws from it as it builds.
-fn shape(m: &Message, detail: &crate::detail::Detail, script_diffs: bool, flatten_cm: bool) -> u64 {
-    let execute_block = script_diffs && !flatten_cm;
-    let mut h = hasher();
-    let step = |h: &mut _, a: &model::Assistant| {
-        (
-            &a.id,
-            a.completed.is_some(),
-            a.error.is_some(),
-            a.retry.is_some(),
-            a.failure.as_ref().map(|f| super::interrupted(&f.kind)),
-            &a.changed,
-            a.parts.len(),
-        )
-            .hash(h);
-        a.text_phases.hash(h);
-        crate::sources_chip::hash_assistant_sources(a, h);
-        for p in &a.parts {
-            match p {
-                Part::Text { text } => {
-                    (
-                        0u8,
-                        text.trim().is_empty(),
-                        rhythm::prose_top_inset(text).to_bits(),
-                        rhythm::prose_bottom_trim(text).to_bits(),
-                        super::parts::footer_top(Some(text), false).to_bits(),
-                        super::parts::footer_top(Some(text), true).to_bits(),
-                    )
-                        .hash(h);
-                    if text.contains("://") {
-                        for tok in text.split_whitespace().filter(|w| w.contains("://")) {
-                            tok.hash(h);
-                        }
-                    }
-                }
-                Part::Reasoning {
-                    text,
-                    started,
-                    completed,
-                } => (1u8, text.trim().is_empty(), started, completed).hash(h),
-                Part::Tool {
-                    id,
-                    name,
-                    status,
-                    input,
-                    metadata,
-                    files,
-                    ..
-                } => {
-                    (
-                        2u8,
-                        id,
-                        name,
-                        std::mem::discriminant(status),
-                        crate::detail::failed(name, status, metadata),
-                        metadata["jobID"].as_str(),
-                        crate::images::shows(files),
-                    )
-                        .hash(h);
-                    // Inner-call paths/inputs can change grouping without changing call count
-                    // or status. Only dirty messages reach this hash in the active span.
-                    crate::turns::codemode::hash_json(input, h);
-                    crate::turns::codemode::hash_json(metadata, h);
-                    // A script's flattened call structure and file changes place as steps of their own.
-                    if name == "execute" {
-                        crate::turns::codemode::execute_flattened_signature(
-                            id,
-                            status,
-                            metadata,
-                            files,
-                            script_diffs,
-                            execute_block,
-                        )
-                        .hash(h);
-                    }
-                    if script_diffs
-                        && detail.placement(crate::detail::Category::Edit)
-                            != crate::detail::Placement::Hidden
-                    {
-                        crate::activity::rules::script_changes(name, status, metadata)
-                            .count()
-                            .hash(h);
-                    }
-                    // How a call joins the calls beside it: a read's path, a skill's name.
-                    (
-                        crate::tools::path(input),
-                        metadata["loaded"].as_array().map(Vec::len),
-                        input["name"].as_str(),
-                    )
-                        .hash(h);
-                }
-            }
-        }
-    };
-    match m {
-        Message::User { id, text } => (0u8, id, text).hash(&mut h),
-        Message::Assistant(a) => {
-            1u8.hash(&mut h);
-            step(&mut h, a);
-        }
-        Message::Note {
-            id,
-            text,
-            failed,
-            step: s,
-        } => {
-            (2u8, id, text, failed).hash(&mut h);
-            step(&mut h, s);
-        }
-        Message::Notice(n) => {
-            (
-                3u8,
-                &n.id,
-                std::mem::discriminant(&n.kind),
-                crate::detail::notice_placement(n, detail),
-                crate::turn_errors::is_divider(n),
-            )
-                .hash(&mut h);
-            match &n.kind {
-                NoticeKind::Finished(f) => (
-                    &f.agent,
-                    f.subagent,
-                    std::mem::discriminant(&f.outcome),
-                    &f.shell,
-                    &f.child,
-                )
-                    .hash(&mut h),
-                NoticeKind::Job {
-                    id,
-                    script,
-                    required,
-                    ..
-                } => (id, script.map(|s| std::mem::discriminant(&s)), required).hash(&mut h),
-                _ => {}
-            }
-        }
-        Message::Compaction(c) => (
-            4u8,
-            &c.id,
-            crate::compaction::pieces(c)
-                .iter()
-                .map(|p| p.key(""))
-                .collect::<Vec<_>>(),
-        )
-            .hash(&mut h),
-    }
-    h.finish()
-}
-
-fn inbox_hash<S: TimelineHost>(s: &S, session: &str) -> u64 {
-    let mut h = hasher();
-    if let Some(i) = s.inbox_for(session) {
-        for item in &i.items {
-            (
-                &item.id,
-                &item.text,
-                std::mem::discriminant(&item.delivery),
-                item.files.len(),
-            )
-                .hash(&mut h);
-        }
-        i.compaction.hash(&mut h);
-        for n in i.waiting_notices() {
-            (&n.id, matches!(n.kind, NoticeKind::Job { .. })).hash(&mut h);
-        }
-    }
-    h.finish()
-}
-
 /// Where the timeline's region learns a partial projection was filled in: an input of the
 /// region that moves when it is.
 pub fn wanted() -> u64 {
@@ -967,6 +727,14 @@ pub fn poll<S: TimelineHost>(s: &S, tx: &mut rune::Tx) -> bool {
             return false;
         };
         let inp = Inputs::read(s, t);
+        // A staged revert can move the visible end before the timeline rebuilds. Let
+        // `rows` replace the projection with its new global inputs before slicing it.
+        if k.global.revert.as_deref() != inp.revert || k.top() > inp.shown {
+            SESSIONS.with_borrow_mut(|m| {
+                m.insert_or_evict(key, k);
+            });
+            return false;
+        }
         let (k, landed) = fill(s, t, &inp, k);
         SESSIONS.with_borrow_mut(|m| {
             m.insert_or_evict(key, k);

@@ -30,3 +30,5 @@ pub use product::{EXE, HOMEPAGE, KODA_SCHEME, PUBLISHER, Product, default_name, 
 pub use win::{Identity, RECEIPT, close_running, has_receipt, installed_by_setup, write_receipt, default_root, installed_root, other_installs, refresh, register, remove_dir, repair_scheme, running_under, settle_identity, unregister};
 #[cfg(target_os = "windows")]
 pub use win::folders::{documents, downloads, local_app_data, protected_folders, roaming_app_data};
+#[cfg(target_os = "windows")]
+pub use win::{RegistrationBackup, desktop_shortcut_exists, request_close};

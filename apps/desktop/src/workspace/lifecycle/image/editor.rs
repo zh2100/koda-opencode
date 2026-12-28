@@ -749,4 +749,3 @@ impl Feature<App> for ImageEditorFeature {
         );
     }
 }
-

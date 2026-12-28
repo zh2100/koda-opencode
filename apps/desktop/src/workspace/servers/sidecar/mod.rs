@@ -16,6 +16,7 @@
 mod cli;
 mod process;
 mod pty_handoff;
+mod reasoning;
 mod service;
 mod shell_env;
 
@@ -303,6 +304,10 @@ fn dispatch(m: &Manager, event: Event) {
 fn spawn_connect(attempt: Attempt, mode: ConnectMode) {
     let _ = std::thread::Builder::new().name("koda-sidecar".into()).spawn(move || {
         let Some(m) = MANAGER.get() else { return };
+        let (reuse, _) = server_flags();
+        if !reuse && let Err(error) = reasoning::sync() {
+            eprintln!("koda: could not update the reasoning plugin: {error}");
+        }
         if mode == ConnectMode::Initial
             && let Some(data) = probe_initial()
         {

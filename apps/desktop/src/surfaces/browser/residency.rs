@@ -322,7 +322,7 @@ impl App {
     /// or when no tab is due so `Tracked<BrowserPane>` is never dirtied needlessly.
     pub fn tick_browser_residency(&mut self) {
         let host = &self.workspace_panes.browser.host;
-        if !host.has_live_sidecar() || !host.engine_tab_hibernation() {
+        if host.tabs().is_empty() || !host.engine_tab_hibernation() || !host.has_live_sidecar() {
             return;
         }
         let now = Instant::now();
@@ -363,7 +363,7 @@ impl App {
     /// and eligibility predicates so it never spins.
     pub fn browser_residency_wake(&self) -> Option<Instant> {
         let host = &self.workspace_panes.browser.host;
-        if !host.has_live_sidecar() || !host.engine_tab_hibernation() {
+        if host.tabs().is_empty() || !host.engine_tab_hibernation() || !host.has_live_sidecar() {
             return None;
         }
         let now = Instant::now();

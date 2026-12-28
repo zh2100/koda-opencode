@@ -309,7 +309,4 @@ pub(super) fn edit_custom_provider(s: &mut dyn SettingsHost, provider_id: &str, 
         models,
         fetch: CustomProviderFetch::Ready,
     };
-
-
 }
-

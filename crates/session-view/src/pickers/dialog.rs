@@ -9,12 +9,11 @@
 //!   headers that stick for the whole list; 28 pt rows with the check before the name, and on
 //!   the lit row its effort, "Default ›", whose flyout ([`super::flyout`]) opens beside it.
 
-use opencode_kit::model::capitalize;
 use rune::{El, Icon, Span, Spring, Transition, Tx, col, el, icon, rich, row, text};
 use rune_theme_opencode::icons as ic;
 
 use super::{
-    FAVORITES, FREE, Item, Kind, ModelAction, PickerHost, WorkspaceRole, flyout, hover, variant_label,
+    FAVORITES, FREE, Item, Kind, ModelAction, PickerHost, WorkspaceRole, flyout, hover,
     workspace,
 };
 use crate::palette::{Elevate as _, Pal};
@@ -244,8 +243,7 @@ fn model_row<S: PickerHost>(
         if effort.is_empty() {
             opencode_i18n::t!("common.default").to_owned()
         } else {
-            let model = s.pickers().models.iter().find(|m| m.key == key);
-            model.map_or_else(|| capitalize(&effort), |m| variant_label(&m.provider, &effort))
+            s.pickers().effort_label(&key, &effort)
         }
     });
     let variant = effort_label.as_ref().map(|label| {

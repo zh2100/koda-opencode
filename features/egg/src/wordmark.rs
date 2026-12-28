@@ -1,4 +1,4 @@
-//! The new-session wordmark and the lodger that lives in its final "e", Desktop's
+//! The new-session wordmark and the lodger that lives in its final "a", Desktop's
 //! `new-session/wordmark-machine.ts` state for state. `Board` is the static pin board (Desktop's
 //! Storybook `pins` start; never shown in the app) with no lodger. Pulling the lodger out (`Drag`)
 //! either snaps it back (`Snap`) or pops the pin board out (`Show`); from its perch (`Idle`) it can
@@ -57,7 +57,7 @@ pub enum Event {
     BoardMounted,
     Grab,
     DragSlip { reduced_motion: bool },
-    /// `near_hole`: the lodger, its drop point or the pointer is within the "e" hole's pull.
+    /// `near_hole`: the lodger, its drop point or the pointer is within the "a" hole's pull.
     Release { distance: f64, near_hole: bool, reduced_motion: bool },
     /// Sent only when the carried lodger reaches the hole or crosses the composer's edge.
     CarryFrame { in_hole: bool, over: bool, reduced_motion: bool },
@@ -189,7 +189,7 @@ fn settle(state: State, phase: Phase) -> State {
 }
 
 /// How the pin board enters, and whether it is closing, while it is mounted: from the moment the
-/// lodger pops it out until the last pin slots back into the "e".
+/// lodger pops it out until the last pin slots back into the "a".
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub struct PinBoardSel {
     pub sweep: bool,
@@ -215,7 +215,7 @@ pub fn flat_visible(state: State) -> bool {
     }
 }
 
-/// Where the lodger can be grabbed: in the "e" counter, on its perch beside the board, or nowhere.
+/// Where the lodger can be grabbed: in the "a" counter, on its perch beside the board, or nowhere.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Grip {
     Hidden,

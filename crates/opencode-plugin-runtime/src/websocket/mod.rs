@@ -7,7 +7,7 @@
 #[cfg(not(target_arch = "wasm32"))]
 mod native;
 
-use std::cell::RefCell;
+use std::cell::{OnceCell, RefCell};
 use std::collections::{HashMap, VecDeque};
 use std::rc::Rc;
 use std::sync::atomic::{AtomicU64, Ordering};
@@ -322,7 +322,8 @@ struct WsEntry {
 #[derive(Default)]
 pub struct WebSockets {
     conns: RefCell<HashMap<u64, WsEntry>>,
-    inbox: Arc<Inbox>,
+    // All connections, including closing ones, share the first Connect's queue and condvar.
+    inbox: OnceCell<Arc<Inbox>>,
 }
 
 impl Drop for WebSockets {
@@ -340,8 +341,9 @@ impl WebSockets {
     /// Drains up to [`MAX_DRAIN_PER_POLL`] queued WebSocket events for `vm`, returning
     /// `(deliveries, has_more)` so bursts spread smoothly across frames.
     pub fn drain(&self, vm: u64) -> (Vec<(JsVal, WsPayload)>, bool) {
+        let Some(inbox) = self.inbox.get() else { return (Vec::new(), false) };
         let mut popped = Vec::new();
-        let has_more = match self.inbox.state.lock() {
+        let has_more = match inbox.state.lock() {
             Ok(mut q) => {
                 if q.queue.is_empty() {
                     return (Vec::new(), false);
@@ -376,7 +378,7 @@ impl WebSockets {
         };
         #[cfg(not(target_arch = "wasm32"))]
         if !popped.is_empty() {
-            self.inbox.space_ready.notify_all();
+            inbox.space_ready.notify_all();
         }
         let mut out = Vec::with_capacity(popped.len());
         let mut conns = self.conns.borrow_mut();
@@ -411,7 +413,10 @@ impl WebSockets {
             }
             keep
         });
-        if !removed.is_empty() && let Ok(mut q) = self.inbox.state.lock() {
+        if !removed.is_empty()
+            && let Some(inbox) = self.inbox.get()
+            && let Ok(mut q) = inbox.state.lock()
+        {
             let mut kept = VecDeque::with_capacity(q.queue.len());
             while let Some((id, ev)) = q.queue.pop_front() {
                 if removed.contains(&id) {
@@ -423,7 +428,7 @@ impl WebSockets {
             }
             q.queue = kept;
             #[cfg(not(target_arch = "wasm32"))]
-            self.inbox.space_ready.notify_all();
+            inbox.space_ready.notify_all();
         }
     }
 }
@@ -511,7 +516,7 @@ fn connect(
         tx,
         #[cfg(not(target_arch = "wasm32"))]
         pending_close: Arc::new(Mutex::new(None)),
-        inbox: sockets.inbox.clone(),
+        inbox: sockets.inbox.get_or_init(Arc::default).clone(),
         id,
         waker,
     };

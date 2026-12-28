@@ -10,11 +10,14 @@ pub(crate) mod folders;
 mod process;
 mod receipt;
 mod registry;
+mod rollback;
 mod scheme;
 mod shortcut;
 
 pub use process::{close_running, running_under};
 pub use receipt::{RECEIPT, has_receipt, installed_by_setup, write_receipt};
+pub use rollback::{RegistrationBackup, desktop_shortcut_exists};
+pub use process::request_close;
 use scheme::{SchemeWrite, may_write_scheme, same_path};
 
 /// Where the setup installs `p` by default: `%LOCALAPPDATA%\Programs\<folder>`.

@@ -47,20 +47,33 @@ fn requested_url(s: &App, p: &Pal, tab_id: u64) -> Option<El> {
 /// show pages; `None` when the engine is ready and the page isn't open.
 pub fn surface(s: &App, p: &Pal, tab_id: u64, scale: f32) -> Option<El> {
     let ext_btn = open_external_btn(s, p, tab_id);
+    // packages/desktop/electron-builder.config.ts ships Chromium with Electron.
+    // Koda's equivalent first-use work is a local install, even when offline.
+    let bundled = browser_pane::installer::bundled();
     Some(match s.workspace_panes.browser.host.status() {
         EngineStatus::Unsupported => unsupported(p, requested_url(s, p, tab_id), ext_btn),
         // The background download, when the pane opens on it, shows here and goes on.
         EngineStatus::Downloading { downloaded_bytes, total_bytes } => {
             let frac = total_bytes.filter(|&t| t > 0).map_or(0.25, |t| (downloaded_bytes as f32 / t as f32).clamp(0.03, 1.0));
-            progress(p, opencode_i18n::t!("rune.browser.engine.downloading"), Some((downloaded_bytes, total_bytes)), frac, ext_btn)
+            let label = if bundled { opencode_i18n::t!("plugin.updater.action.installing") } else { opencode_i18n::t!("rune.browser.engine.downloading") };
+            progress(p, label, Some((downloaded_bytes, total_bytes)), frac, ext_btn)
         }
         EngineStatus::Verifying => progress(p, opencode_i18n::t!("rune.browser.engine.verifying"), None, 1.0, ext_btn),
         EngineStatus::Paused(reason) => progress(p, reason.describe(), None, 0.25, ext_btn),
         EngineStatus::NotInstalled => {
+            let (label, action, prompt) = if bundled {
+                (opencode_i18n::t!("plugin.browser.command.open"), opencode_i18n::t!("common.open"), opencode_i18n::t!("plugin.browser.tab.title").to_owned())
+            } else {
+                (
+                    opencode_i18n::t!("rune.browser.engine.download"),
+                    opencode_i18n::t!("plugin.file.view.download"),
+                    opencode_i18n::t!("rune.browser.engine.needsDownload", size = ENGINE_DOWNLOAD_MB),
+                )
+            };
             let dl_btn = el()
                 .key("browser-download-btn")
                 .role("button")
-                .label_static(opencode_i18n::t!("rune.browser.engine.download"))
+                .label_static(label)
                 .h(30.0)
                 .px(14.0)
                 .radius(6.0)
@@ -69,7 +82,7 @@ pub fn surface(s: &App, p: &Pal, tab_id: u64, scale: f32) -> Option<El> {
                 .box_shadow(Pal::ring_out(p.q.submit_ring))
                 .hover_motion(INSTANT, INSTANT)
                 .on_press(|s: &mut App| s.start_browser_install())
-                .child(text(opencode_i18n::t!("plugin.file.view.download")).font(UI_MED).color(p.q.submit_text));
+                .child(text(action).font(UI_MED).color(p.q.submit_text));
             col()
                 .key("browser-download-prompt")
                 .grow(1.0)
@@ -78,14 +91,14 @@ pub fn surface(s: &App, p: &Pal, tab_id: u64, scale: f32) -> Option<El> {
                 .padding(28.0)
                 .gap(14.0)
                 .child(icon(&ic::GLOBE, 22.0).color(p.icon_muted))
-                .child(text(opencode_i18n::t!("rune.browser.engine.needsDownload", size = ENGINE_DOWNLOAD_MB)).font(UI_MED).color(p.text).truncate_fade())
+                .child(text(prompt).font(UI_MED).color(p.text).truncate_fade())
                 .child(row().gap(8.0).center_y().child(dl_btn).children(ext_btn))
         }
         EngineStatus::Failed(failure) => {
             let retry_btn = failure.fault.retryable().then(|| {
                 el().key("browser-retry-btn")
                     .role("button")
-                    .label_static(opencode_i18n::t!("rune.browser.engine.retryDownload"))
+                    .label_static(if bundled { opencode_i18n::t!("rune.home.noServer.retryShort") } else { opencode_i18n::t!("rune.browser.engine.retryDownload") })
                     .h(30.0)
                     .px(14.0)
                     .radius(6.0)
@@ -185,6 +198,12 @@ pub fn fault_text(fault: &Fault) -> String {
     use opencode_i18n::t;
     let mb = |b: &u64| b.div_ceil(1_000_000);
     match fault {
+        Fault::Corrupt | Fault::Untrusted(_) if browser_pane::installer::bundled() => {
+            format!("{}: koda-browser.tar.zst", t!("plugin.file.load.failed"))
+        }
+        Fault::Damaged(code) if browser_pane::installer::bundled() => {
+            t!("rune.browser.engine.fault.exited", code = format!("{code:#x}"))
+        }
         Fault::NotPublished => t!("rune.browser.engine.fault.notPublished").to_owned(),
         Fault::Incompatible { expected, served } => t!("rune.browser.engine.fault.incompatible", expected = expected, served = served),
         Fault::Unreachable { host, why: Net::NotFound } => t!("rune.browser.engine.fault.offline", host = host),

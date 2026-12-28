@@ -35,6 +35,7 @@ import { execFileSync } from "node:child_process";
 import { existsSync, readFileSync, readdirSync, writeFileSync } from "node:fs";
 import { dirname, join, posix, relative } from "node:path";
 import { fileURLToPath } from "node:url";
+import { gitLsFiles } from "./rust-scan.mjs";
 
 const root = join(dirname(fileURLToPath(import.meta.url)), "../..");
 const RECORD = "scripts/guardrails/engine-inputs.txt";
@@ -70,7 +71,7 @@ function inputs() {
       if (!existsSync(join(root, next.crate, "Cargo.toml"))) throw new Error(`engine-revision: ${next.from}: points at ${next.crate}, which has no Cargo.toml`);
       folders.add(next.crate);
       todo.push(...manifest(next.crate));
-      for (const f of tracked([next.crate]).filter((f) => f.endsWith(".rs"))) {
+      for (const f of gitLsFiles(root, next.crate).filter((f) => f.endsWith(".rs"))) {
         const r = rust(f);
         todo.push(...r.targets);
         mods.push(...r.mods);
@@ -89,15 +90,11 @@ function inputs() {
   if (orphan) throw new Error(`engine-revision: ${orphan.at}: \`mod ${orphan.name};\` in a file followed from outside the crate folders: give it a #[path] so its file can be followed`);
   const sorted = [...folders].sort();
   const extra = [...files].filter((f) => !inFolder(f)).sort();
-  const listed = [...new Set(tracked([...sorted, ...extra]).filter((f) => existsSync(join(root, f))))].sort();
+  const listed = [...new Set(gitLsFiles(root, ...sorted, ...extra).filter((f) => existsSync(join(root, f))))].sort();
   const blobs = listed.length
     ? execFileSync("git", ["hash-object", "--stdin-paths"], { cwd: root, input: listed.join("\n") + "\n", encoding: "utf8", maxBuffer: 1 << 26 }).trim().split(/\r?\n/)
     : [];
   return { sources: [...sorted, ...extra], files: new Map(listed.map((f, i) => [f, blobs[i]])) };
-}
-
-function tracked(paths) {
-  return execFileSync("git", ["ls-files", "-z", "--", ...paths], { cwd: root, encoding: "utf8", maxBuffer: 1 << 26 }).split("\0").filter(Boolean);
 }
 
 const STR = String.raw`(?:"([^"]+)"|'([^']+)')`;

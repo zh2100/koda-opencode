@@ -690,11 +690,19 @@ fn plugin_watched_stamp(app: &App) -> u64 {
         let signals = p.half.signals.borrow();
         (p.half.id.as_ref(), signals.len()).hash(&mut h);
         if let Some(vm) = p.script().and_then(rune_psychoscript::Script::vm_id) {
-            watches_composer_text |= signals.contains_key(&(vm, "Composer.TextChanged".to_owned()));
-            watches_composer_focus |= signals.contains_key(&(vm, "Composer.FocusChanged".to_owned()));
-            watches_timeline_active |= signals.contains_key(&(vm, "Timeline.ActiveMessageChanged".to_owned()));
-            watches_comments |= signals.contains_key(&(vm, "Comments.Changed".to_owned()));
-            watches_custom_diff |= signals.keys().any(|(v, n)| *v == vm && n.starts_with("Diff.custom."));
+            for (owner, name) in signals.keys() {
+                if *owner != vm {
+                    continue;
+                }
+                match name.as_str() {
+                    "Composer.TextChanged" => watches_composer_text = true,
+                    "Composer.FocusChanged" => watches_composer_focus = true,
+                    "Timeline.ActiveMessageChanged" => watches_timeline_active = true,
+                    "Comments.Changed" => watches_comments = true,
+                    n if n.starts_with("Diff.custom.") => watches_custom_diff = true,
+                    _ => {}
+                }
+            }
         }
     }
     if watches_composer_text || watches_composer_focus {
