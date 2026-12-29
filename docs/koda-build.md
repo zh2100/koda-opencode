@@ -517,6 +517,9 @@ gh workflow run koda-release.yml --repo zh2100/koda-opencode --ref koda-v2.0-wor
 若 macOS 托管机器未能分配，在 Windows 和 Linux 的四项构建全部成功后即可先发布这两个系统。指定 `publish_from` 和 `source_sha` 两个输入，无需等其他任务结束。请在产物过期前、尚未创建发行版时，审阅构建提交、各任务结果和产物，再执行下方命令。标签指向原构建提交。macOS 包完成后需另行追加。
 
 ```bash
+tag=koda-v2.0.1
+git push origin "$reviewed_commit:refs/tags/$tag"
+gh release create "$tag" --verify-tag --draft --latest=false --title 'Koda Rune 2.0.1' --notes 'Koda Rune 2.0.1'
 gh workflow run koda-release.yml --repo zh2100/koda-opencode --ref koda-v2.0-workspace \
   -f publish_from="$run_id" -f source_sha="$reviewed_commit"
 ```

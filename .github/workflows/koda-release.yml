@@ -167,8 +167,15 @@ jobs:
             printf '\nmacOS 13+ 已发布架构：%s（x64 适用 Intel，arm64 适用 Apple 芯片）。请将 DMG 中的 Koda 拖入「应用程序」。使用临时签名，未经 Apple 公证，系统可能阻止打开。\n' "${macs[*]}" >> notes.md
           fi
           printf '\n[GitHub 构建记录](https://github.com/%s/actions/runs/%s) · 源码 `%s`\n' "$GH_REPO" "$SOURCE_RUN" "$SOURCE_SHA" >> notes.md
-          gh release create "$tag" --draft --latest=false --target "$SOURCE_SHA" --title "Koda Rune $KODA_VERSION" --notes-file notes.md
+          if [[ $SOURCE_RUN == "$GITHUB_RUN_ID" ]]; then
+            gh release create "$tag" --draft --latest=false --target "$SOURCE_SHA" --title "Koda Rune $KODA_VERSION" --notes-file notes.md
+          else
+            # The workflow token may not create a release targeting an older workflow commit.
+            # Require an operator-created tag and empty draft; never replace published binaries.
+            gh api "repos/$GH_REPO/commits/$tag" --jq .sha | grep -Fx "$SOURCE_SHA"
+            gh release view "$tag" --json isDraft,assets | jq -e '.isDraft and (.assets | length == 0)'
+          fi
           gh release upload "$tag" "${files[@]}" SHA256SUMS.txt
           gh release view "$tag" --json assets --jq '.assets[] | [.digest,.name] | @tsv' > remote.tsv
           while read -r digest file; do grep -Fx "sha256:$digest"$'\t'"$file" remote.tsv; done < SHA256SUMS.txt
-          gh release edit "$tag" --draft=false --latest=false
+          gh release edit "$tag" --notes-file notes.md --draft=false --latest=false
