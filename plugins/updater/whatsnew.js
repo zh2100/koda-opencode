@@ -9,7 +9,7 @@ const whatsnew = {};
 // Bounds the changelog request, so a stalled connection never opens a dialog mid-session.
 whatsnew.TIMEOUT = 15;
 
-whatsnew.CHANGELOG_URL = "https://opencode.ai/changelog.json";
+whatsnew.CHANGELOG_URL = "https://raw.githubusercontent.com/zh2100/koda-opencode/koda-v2.0-workspace/updates/koda/desktop/changelog.json";
 
 const DONE = Object.freeze({ status: "done" });
 
@@ -126,7 +126,7 @@ whatsnew.highlights = function (changelog, current, previous) {
     }
     const now = normalize(current);
     const before = normalize(previous);
-    let start = 0;
+    let start = list.length;
     for (let i = 0; i < list.length; i++) {
         if (now && normalize(list[i].tag) === now) {
             start = i;

@@ -21,14 +21,12 @@
 //! volume; the root's path never changes, so nothing that points into it needs updating; and
 //! the previous folder stays until the new one is in place, so a failed swap puts it back.
 //!
-//! A check reads the feed's `windows-x64-zst` (or `windows-arm64-zst`) `.tar.zst` target,
-//! falling back to the legacy `windows-x64` / `windows-arm64` `.zip` target. The download's size
-//! and SHA-256 must match the manifest's, every program and library
-//! in it must carry a trusted Authenticode signature from [`EXPECTED_PUBLISHER`], and it unpacks
+//! A check reads the signed feed's `windows-x64-zst` (or `windows-arm64-zst`) `.tar.zst` target.
+//! The download's size, SHA-256 and unpacked file hashes must match the manifest, and it unpacks
 //! beside the root. Clicking Update / Install and restart hard-links the staged version's own
 //! executable into the updates folder (a copy across volumes) and starts it as the helper (`--apply-update`, see
 //! `apply.rs`), which waits for this process to exit, swaps the folders and starts the new
-//! version with the same arguments. Windows never installs on plain quit (`platform.ts:30`).
+//! version with the same arguments. Install on quit skips relaunch.
 //!
 //! Only the setup's install replaces itself: its root carries the setup's receipt
 //! (`install.json`, `win_install::write_receipt`), which the helper's swap carries into each new
@@ -38,6 +36,7 @@
 
 pub(super) mod bundle;
 pub(super) mod receipt;
+pub(crate) mod release;
 
 use std::os::windows::process::CommandExt;
 use std::path::{Path, PathBuf};
@@ -65,16 +64,19 @@ const CREATE_BREAKAWAY_FROM_JOB: u32 = 0x0100_0000;
 
 static SEQ: AtomicU64 = AtomicU64::new(1);
 
+#[derive(Clone)]
 struct Staged {
     version: String,
     sha256: String,
     dir: PathBuf,
+    envelope: Option<String>,
 }
 
 /// Whose builds an update may carry.
 enum Trust {
-    /// Programs and libraries Windows trusts, signed by [`EXPECTED_PUBLISHER`]: the release feed,
-    /// and a debug build's feed anywhere but this machine.
+    /// Koda's pinned release key authenticates the archive and every staged file.
+    Koda,
+    /// A debug build's non-loopback feed still requires the original publisher.
     Publisher,
     /// Anything, signed or not: a debug build's loopback feed, since local builds aren't signed.
     Anything,
@@ -93,14 +95,17 @@ pub struct Windows {
     args: Vec<std::ffi::OsString>,
 }
 
-/// The updater for the install `exe` runs from: on with the release feed in a build that
-/// [`EXPECTED_PUBLISHER`] signed, or with `OPENCODE_RUNE_UPDATE_FEED` in a debug build. Runs on
-/// the updater's worker thread: it reads the exe's signature and sweeps the install's siblings.
+/// Koda's installer uses the local build identity. Keep its profile and install receipt across
+/// releases. Debug builds and bare Cargo binaries never join the production feed.
 pub fn platform(exe: &Path, version: &str, build_channel: &str, updates: PathBuf) -> Option<Windows> {
     let (service, trust) = match feed::debug_feed() {
         Some(url) if feed::loopback(&url) => (url, Trust::Anything),
         Some(url) => (url, Trust::Publisher),
-        None if release_signed(exe, build_channel) => (feed::WINDOWS_SERVICE_URL.to_owned(), Trust::Publisher),
+        None if !cfg!(debug_assertions) && cfg!(any(target_arch = "x86_64", target_arch = "aarch64"))
+            && build_channel == "local" && release::version(version).is_ok()
+            && win_install::build_env::bundle_id() == Some("koda.desktop")
+            && exe.file_name().is_some_and(|n| n.eq_ignore_ascii_case(EXE)) && exe.with_extension("dll").is_file() =>
+            (feed::WINDOWS_SERVICE_URL.to_owned(), Trust::Koda),
         None => return None,
     };
     if !feed::allowed_update_url(&service) {
@@ -113,8 +118,10 @@ pub fn platform(exe: &Path, version: &str, build_channel: &str, updates: PathBuf
     }
     let root = exe.parent()?.to_path_buf();
     let owned = owned(&root, &trust);
-    sweep(&root, &updates);
-    let _ = receipt::at(&root);
+    if owned {
+        sweep(&root, &updates);
+        let _ = receipt::at(&root);
+    }
     let facts = Facts { version: version.to_owned(), channel: feed::feed_channel(), service, updates };
     let args = rune::tooling::without_relaunch_drops(std::env::args_os().skip(1).collect());
     Some(Windows { engine: Engine::new(facts), version: version.to_owned(), root, trust, owned, staged: Mutex::new(None), args })
@@ -153,23 +160,6 @@ fn owned(root: &Path, trust: &Trust) -> bool {
     }
 }
 
-/// Only a build the release's publisher signed reads the release feed. A development build
-/// (channel `local`), a pull request's and any other unsigned build never do, so none of them
-/// replaces itself with a release by surprise.
-fn release_signed(exe: &Path, build_channel: &str) -> bool {
-    if build_channel == "local" {
-        return false;
-    }
-    let started = rune::time::Instant::now();
-    let signer = authenticode::embedded_signer(exe);
-    if signer.as_deref() == Some(EXPECTED_PUBLISHER) {
-        return true;
-    }
-    let found = signer.map_or_else(|| "no trusted signature".to_owned(), |s| format!("signed by {s}"));
-    log(&format!("updater: off: this build isn't signed by {EXPECTED_PUBLISHER} ({found}, read in {} µs)", started.elapsed().as_micros()));
-    false
-}
-
 impl Platform for Windows {
     fn version(&self) -> &str {
         &self.version
@@ -178,7 +168,7 @@ impl Platform for Windows {
     fn check(&self) -> Result<Option<super::machine::Target>, String> {
         // A racing launch can own the workspace on the old image. That process must never
         // replace the newer tree it is no longer running from, even on an offline check.
-        if let Some(installed) = receipt::at(&self.root)
+        if self.owned && let Some(installed) = receipt::at(&self.root)
             && installed.version != self.version
         {
             return Ok(Some(super::machine::Target::Installed(installed.version)));
@@ -186,7 +176,7 @@ impl Platform for Windows {
         let Some(version) = self.engine.check()? else { return Ok(None) };
         // Never overwrite an install that isn't the setup's, or one this user can't replace.
         if !self.owned || check_replaceable(&self.root).is_err() {
-            return Ok(Some(super::machine::Target::External { version, url: self.download_url() }));
+            return Ok(Some(super::machine::Target::External { url: self.download_url(&version), version }));
         }
         Ok(Some(super::machine::Target::Restart(version)))
     }
@@ -199,17 +189,23 @@ impl Platform for Windows {
                 let fb = found.fallback.as_ref()?;
                 receipt::staged_dir_if_matches(&self.root, &found.version, &fb.sha256).map(|dir| (fb.sha256.clone(), dir))
             });
-        if let Some((sha256, staged_dir)) = matched_staged {
-            self.verify_quick(&staged_dir)?;
-            first_start(&staged_dir.join(EXE));
-            *self.staged.lock().unwrap_or_else(|e| e.into_inner()) = Some(Staged { version: found.version, sha256, dir: staged_dir });
+        if let Some((sha256, staged_dir)) = matched_staged
+            && self.verify_staged(&staged_dir, &found.target.files).is_ok()
+        {
+            if matches!(self.trust, Trust::Koda) {
+                self.verify_reconstructed_version(&staged_dir, &found.version)?;
+            } else {
+                first_start(&staged_dir.join(EXE));
+            }
+            *self.staged.lock().unwrap_or_else(|e| e.into_inner()) = Some(Staged { version: found.version, sha256, dir: staged_dir, envelope: found.target.envelope });
             return Ok(());
         }
         if let Ok(staged) = self.staged.lock()
             && let Some(st) = staged.as_ref()
             && (st.sha256 == found.target.sha256
                 || found.fallback.as_ref().is_some_and(|fb| st.sha256 == fb.sha256))
-            && st.dir.join(EXE).is_file()
+            && st.version == found.version
+            && self.verify_staged(&st.dir, &found.target.files).is_ok()
         {
             return Ok(());
         }
@@ -236,7 +232,7 @@ impl Platform for Windows {
         self.hand_off(true)
     }
 
-    /// Opt-in install-on-quit (`packages/gui-plugins/src/updater/platform.ts`, `opencode#66501`).
+    /// Koda also defaults to install-on-quit on Windows (packages/gui-plugins/src/updater/platform.ts).
     fn installs_on_quit(&self) -> bool {
         self.owned && super::install_on_quit_enabled()
     }
@@ -318,7 +314,7 @@ impl Windows {
             receipt::stage(&dest, version, &target.sha256)?;
             flush(&dest);
             first_start(&dest.join(EXE));
-            Ok(Staged { version: version.to_owned(), sha256: target.sha256.clone(), dir: dest })
+            Ok(Staged { version: version.to_owned(), sha256: target.sha256.clone(), dir: dest, envelope: target.envelope.clone() })
         })();
         std::fs::remove_dir_all(&download).ok();
         std::fs::remove_dir_all(&unpack).ok();
@@ -349,9 +345,10 @@ impl Windows {
                         stdout.read_to_string(&mut raw).ok();
                     }
                     let reported = raw.trim();
-                    let expected = format!("koda {expected_version} ({})", self.engine.facts.channel);
+                    let channel = if matches!(self.trust, Trust::Koda) { "local" } else { &self.engine.facts.channel };
+                    let expected = format!("koda {expected_version} ({channel})");
                     let matches = match self.trust {
-                        Trust::Publisher => reported == expected,
+                        Trust::Koda | Trust::Publisher => reported == expected,
                         Trust::Anything => reported == expected || reported.starts_with(&format!("koda {expected_version} (")),
                     };
                     if !matches {
@@ -385,13 +382,18 @@ impl Windows {
             let archive = download.join(format!("update.{ext}"));
             self.engine.download_target(target, &archive, progress)?;
             log(&format!("updater: downloaded {version} ({} bytes, SHA-256 {} matches)", target.size, target.sha256));
-            std::fs::create_dir_all(&unpack).map_err(|e| format!("could not create unpack dir: {e}"))?;
+            std::fs::create_dir(&unpack).map_err(|e| format!("could not create unpack dir: {e}"))?;
             match target.format {
                 ArchiveFormat::TarZst => tar_zst::unpack_file(&archive, &unpack, tar_zst::Policy { symlinks: false })?,
                 ArchiveFormat::Zip => unpack_zip(&archive, &unpack)?,
             }
             let app = locate(&unpack)?;
-            self.verify(&app)?;
+            if matches!(self.trust, Trust::Koda) {
+                release::verify_files(&app, &target.files)?;
+                self.verify_reconstructed_version(&app, version)?;
+            } else {
+                self.verify(&app)?;
+            }
             // Always stage into a PID-tagged sibling directory so another profile sharing this
             // install root sees our live PID in `sweep()` and never retires our active stage, and
             // an obstructed legacy `.ready-<sha256>` (locked file or reparse point) is never touched.
@@ -402,16 +404,19 @@ impl Windows {
             std::fs::rename(&app, &dest).map_err(|e| format!("could not stage the update: {e}"))?;
             receipt::stage(&dest, version, &target.sha256)?;
             flush(&dest);
-            first_start(&dest.join(EXE));
-            Ok(Staged { version: version.to_owned(), sha256: target.sha256.clone(), dir: dest })
+            if !matches!(self.trust, Trust::Koda) { first_start(&dest.join(EXE)); }
+            Ok(Staged { version: version.to_owned(), sha256: target.sha256.clone(), dir: dest, envelope: target.envelope.clone() })
         })();
         std::fs::remove_dir_all(&download).ok();
         std::fs::remove_dir_all(&unpack).ok();
         result
     }
 
-    /// The channel's setup for this PC (`…/opencode/desktop-rune/dev/windows-x64-setup`).
-    fn download_url(&self) -> String {
+    /// The channel's setup for this PC.
+    fn download_url(&self, version: &str) -> String {
+        if matches!(self.trust, Trust::Koda) {
+            return release::asset(version, "-setup.exe");
+        }
         let facts = &self.engine.facts;
         format!("{}/{}/{}/{}/{}-setup", facts.service.trim_end_matches('/'), super::protocol::APP_NAME, super::protocol::ARTIFACT_NAME, facts.channel, feed::target_name())
     }
@@ -427,6 +432,7 @@ impl Windows {
         for file in &files {
             let name = file.strip_prefix(app).unwrap_or(file).display().to_string();
             match (authenticode::signer(file), &self.trust) {
+                (_, Trust::Koda) => return Err("expected a full signed Koda update".into()),
                 (Ok(signer), _) if signer == EXPECTED_PUBLISHER => {}
                 (Ok(signer), Trust::Anything) => log(&format!("updater: {name} is signed by {signer}; allowed from a local feed")),
                 (Err(e), Trust::Anything) => log(&format!("updater: {name}: {e}; allowed from a local feed")),
@@ -445,18 +451,27 @@ impl Windows {
         // has before the app even starts to quit (310-665 ms in nine real updates of 25 Nov,
         // no step named): `--launch-trace` writes them with the process's other marks.
         rune::marks::mark("update.handoff.start");
-        let staged = self.staged.lock().ok().and_then(|s| s.as_ref().map(|s| (s.version.clone(), s.sha256.clone(), s.dir.clone()))).ok_or_else(|| "No staged update ready to install.".to_owned())?;
-        let (version, sha256, dir) = staged;
-        if receipt::at(&self.root).is_some_and(|r| r.version == version && r.sha256 == sha256) {
-            return Ok(());
+        let Staged { version, sha256, dir, envelope } = self.staged.lock().ok()
+            .and_then(|s| s.clone()).ok_or_else(|| "No staged update ready to install.".to_owned())?;
+        if let Some(installed) = receipt::at(&self.root) {
+            if installed.version == version && installed.sha256 == sha256 {
+                return Ok(());
+            }
+            if matches!(self.trust, Trust::Koda) && installed.version != self.version {
+                return Err("Koda changed on disk. Restart before updating again.".into());
+            }
         }
-        self.verify_quick(&dir)?;
+        if matches!(self.trust, Trust::Koda) && !win_install::has_receipt(&self.root) {
+            return Err("Koda install receipt is missing or no longer matches".into());
+        }
+        if matches!(self.trust, Trust::Koda) {
+            release::verify_handoff(envelope.as_deref().ok_or("missing Koda signature")?, &dir, &version, &sha256)?;
+        } else {
+            self.verify_staged(&dir, &Default::default())?;
+        }
         rune::marks::mark("update.handoff.verified");
-        // The swap replaces the whole folder, so the setup's receipt goes into the next version.
-        if self.root.join(win_install::RECEIPT).is_file() {
-            std::fs::copy(self.root.join(win_install::RECEIPT), dir.join(win_install::RECEIPT)).map_err(|e| format!("could not carry the install receipt: {e}"))?;
-        }
-        rune::marks::mark("update.handoff.receipt");
+        // The helper carries the receipt after the parent exits. Keep the signed stage clean
+        // for a retry if helper preparation or launch fails.
         let updates = &self.engine.facts.updates;
         let helper = updates.join(format!("opencode-update-helper-{}.exe", std::process::id()));
         // A hard link to the staged executable, not a copy of it: the helper is then the new
@@ -468,8 +483,13 @@ impl Windows {
         // another link doesn't hold (the transacted and the plain renames both). A copy when
         // the updates folder is on another volume, where a link can't be made.
         std::fs::remove_file(&helper).ok();
+        std::fs::remove_file(helper.with_extension("dll")).ok();
         std::fs::hard_link(dir.join(EXE), &helper)
-            .or_else(|_| std::fs::copy(dir.join(EXE), &helper).map(drop))
+            .or_else(|_| {
+                let mut source = std::fs::File::open(dir.join(EXE))?;
+                let mut dest = std::fs::File::create_new(&helper)?;
+                std::io::copy(&mut source, &mut dest).map(drop)
+            })
             .map_err(|e| format!("could not prepare the update: {e}"))?;
         rune::marks::mark("update.handoff.linked");
         let mut cmd = Command::new(&helper);
@@ -490,6 +510,9 @@ impl Windows {
             .arg(updates)
             .arg("--cwd")
             .arg(std::env::current_dir().unwrap_or_else(|_| self.root.clone()));
+        if let Some(raw) = envelope {
+            cmd.arg("--signed-release").arg(hex::encode(raw));
+        }
         if relaunch {
             cmd.arg("--relaunch");
         }
@@ -504,7 +527,10 @@ impl Windows {
     }
 
     /// The staged executable, which runs as the helper, is still there and still trusted.
-    fn verify_quick(&self, dir: &Path) -> Result<(), String> {
+    fn verify_staged(&self, dir: &Path, files: &std::collections::BTreeMap<String, String>) -> Result<(), String> {
+        if matches!(self.trust, Trust::Koda) {
+            return release::verify_files(dir, files);
+        }
         let exe = dir.join(EXE);
         if !exe.is_file() {
             return Err(format!("the staged update lost {}", exe.display()));
@@ -587,7 +613,7 @@ fn check_replaceable(root: &Path) -> Result<(), String> {
         .open(&probe)
         .map(drop)
         .and_then(|()| std::fs::remove_file(&probe))
-        .map_err(|_| format!("{} is not writable, so OpenCode can't update itself there.", parent.display()))
+        .map_err(|_| format!("{} is not writable, so Koda can't update itself there.", parent.display()))
 }
 
 /// Windows' own bsdtar reads zip archives (a GNU tar earlier on PATH doesn't). It reads its
@@ -651,7 +677,9 @@ fn sweep(root: &Path, updates: &Path) {
                 // A helper's copy can't be removed while it runs. A hard-linked helper can (its
                 // file has another name, the staged executable's), so the app it waits on, the
                 // pid in its name, stands for it, and its link stays until that app is gone.
-                let waiting = rest.strip_suffix(".exe").and_then(|pid| pid.parse::<u32>().ok()).is_some_and(|pid| pid != std::process::id() && !bundle::process_gone(pid));
+                let Some(pid) = rest.strip_suffix(".exe").or_else(|| rest.strip_suffix(".dll"))
+                    .and_then(|pid| pid.parse::<u32>().ok()) else { continue };
+                let waiting = pid != std::process::id() && !bundle::process_gone(pid);
                 if waiting || std::fs::remove_file(e.path()).is_err() {
                     helper_running = true;
                 }

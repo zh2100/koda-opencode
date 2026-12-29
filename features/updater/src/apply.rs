@@ -1,11 +1,11 @@
-//! `opencode-desktop --apply-update …`: the app's own executable as the Windows update helper. It
+//! `koda --apply-update …`: the app's own executable as the Windows update helper. It
 //! puts a staged update in place once the app has exited, since Windows locks a running
 //! program's files (see `windows.rs` for the install model). The app hard-links the staged version's
 //! executable into the updates folder (a copy across volumes) and starts it:
 //!
 //! ```text
-//! opencode-desktop.exe --apply-update --wait <pid> --root <install> --staged <next>
-//!     --exe opencode-desktop.exe --version <v> --sha256 <hex> --updates <updates folder>
+//! koda.exe --apply-update --wait <pid> --root <install> --staged <next>
+//!     --exe koda.exe --version <v> --sha256 <hex> --updates <updates folder>
 //!     --cwd <app's folder> [--relaunch] -- <app arguments>
 //! ```
 //!
@@ -53,6 +53,7 @@ struct Args {
     exe: String,
     version: String,
     sha256: String,
+    signed_release: String,
     updates: PathBuf,
     /// The app's working folder, which the new version starts in.
     cwd: PathBuf,
@@ -71,6 +72,7 @@ fn parse() -> Option<Args> {
             "--exe" => a.exe = it.next()?,
             "--version" => a.version = it.next()?,
             "--sha256" => a.sha256 = it.next()?,
+            "--signed-release" => a.signed_release = String::from_utf8(hex::decode(it.next()?).ok()?).ok()?,
             "--updates" => a.updates = it.next()?.into(),
             "--cwd" => a.cwd = it.next()?.into(),
             "--relaunch" => a.relaunch = true,
@@ -102,6 +104,23 @@ fn run(product: &win_install::Product) -> i32 {
         return 1;
     }
     log(&format!("process {} exited", a.wait));
+    // A parent can take up to two minutes to quit. Check the installation identity and the
+    // complete signed file list again before publishing, including both offline engines.
+    if !cfg!(debug_assertions) || !a.signed_release.is_empty() {
+        if !win_install::has_receipt(&a.root) || a.exe != super::windows::EXE
+            || a.version != product.version() || a.staged.parent() != a.root.parent()
+            || a.signed_release.is_empty()
+        {
+            log("invalid Koda install identity; nothing changed");
+            return 1;
+        }
+        if let Err(e) = super::windows::release::verify_handoff(&a.signed_release, &a.staged, &a.version, &a.sha256) {
+            log(&format!("staged update changed: {e}"));
+            super::windows::receipt::record_apply_failure(&a.updates, &a.version, &e);
+            start(&a, &log);
+            return 1;
+        }
+    }
     let old = beside(&a.root, &format!("old-{}", std::process::id()));
     let expected = match super::windows::bundle::identify(&a.staged) {
         Ok(expected) => expected,
@@ -113,9 +132,21 @@ fn run(product: &win_install::Product) -> i32 {
         }
     };
     log("the staged build is identified");
+    // Carry the original setup identity only after waiting. The signed payload contains no
+    // machine-specific receipt, and a failed swap must leave it reusable for a later attempt.
+    let original = a.root.join(win_install::RECEIPT);
+    let receipt = a.staged.join(win_install::RECEIPT);
+    let carry = original.is_file();
+    if carry && let Err(e) = copy_receipt(&original, &receipt) {
+        log(&format!("could not carry the install receipt: {e}"));
+        super::windows::receipt::record_apply_failure(&a.updates, &a.version, &e.to_string());
+        start(&a, &log);
+        return 1;
+    }
     let mode = match publish(&a.root, &a.staged, &old, &log) {
         Ok(mode) => mode,
         Err(e) => {
+            if carry { std::fs::remove_file(&receipt).ok(); }
             log(&format!("couldn't publish {}: {e}; previous install and stage unchanged", a.version));
             super::windows::receipt::record_apply_failure(&a.updates, &a.version, &e.to_string());
             start(&a, &log);
@@ -141,6 +172,13 @@ fn run(product: &win_install::Product) -> i32 {
         Err(e) => log(&format!("previous bundle kept intact for a later launch: {e}")),
     }
     0
+}
+
+fn copy_receipt(original: &Path, receipt: &Path) -> std::io::Result<()> {
+    let mut from = std::fs::File::open(original)?;
+    let mut to = std::fs::File::create_new(receipt)?;
+    std::io::copy(&mut from, &mut to)?;
+    to.sync_all()
 }
 
 fn start(a: &Args, log: &dyn Fn(&str)) {

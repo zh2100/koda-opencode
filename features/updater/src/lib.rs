@@ -1,4 +1,4 @@
-//! Keeps OpenCode (Rune) current from Anomaly's release feed.
+//! Keeps packaged Koda Windows installations current from the signed GitHub branch feed.
 //!
 //! The update engine is a host service ([`service::UpdaterService`]: a state machine, download
 //! progress, and check and install actions) over a platform updater:
@@ -9,16 +9,15 @@
 //!   update, or on quit when the opt-in "Install updates on quit" setting is on (`opencode#66501`).
 //!   Local dev bundles and bare `cargo` binaries never update.
 //! - **Windows** (`windows.rs`): a per-user install verifies the download (size, SHA-256,
-//!   Authenticode), stages it beside the install folder, and swaps the folders once the app exits
+//!   signed file list), stages it beside the install folder, and swaps the folders once the app exits
 //!   (`apply.rs`, the app's own executable as the helper) on Restart to update, or without
-//!   relaunching on quit when the opt-in "Install updates on quit" setting is on (`opencode#66501`).
+//!   relaunching on quit when "Install updates on quit" is on (`opencode#66501`).
 //! - **Linux** (`linux.rs`): AppImage, `.deb` and `.rpm` builds update in-app from the release
 //!   feed (downloading and verifying size and SHA-256 into a private `0700` staging directory,
 //!   then atomically replacing the AppImage or elevating `dpkg`/`apt`/`zypper`/`dnf`/`yum`/`rpm`
 //!   via `pkexec` and relaunching). Snap, Flatpak and distro packages disable the updater.
 //!
-//! All follow the one channel this app ships on, `dev` (`https://anoma.ly/release/opencode/desktop-rune/dev.json`),
-//! and check ten seconds after launch and every ten minutes, also while an update is staged so a
+//! Enabled builds check ten seconds after launch and every ten minutes, also while an update is staged so a
 //! newer release replaces it. Only an install that is ours to replace updates itself (macOS: a
 //! writable, non-translocated team bundle; Windows: the setup's `install.json` receipt); any
 //! other copy keeps checking and links to the download. An administrator's `DisableUpdates`
@@ -48,6 +47,8 @@ pub mod protocol;
 pub mod service;
 #[cfg(windows)]
 mod windows;
+#[cfg(windows)]
+pub use windows::release::inspect_release;
 
 use std::cell::{Cell, RefCell};
 use std::path::PathBuf;
@@ -284,17 +285,17 @@ pub fn auto_check_enabled() -> bool {
     AUTO_CHECK_PREF.load(std::sync::atomic::Ordering::Acquire)
 }
 
-/// Opt-in preference: install a downloaded update automatically when the app quits
+/// Install a downloaded update automatically when the app quits
 /// (`packages/gui-plugins/src/updater/{contract,main,platform,section}.ts`, `opencode#66501`).
-/// Defaults to `false`.
-static INSTALL_ON_QUIT_PREF: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
+/// Koda enables this on Windows to avoid interrupting running sessions.
+static INSTALL_ON_QUIT_PREF: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(cfg!(windows));
 
 /// Updates whether a downloaded update installs automatically when the app quits.
 pub fn set_install_on_quit(enabled: bool) {
     INSTALL_ON_QUIT_PREF.store(enabled, std::sync::atomic::Ordering::Release);
 }
 
-/// Whether the opt-in "Install updates on quit" preference is currently enabled.
+/// Whether the "Install updates on quit" preference is currently enabled.
 pub fn install_on_quit_enabled() -> bool {
     INSTALL_ON_QUIT_PREF.load(std::sync::atomic::Ordering::Acquire)
 }

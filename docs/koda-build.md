@@ -337,7 +337,7 @@ Koda-<版本>-windows-<架构>.tar.zst
 Koda-<版本>-windows-<架构>.zip
 ```
 
-`.tar.zst` 是更新器优先使用的 payload。`.zip` 是兼容旧更新路径的格式。setup 内嵌 `.tar.zst`，安装器和更新器使用同一套文件。
+Koda 2 Windows 更新器使用 `.tar.zst` 完整包，`.zip` 用于便携运行。setup 内嵌 `.tar.zst`，安装器和更新器使用同一套文件。打包后请按[签名与发布流程](koda-updates.md)生成清单并发布到指定 GitHub 分支。
 
 ## 7. CLI 捆绑和版本规则
 

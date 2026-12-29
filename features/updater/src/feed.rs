@@ -12,16 +12,12 @@
 
 use std::time::Duration;
 
-#[cfg_attr(not(any(target_os = "macos", target_os = "linux", windows)), allow(unused_imports))]
+#[cfg_attr(not(any(target_os = "macos", target_os = "linux")), allow(unused_imports))]
 pub use super::protocol::DEFAULT_SERVICE_URL;
 
-/// The feed Windows builds read: the release workflow publishes each signed build's install
-/// folder there as target `windows-x64-zst` / `windows-arm64-zst` (plus legacy `.zip` targets
-/// `windows-x64` / `windows-arm64`). Only a build that the release's publisher signed reads it
-/// (`windows::EXPECTED_PUBLISHER`); a debug build reaches a local feed through
-/// `OPENCODE_RUNE_UPDATE_FEED` instead.
-#[cfg_attr(not(windows), allow(dead_code))]
-pub const WINDOWS_SERVICE_URL: &str = DEFAULT_SERVICE_URL;
+/// The branch, not GitHub's repository-wide latest release, selects the Koda 2 desktop feed.
+#[cfg(windows)]
+pub const WINDOWS_SERVICE_URL: &str = "https://raw.githubusercontent.com/zh2100/koda-opencode/koda-v2.0-workspace/updates";
 
 /// The first check waits this long after launch, so it never competes with the first frames.
 pub const INITIAL_DELAY: Duration = Duration::from_secs(10);
@@ -65,8 +61,7 @@ pub fn preferred_targets() -> &'static [&'static str] {
     }
 }
 
-/// The one channel this app ships on: `https://anoma.ly/release/opencode/desktop-rune/dev.json`.
-/// There is no stable channel, so no build switches channels by itself.
+/// The signed release channel is independent of the install's local build identity.
 pub const CHANNEL: &str = "stable";
 
 /// The feed channel every build follows.

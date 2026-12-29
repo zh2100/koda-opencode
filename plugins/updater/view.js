@@ -72,7 +72,7 @@ view.section = function (i18n, v, input) {
             },
             ui.button({
                 key: "check-updates-button",
-                text: i18n.T(input.label),
+                text: i18n.T(input.label) + input.progress,
                 disabled: !input.enabled,
                 onPress: input.run,
             })

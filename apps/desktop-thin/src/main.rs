@@ -38,7 +38,7 @@ mod thin {
     use std::path::{Path, PathBuf};
 
     /// The library's name in an install folder (`apps/installer/scripts/package.ps1`).
-    const LIBRARY: &str = "opencode-desktop.dll";
+    const LIBRARY: &str = "koda.dll";
     /// The library's one export (`apps/desktop-library/src/lib.rs`).
     const ENTRY: &[u8] = b"opencode_desktop_run\0";
     const STD_ERROR_HANDLE: u32 = -12i32 as u32;
@@ -64,10 +64,11 @@ mod thin {
     pub fn run() -> i32 {
         let Ok(exe) = std::env::current_exe() else { return fail("Windows did not say where this program is.") };
         let library = exe.with_extension("dll");
-        let module = load(&library).or_else(|| {
-            link_staged(&library)?;
-            load(&library)
-        });
+        // A PID may be reused. Never load an earlier helper's DLL before linking this release.
+        if exe.file_stem().is_some_and(|n| n.to_string_lossy().starts_with("opencode-update-helper-")) && link_staged(&library).is_none() {
+            return fail("Could not prepare the Koda update library.");
+        }
+        let module = load(&library);
         let Some(module) = module else {
             return fail(&format!("{} is missing or could not be loaded ({}). Install the app again.", library.display(), std::io::Error::last_os_error()));
         };
@@ -92,8 +93,12 @@ mod thin {
         let mut own = args.take_while(|a| a != "--");
         own.find(|a| a == "--staged")?;
         let staged = PathBuf::from(own.next()?).join(LIBRARY);
-        std::fs::remove_file(library).ok();
-        std::fs::hard_link(&staged, library).or_else(|_| std::fs::copy(&staged, library).map(drop)).ok()
+        // The parent clears any previous helper. Fail closed if another file appears here.
+        std::fs::hard_link(&staged, library).or_else(|_| {
+            let mut from = std::fs::File::open(&staged)?;
+            let mut to = std::fs::File::create_new(library)?;
+            std::io::copy(&mut from, &mut to).map(drop)
+        }).ok()
     }
 
     /// Says why the app can't start: on the error stream when the starter gave one (a terminal, a

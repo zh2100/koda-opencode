@@ -460,6 +460,9 @@ pub(crate) struct BundleId {
     pub exe_len: u64,
     #[serde(default)]
     pub exe_sha256: String,
+    /// Koda's thin EXE can be identical across releases. Only the DLL identifies the app.
+    #[serde(default)]
+    pub dll_sha256: Option<String>,
 }
 
 pub(crate) fn identify(dir: &Path) -> io::Result<BundleId> {
@@ -473,7 +476,9 @@ pub(crate) fn identify(dir: &Path) -> io::Result<BundleId> {
     }
     let (exe_len, exe_sha256) = hash_file(&exe)?;
     let file_id = pair_file_id(dir, &exe);
-    Ok(BundleId { file_id, exe_len, exe_sha256 })
+    let dll = exe.with_extension("dll");
+    let dll_sha256 = if dll.try_exists()? { Some(hash_file(&dll)?.1) } else { None };
+    Ok(BundleId { file_id, exe_len, exe_sha256, dll_sha256 })
 }
 
 pub(crate) fn matches_id(dir: &Path, expected: &BundleId) -> bool {
@@ -491,11 +496,21 @@ pub(crate) fn matches_id(dir: &Path, expected: &BundleId) -> bool {
     {
         return true;
     }
+    if let Some(want) = &expected.dll_sha256
+        && !hash_file(&exe.with_extension("dll")).is_ok_and(|(_, hash)| hash == *want) {
+        return false;
+    }
     !expected.exe_sha256.is_empty() && hash_file(&exe).is_ok_and(|(len, sha)| len == expected.exe_len && sha == expected.exe_sha256)
 }
 
 fn pair_file_id(dir: &Path, exe: &Path) -> Option<String> {
-    Some(format!("{}/{}", file_id_128(dir)?, file_id_128(exe)?))
+    let mut id = format!("{}/{}", file_id_128(dir)?, file_id_128(exe)?);
+    let dll = exe.with_extension("dll");
+    if dll.try_exists().ok()? {
+        id.push('/');
+        id.push_str(&file_id_128(&dll)?);
+    }
+    Some(id)
 }
 
 pub(crate) fn current_file_id(dir: &Path) -> Option<String> {
@@ -519,7 +534,7 @@ fn file_id_128(path: &Path) -> Option<String> {
     Some(format!("{:016x}:{hex}", info.VolumeSerialNumber))
 }
 
-fn hash_file(path: &Path) -> io::Result<(u64, String)> {
+pub(super) fn hash_file(path: &Path) -> io::Result<(u64, String)> {
     let mut f = fs::File::open(path)?;
     let mut hasher = Sha256::new();
     let mut buf = [0u8; 64 * 1024];

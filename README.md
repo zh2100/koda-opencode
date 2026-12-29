@@ -134,6 +134,14 @@ Koda 可以在授权范围内读取或修改文件、运行命令和访问网络
 
 Windows 本地发行通道默认使用 `%APPDATA%\Koda`，服务配置位于 `service\config`，服务状态位于 `service\state`。其他构建通道和自定义根目录可能不同。反馈问题时请对日志脱敏，避免上传完整配置、服务注册文件或会话数据库。
 
+## Windows 自动升级
+
+从包含更新器的 Koda 2 安装包开始，桌面端在启动约 10 秒后、随后每 10 分钟检查一次[本分支的签名清单](updates/koda/desktop/stable.json)。有更高的 2.x 正式版时，Koda 从同一仓库的 GitHub Releases 后台下载适合本机架构的完整更新包，包含 CLI、浏览器和 Office 预览引擎。
+
+更新就绪后，可点击“安装并重启”，也可以继续工作，正常退出 Koda 时自动安装。关闭窗口后若仍驻留在托盘，请从托盘菜单退出。可在**设置 → 常规 → 更新**关闭自动检查或退出时安装，也可随时手动检查。直接解压 ZIP 运行的副本只提供安装包下载。未集成此功能的旧版本需要先手动安装一次新版。
+
+发布者请参阅[更新签名与发布流程](docs/koda-updates.md)。仅推送代码或创建普通 GitHub Release 不会触发升级。
+
 ## 从源码运行
 
 本 README 对应 [`koda-v2.0-workspace`](https://github.com/zh2100/koda-opencode/tree/koda-v2.0-workspace) 分支。以下命令以 Windows x64 为例。准备 Git、Rustup、MSVC C++ Build Tools、Windows SDK、PowerShell 及 Bun 或 Node.js 18+。仓库通过 `rust-toolchain.toml` 锁定 Rust 版本。

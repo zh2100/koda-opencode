@@ -93,8 +93,8 @@ fn auto_check_enabled() -> bool {
 fn install_on_quit_enabled() -> bool {
     crate::plugin_host::stores::text("updater", "plugin.updater", "installOnQuit")
         .and_then(|raw| serde_json::from_str::<serde_json::Value>(&raw).ok())
-        .and_then(|v| v.get("enabled")?.as_bool())
-        .unwrap_or(false)
+        .and_then(|v| v.as_bool().or_else(|| v.get("enabled")?.as_bool()))
+        .unwrap_or(cfg!(windows))
 }
 
 /// Why updates are off: the isolated-run text when the updater said so (`ISOLATED`), else the
@@ -144,6 +144,11 @@ fn view(app: &App, p: &Pal) -> El {
     let check_title = msg("check.title", "Check for updates");
     let check_desc = if phase == Some("disabled") { disabled_description(updater_error(app).as_deref()) } else { msg(desc_key, desc_fallback) };
     let btn_label = msg(label_key, label_fallback);
+    #[cfg(not(target_arch = "wasm32"))]
+    let btn_label = match opencode_feature_updater::state_view(app).and_then(|v| v.progress) {
+        Some(fraction) if phase == Some("downloading") => format!("{btn_label} {}%", (fraction * 100.0).floor()),
+        _ => btn_label,
+    };
     let section_title = msg("section.title", "Updates");
 
     let notes_control = crate::settings::switch(p, "release-notes-switch", notes_on).on_press(move |s: &mut App| {

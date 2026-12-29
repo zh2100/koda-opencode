@@ -25,7 +25,7 @@ module.exports = plugin.defineWindow((ctx) => {
     const Theme = ctx.GetService("Theme");
     const releaseNotes = Store.Value("releaseNotes", { enabled: true });
     const autoCheck = Store.Value("autoCheck", { enabled: true });
-    const installOnQuit = Store.Value("installOnQuit", { enabled: false });
+    const installOnQuit = Store.Value("installOnQuit", { enabled: App.Platform === "windows" });
     const seen = Store.Value("seen", {});
     const changed = ctx.CreateSignal();
 
@@ -175,7 +175,7 @@ module.exports = plugin.defineWindow((ctx) => {
             }
             return {
                 label: I18n.T("status.label"),
-                title: I18n.T(action(state, windowState).label),
+                title: I18n.T(action(state, windowState).label) + (state.version ? ` · Koda ${state.version}` : ""),
                 busy: phase === "installing",
             };
         },
@@ -203,10 +203,11 @@ module.exports = plugin.defineWindow((ctx) => {
             const enabled = asObject(releaseNotes.Get()).enabled !== false;
             const updaterDisabled = state == null || state.phase === "disabled";
             const autoCheckOn = boolPref(autoCheck.Get(), true);
-            const quitOn = asObject(installOnQuit.Get()).enabled === true;
+            const quitOn = boolPref(installOnQuit.Get(), App.Platform === "windows");
+            const progress = state && state.phase === "downloading" && typeof state.progress === "number" ? ` ${Math.floor(state.progress * 100)}%` : "";
             return v.Memo(
                 "updates",
-                `${current.label}:${current.description || ""}:${current.run || ""}:${enabled}:${updaterDisabled}:${autoCheckOn}:${quitOn}:${changed.Version()}:${I18n.Locale().id}`,
+                `${current.label}:${progress}:${current.description || ""}:${current.run || ""}:${enabled}:${updaterDisabled}:${autoCheckOn}:${quitOn}:${changed.Version()}:${I18n.Locale().id}`,
                 () =>
                     view.section(I18n, v, {
                         releaseNotes: enabled,
@@ -216,6 +217,7 @@ module.exports = plugin.defineWindow((ctx) => {
                         installOnQuit: quitOn,
                         installOnQuitDisabled: updaterDisabled,
                         label: current.label,
+                        progress,
                         description: current.description,
                         // Disabled while the action runs, or with no updater in this build.
                         enabled: current.run != null && state != null,

@@ -3,7 +3,7 @@ id = "updater"
 name = "Updater"
 version = "1.0.0"
 contract = "1.7"
-description = "Keeps OpenCode current: the titlebar's Update pill, Settings > Updates, Check for Updates…, and What's new after an update"
+description = "Keeps Koda current: the titlebar's Update button, Settings > Updates, Check for Updates…, and What's new after an update"
 app = "app.js"
 
 # Whether What's New shows after an update.
@@ -14,7 +14,7 @@ name = "releaseNotes"
 [[stores]]
 name = "autoCheck"
 
-# Opt-in: install downloaded updates automatically when OpenCode quits (opencode#66501).
+# Install downloaded updates on quit (on by default for Windows).
 [[stores]]
 name = "installOnQuit"
 
@@ -32,13 +32,13 @@ description = "Show What's New popups after updates"
 id = "settings-auto-check"
 page = "general"
 title = "Check for updates automatically"
-description = "Check when OpenCode starts and every 10 minutes while it runs"
+description = "Check when Koda starts and every 10 minutes while it runs"
 
 [[settings_search]]
 id = "settings-install-on-quit"
 page = "general"
 title = "Install updates on quit"
-description = "Automatically install downloaded updates when you quit OpenCode"
+description = "Automatically install downloaded updates when you quit Koda"
 
 [[settings_search]]
 id = "settings-check-updates"

@@ -1,0 +1,14 @@
+{
+  "releases": [
+    {
+      "tag": "2.0.1",
+      "highlights": [
+        {
+          "source": "desktop",
+          "title": "Windows 自动升级",
+          "description": "Koda 会自动检查并下载新版本。你可以在设置中选择是否在退出时安装更新。"
+        }
+      ]
+    }
+  ]
+}

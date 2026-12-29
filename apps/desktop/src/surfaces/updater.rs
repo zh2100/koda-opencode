@@ -215,7 +215,7 @@ pub(crate) fn sync_auto_check_pref() {
     opencode_feature_updater::set_auto_check(enabled);
 }
 
-/// Syncs `plugin.updater` / `installOnQuit` (`{"enabled": bool}`, default `false`) into
+/// Syncs `plugin.updater` / `installOnQuit` (`{"enabled": bool}`, on by default on Windows) into
 /// `opencode_feature_updater::set_install_on_quit` whenever the store version changes
 /// (`packages/gui-plugins/src/updater/main.ts:33-68`, `opencode#66501`).
 #[cfg(not(target_arch = "wasm32"))]
@@ -234,8 +234,8 @@ pub(crate) fn sync_install_on_quit_pref() {
     }
     let enabled = crate::plugin_host::stores::text("updater", "plugin.updater", "installOnQuit")
         .and_then(|raw| serde_json::from_str::<serde_json::Value>(&raw).ok())
-        .and_then(|v| v.get("enabled")?.as_bool())
-        .unwrap_or(false);
+        .and_then(|v| v.as_bool().or_else(|| v.get("enabled")?.as_bool()))
+        .unwrap_or(cfg!(windows));
     opencode_feature_updater::set_install_on_quit(enabled);
 }
 
@@ -244,6 +244,7 @@ pub fn start_if_packaged(s: &mut App) {
     #[cfg(not(target_arch = "wasm32"))]
     {
         sync_auto_check_pref();
+        sync_install_on_quit_pref();
         opencode_feature_updater::start_if_packaged(s);
     }
     #[cfg(target_arch = "wasm32")]
@@ -297,6 +298,18 @@ pub(crate) fn display_version(s: &App) -> String {
 #[cfg(windows)]
 pub mod apply {
     pub fn run_if_asked() {
+        if std::env::args_os().nth(1).is_some_and(|flag| flag == "--verify-update-manifest") {
+            let mut paths = std::env::args_os().skip(2).map(std::path::PathBuf::from);
+            let Some(index) = paths.next() else { std::process::exit(2) };
+            match opencode_feature_updater::inspect_release(&index, paths.next().as_deref(), super::build_version()) {
+                Ok(status) => println!("{status}"),
+                Err(error) => {
+                    eprintln!("Koda: {error}");
+                    std::process::exit(1);
+                }
+            }
+            std::process::exit(0);
+        }
         // The helper is the new version's own executable (a hard link to it): what it reads of
         // itself while it waits for the old version to exit is in memory when it starts the new one.
         if std::env::args().nth(1).as_deref() == Some("--apply-update") {

@@ -124,7 +124,14 @@ impl Engine {
     }
 
     fn agent(timeout: Duration, https_only: bool, builtin: bool) -> ureq::Agent {
-        (if builtin { net_trust::builtin_agent_config() } else { net_trust::agent_config() })
+        let config = if builtin { net_trust::builtin_agent_config() } else { net_trust::agent_config() };
+        #[cfg(windows)]
+        let config = if https_only && ureq::Proxy::try_from_env().is_none() {
+            config.proxy(super::windows::release::system_proxy())
+        } else {
+            config
+        };
+        config
             .timeout_global(Some(timeout))
             .http_status_as_error(false)
             .https_only(https_only)
@@ -156,14 +163,12 @@ impl Engine {
             return Err(fail("refusing insecure manifest URL"));
         }
         let text = self.fetch_manifest(&url).map_err(|e| fail(&e))?;
-        let manifest = protocol::parse_manifest_targets(&text, &url, target_names).map_err(|e| fail(&e))?;
-        let installed = read_installed_sha(&self.facts.version);
-        let decision = protocol::decide(&manifest, &self.facts.channel, &self.facts.version, installed.as_deref(), self.rollout_bucket).map_err(|e| fail(&e))?;
+        let decision = self.decide(&text, &url, target_names).map_err(|e| fail(&e))?;
         let found = match decision {
             Decision::Install { version, target, fallback } => Some(Found { version, target, fallback }),
             Decision::NoTarget => {
                 let wanted = target_names.join(" or ");
-                return Err(fail(&format!("manifest for {} has no target {wanted}", manifest.release.version)));
+                return Err(fail(&format!("manifest has no target {wanted}")));
             }
             Decision::UpToDate | Decision::RolloutDeferred { .. } => None,
         };
@@ -171,6 +176,16 @@ impl Engine {
             slot.clone_from(&found);
         }
         Ok(found)
+    }
+
+    fn decide(&self, text: &str, url: &str, target_names: &[&str]) -> Result<Decision, String> {
+        #[cfg(windows)]
+        if self.facts.service == feed::WINDOWS_SERVICE_URL {
+            return super::windows::release::decide(text, &self.facts.version, self.rollout_bucket);
+        }
+        let manifest = protocol::parse_manifest_targets(text, url, target_names)?;
+        let installed = read_installed_sha(&self.facts.version);
+        protocol::decide(&manifest, &self.facts.channel, &self.facts.version, installed.as_deref(), self.rollout_bucket)
     }
 
     pub fn found(&self) -> Option<Found> {

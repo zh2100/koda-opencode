@@ -1,6 +1,5 @@
 //! Anomaly Release protocol v1 (`https://anoma.ly/release`) manifest parser and update decision
-//! rules. Versions are display text and never ordered:
-//! an install updates whenever the channel's current release differs from the running build.
+//! rules. Koda's Windows stable channel additionally requires an increasing release version.
 
 use serde_json::Value;
 
@@ -30,6 +29,11 @@ pub struct Patch {
 
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct Target {
+    #[cfg(windows)]
+    pub files: std::collections::BTreeMap<String, String>,
+    /// The helper verifies these original signed bytes after the parent has exited.
+    #[cfg(windows)]
+    pub envelope: Option<String>,
     pub url: String,
     pub size: u64,
     pub sha256: String,
@@ -185,7 +189,13 @@ pub fn parse_manifest_targets(text: &str, manifest_url: &str, preferred_targets:
         }
         let format = archive_format(candidate, &url);
         let patches = parse_patches(t.get("patches"), manifest_url, &sha256);
-        Ok(Target { url, size, sha256, format, patches })
+        Ok(Target {
+            #[cfg(windows)]
+            files: serde_json::from_value(t["files"].clone()).unwrap_or_default(),
+            #[cfg(windows)]
+            envelope: None,
+            url, size, sha256, format, patches,
+        })
     };
     let mut target = None;
     let mut fallback = None;
