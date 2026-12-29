@@ -20,12 +20,9 @@ use super::installer::{Distrust, Fault, OFFICE_ENGINE_REVISION, TRUST_MARKER, Ve
 pub(crate) const MAX_ARCHIVE_BYTES: u64 = 512 * 1024 * 1024;
 
 // For the OOXML formats in packages/app/src/components/prompt-input/files.ts,
-// Koda's Windows viewer uses the engine shipped next to koda.exe. An invalid
+// Koda's viewer uses the engine shipped with the desktop. An invalid
 // pin or a missing archive must never switch it back to a remote release.
-#[cfg(windows)]
 const BUNDLE: Option<&str> = option_env!("KODA_OFFICE_BUNDLE");
-#[cfg(not(windows))]
-const BUNDLE: Option<&str> = None;
 
 pub(crate) fn bundled() -> bool {
     BUNDLE.is_some()
@@ -136,7 +133,7 @@ pub fn configured() -> bool {
 /// The configured source URL (for diagnostics and `--office-check`).
 pub fn source_url() -> String {
     if bundled() {
-        return "koda-office.tar.zst".to_owned();
+        return if cfg!(target_os = "macos") { "koda-office.zip" } else { "koda-office.tar.zst" }.to_owned();
     }
     inputs().0
 }
@@ -166,7 +163,13 @@ fn bundle_identity(pin: &str) -> Result<(Version, u64, &str), Fault> {
 #[cfg(not(target_arch = "wasm32"))]
 fn bundled_release(pin: &str) -> Result<Release, Fault> {
     let (version, size, hash) = bundle_identity(pin)?;
-    let path = std::env::current_exe().map_err(|_| Fault::Corrupt)?.with_file_name("koda-office.tar.zst");
+    let exe = std::env::current_exe().map_err(|_| Fault::Corrupt)?;
+    #[cfg(target_os = "macos")]
+    let path = exe.ancestors().nth(2).ok_or(Fault::Corrupt)?.join("Resources/koda-office.zip");
+    #[cfg(target_os = "linux")]
+    let path = exe.ancestors().nth(2).ok_or(Fault::Corrupt)?.join("share/koda/koda-office.tar.zst");
+    #[cfg(not(any(target_os = "linux", target_os = "macos")))]
+    let path = exe.with_file_name("koda-office.tar.zst");
     if super::installer::is_reparse_or_symlink(&path) || !path.metadata().is_ok_and(|m| m.is_file() && m.len() == size) {
         return Err(Fault::Corrupt);
     }

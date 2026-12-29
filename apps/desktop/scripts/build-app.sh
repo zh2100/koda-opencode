@@ -284,6 +284,9 @@ if [ "$LAYERS" = 1 ]; then
   echo "code libraries: ${#libraries[@]} beside an exe of $(stat -f %z "$APP/Contents/MacOS/opencode-desktop") bytes" >&2
 fi
 cp "$ICON_PATH" "$APP/Contents/Resources/icon.icns"
+if [ -n "${KODA_ENGINE_DIR:-}" ]; then
+  cp "$KODA_ENGINE_DIR/koda-browser.zip" "$KODA_ENGINE_DIR/koda-office.zip" "$APP/Contents/Resources/"
+fi
 if [ "${OPENCODE_RUNE_BUNDLE_CLI:-1}" != "0" ]; then
   if [ "$OPENCODE_RUNE_BUILD_CHANNEL" = local ] && [ -z "${OPENCODE_CLI_VERSION:-}" ] && [ -z "${KODA_CLI_SOURCE:-}" ]; then
     echo "build-app: local builds require KODA_CLI_VERSION or KODA_CLI_SOURCE" >&2
@@ -323,16 +326,16 @@ cat > "$APP/Contents/Info.plist" <<PLIST
   <key>LSMinimumSystemVersion</key><string>13.0</string>
   <key>NSHighResolutionCapable</key><true/>
   <key>CFBundleURLTypes</key><array><dict><key>CFBundleURLName</key><string>$ESC_ID</string><key>CFBundleURLSchemes</key><array><string>$ESC_SCHEME</string></array></dict></array>
-  <key>NSMicrophoneUsageDescription</key><string>OpenCode (Rune) uses the microphone when you dictate prompts or join voice sessions.</string>
+  <key>NSMicrophoneUsageDescription</key><string>$ESC_NAME uses the microphone when you dictate prompts or join voice sessions.</string>
   <key>CFBundleInfoDictionaryVersion</key><string>6.0</string>
   <key>LSApplicationCategoryType</key><string>public.app-category.developer-tools</string>
   <key>NSHumanReadableCopyright</key><string>Copyright © $(date +%Y) OpenCode</string>
   <key>NSSupportsAutomaticGraphicsSwitching</key><true/>
-  <key>NSDesktopFolderUsageDescription</key><string>OpenCode (Rune) uses files on your Desktop for projects you open and commands you run there.</string>
-  <key>NSDocumentsFolderUsageDescription</key><string>OpenCode (Rune) uses files in your Documents folder for projects you open and commands you run there.</string>
-  <key>NSDownloadsFolderUsageDescription</key><string>OpenCode (Rune) uses files in your Downloads folder for projects you open and commands you run there.</string>
-  <key>NSNetworkVolumesUsageDescription</key><string>OpenCode (Rune) uses files on network volumes for projects you open and commands you run there.</string>
-  <key>NSRemovableVolumesUsageDescription</key><string>OpenCode (Rune) uses files on removable volumes for projects you open and commands you run there.</string>
+  <key>NSDesktopFolderUsageDescription</key><string>$ESC_NAME uses files on your Desktop for projects you open and commands you run there.</string>
+  <key>NSDocumentsFolderUsageDescription</key><string>$ESC_NAME uses files in your Documents folder for projects you open and commands you run there.</string>
+  <key>NSDownloadsFolderUsageDescription</key><string>$ESC_NAME uses files in your Downloads folder for projects you open and commands you run there.</string>
+  <key>NSNetworkVolumesUsageDescription</key><string>$ESC_NAME uses files on network volumes for projects you open and commands you run there.</string>
+  <key>NSRemovableVolumesUsageDescription</key><string>$ESC_NAME uses files on removable volumes for projects you open and commands you run there.</string>
 </dict></plist>
 PLIST
 plutil -lint "$APP/Contents/Info.plist" >/dev/null

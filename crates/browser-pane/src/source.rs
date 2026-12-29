@@ -16,13 +16,10 @@ use serde_json::Value;
 
 use crate::installer::{Distrust, Fault, Version};
 
-// Koda's Windows installer ships the browser with the desktop, like Electron in
+// Koda ships the browser with the desktop, like Electron in
 // packages/desktop/electron-builder.config.ts. Only the compressed archive is external:
 // its identity is compiled into the desktop, never read from a writable index beside it.
-#[cfg(windows)]
 const BUNDLE: Option<&str> = option_env!("KODA_BROWSER_BUNDLE");
-#[cfg(not(windows))]
-const BUNDLE: Option<&str> = None;
 
 pub(crate) fn bundled() -> bool {
     BUNDLE.is_some()
@@ -302,7 +299,13 @@ fn bundle_identity(pin: &str) -> Result<(Version, u64, &str), Fault> {
 
 fn bundled_release(pin: &str) -> Result<Release, Fault> {
     let (version, size, hash) = bundle_identity(pin)?;
-    let path = std::env::current_exe().map_err(|_| Fault::Corrupt)?.with_file_name("koda-browser.tar.zst");
+    let exe = std::env::current_exe().map_err(|_| Fault::Corrupt)?;
+    #[cfg(target_os = "macos")]
+    let path = exe.ancestors().nth(2).ok_or(Fault::Corrupt)?.join("Resources/koda-browser.zip");
+    #[cfg(target_os = "linux")]
+    let path = exe.ancestors().nth(2).ok_or(Fault::Corrupt)?.join("share/koda/koda-browser.tar.zst");
+    #[cfg(not(any(target_os = "linux", target_os = "macos")))]
+    let path = exe.with_file_name("koda-browser.tar.zst");
     if crate::installer::is_reparse_or_symlink(&path) || !path.metadata().is_ok_and(|m| m.is_file() && m.len() == size) {
         return Err(Fault::Corrupt);
     }
@@ -332,6 +335,10 @@ pub(crate) fn marker(trust: &Trust, sha256: &str) -> String {
 /// Current configured trust rule for installed engine bundles, if valid.
 #[cfg(target_os = "macos")]
 pub(crate) fn current_trust() -> Option<Trust> {
+    if let Some(pin) = BUNDLE {
+        let (_, _, hash) = bundle_identity(pin).ok()?;
+        return Some(Trust::Sha256(vec![hash.to_owned()]));
+    }
     parse_trust(&inputs().1)
 }
 
@@ -351,7 +358,7 @@ pub(crate) fn accepts_install(version_dir: &std::path::Path) -> bool {
     let marker = std::fs::read_to_string(version_dir.join(crate::installer::TRUST_MARKER)).ok();
     let trusted = match (marker.as_deref().map(str::trim), &trust) {
         (_, Trust::Local) => true,
-        (None, Trust::Sha256(_)) => cfg!(target_os = "macos"),
+        (None, Trust::Sha256(_)) => cfg!(target_os = "macos") && !bundled(),
         (None, Trust::Publisher(_)) => false,
         (Some(m), Trust::Sha256(allowed)) => m.strip_prefix("sha256:").is_some_and(|h| allowed.iter().any(|a| a == h)),
         (Some(m), Trust::Publisher(name)) => m.strip_prefix("publisher:") == Some(name.as_str()),

@@ -1,0 +1,120 @@
+name: Koda Rune desktop release
+
+# The dev branch has the Electron workflow at this path. Dispatch this branch explicitly.
+on: workflow_dispatch
+
+permissions:
+  contents: read
+
+concurrency: koda-rune-release
+
+env:
+  KODA_VERSION: '2.0.1'
+  KODA_CLI_VERSION: '2.6.7'
+  KODA_BUILD_CHANNEL: local
+  KODA_BUNDLE_CLI: '1'
+  KODA_APP_NAME: Koda
+  KODA_WINDOW_TITLE: Koda
+  KODA_BUNDLE_ID: koda.desktop
+  KODA_URL_SCHEME: koda
+  KODA_COMMIT: ${{ github.sha }}
+  CARGO_INCREMENTAL: '0'
+  CARGO_NET_RETRY: '5'
+  CARGO_PROFILE_RELEASE_LTO: thin
+  CARGO_PROFILE_RELEASE_CODEGEN_UNITS: '16'
+
+jobs:
+  build:
+    if: github.repository == 'zh2100/koda-opencode' && github.ref == 'refs/heads/koda-v2.0-workspace'
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - { os: windows, arch: x64, runner: windows-2025 }
+          - { os: windows, arch: arm64, runner: windows-2025 }
+          - { os: linux, arch: x64, runner: ubuntu-24.04 }
+          - { os: linux, arch: arm64, runner: ubuntu-24.04-arm }
+          - { os: macos, arch: arm64, runner: macos-26 }
+          - { os: macos, arch: x64, runner: macos-26-intel }
+    runs-on: ${{ matrix.runner }}
+    timeout-minutes: 240
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - name: Prepare Rust and verify version
+        shell: bash
+        run: |
+          grep -Fx "version = \"$KODA_VERSION\"" apps/desktop/Cargo.toml
+          rustup toolchain install 1.99.1 --profile minimal
+          rustc -Vv
+      - name: Install Linux dependencies
+        if: runner.os == 'Linux'
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y --no-install-recommends clang lld cmake pkg-config nasm ninja-build jq zstd rpm squashfs-tools \
+            libfontconfig1-dev libxkbcommon-dev libwayland-dev libx11-dev libxcb1-dev libdbus-1-dev libudev-dev libssl-dev \
+            libnss3 libnspr4 libatk1.0-0 libatk-bridge2.0-0 libcups2 libdrm2 libxcomposite1 libxdamage1 libxfixes3 libxrandr2 libgbm1 libpango-1.0-0 libcairo2 libasound2t64
+      - name: Install macOS dependencies
+        if: runner.os == 'macOS'
+        run: command -v nasm || brew install nasm
+      - name: Package desktop and engines on Unix
+        if: runner.os != 'Windows'
+        shell: bash
+        run: bash scripts/koda-package.sh ${{ matrix.os }} ${{ matrix.arch }}
+      - name: Package Windows desktop and engines
+        if: runner.os == 'Windows'
+        shell: pwsh
+        run: |
+          if ('${{ matrix.arch }}' -eq 'arm64') { rustup target add aarch64-pc-windows-msvc }
+          ./apps/installer/scripts/package.ps1 -Out dist -Profile release -Arch ${{ matrix.arch }}
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: koda-${{ matrix.os }}-${{ matrix.arch }}
+          path: dist/Koda-*
+          if-no-files-found: error
+          compression-level: 0
+          retention-days: 5
+
+  publish:
+    needs: build
+    runs-on: ubuntu-24.04
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          pattern: koda-*
+          path: dist
+          merge-multiple: true
+      - name: Check packages and publish the complete release
+        working-directory: dist
+        shell: bash
+        env:
+          GH_TOKEN: ${{ github.token }}
+          GH_REPO: ${{ github.repository }}
+        run: |
+          set -euo pipefail
+          tag="koda-v$KODA_VERSION"
+          files=()
+          for arch in x64 arm64; do
+            files+=(Koda-"$KODA_VERSION"-windows-"$arch"{-setup.exe,.tar.zst,.zip})
+            files+=(Koda-"$KODA_VERSION"-linux-"$arch".{AppImage,deb,rpm})
+            files+=(Koda-"$KODA_VERSION"-macos-"$arch".{dmg,zip})
+          done
+          for file in "${files[@]}"; do test -s "$file"; done
+          sha256sum "${files[@]}" > SHA256SUMS.txt
+          cat > notes.md <<'NOTES'
+          Koda Rune 桌面正式版，内含 CLI、浏览器和 Office 预览引擎。请根据处理器选择 x64 或 ARM64。
+
+          - Windows：下载安装 `-setup.exe`。ZIP 为便携版，`.tar.zst` 用于更新。安装器未签署 Authenticode。安装版可从 Koda 2 分支检查签名更新。
+          - macOS 13+：Apple 芯片选 arm64，Intel 选 x64。打开 DMG，将 Koda 拖入「应用程序」。仅使用本机临时签名，未经 Apple 公证，系统可能阻止打开。
+          - Linux：可选择 AppImage、DEB 或 RPM，AppImage 需赋予执行权限。建议使用 Ubuntu 24.04 或同等版本系统。
+
+          macOS 和 Linux 请从本页手动更新。下载后可通过 SHA256SUMS.txt 核对文件完整性。
+          NOTES
+          gh release create "$tag" --draft --latest=false --target "$GITHUB_SHA" --title "Koda Rune $KODA_VERSION" --notes-file notes.md
+          gh release upload "$tag" "${files[@]}" SHA256SUMS.txt
+          gh release view "$tag" --json assets --jq '.assets[] | [.digest,.name] | @tsv' > remote.tsv
+          while read -r digest file; do grep -Fx "sha256:$digest"$'\t'"$file" remote.tsv; done < SHA256SUMS.txt
+          gh release edit "$tag" --draft=false --latest=false
