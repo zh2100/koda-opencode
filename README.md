@@ -18,10 +18,9 @@ Koda 是基于 [OpenCode](https://github.com/anomalyco/opencode) 和 [Rune](http
 
 **Koda 2.0.1** 重点改善了长会话回看、多模型切换和 Windows 安装体验。桌面端使用 Rust 与 Rune 绘制界面，配套的 CLI 服务管理会话和工具。Windows Release 安装包同时携带浏览器与 Office 预览引擎，方便在受限网络下查看本地内容。在线模型、外部网页和部分可选资源仍需要网络。
 
-<picture>
-  <source srcset="docs/assets/app-hero-dark.png" media="(prefers-color-scheme: dark)">
-  <img src="docs/assets/app-hero-light.png" alt="工作区示例：在会话旁查看流程图和代码差异" width="100%">
-</picture>
+<p align="center">
+  <img src="docs/assets/koda-inbox-wide02.png" width="100%" alt="Koda 宽屏工作区：左侧按状态列出各项目的会话，右侧展示代码和问答记录">
+</p>
 
 ## 快速上手
 
@@ -57,8 +56,10 @@ Koda 是基于 [OpenCode](https://github.com/anomalyco/opencode) 和 [Rune](http
 | 调整阅读体验 | 切换明暗主题、界面语言和时间线宽度，按使用习惯设置快捷键、通知与输入提醒。 |
 
 <p align="center">
-  <img src="docs/assets/showcase-terminal.png" alt="会话时间线和内置终端" width="49%">
-  <img src="docs/assets/showcase-diagram.png" alt="浅色主题中的矢量时序图" width="49%">
+  <img src="docs/assets/koda-inbox-drawer01.png" width="25%" alt="窄窗口底部抽屉，提供新建会话、主页和设置入口">
+  <img src="docs/assets/koda-inbox-settings03.png" width="72.73%" alt="Koda 偏好设置，可调整界面语言、新会话位置和权限选项">
+  <br>
+  <sub>窄窗口下的底部抽屉（左）与桌面端偏好设置（右）</sub>
 </p>
 
 ### 多提供商与推理强度
