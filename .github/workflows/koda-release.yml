@@ -1,7 +1,17 @@
 name: Koda Rune desktop release
 
 # The dev branch has the Electron workflow at this path. Dispatch this branch explicitly.
-on: workflow_dispatch
+on:
+  workflow_dispatch:
+    inputs:
+      publish_from:
+        description: 'Optional completed Rune run ID: publish Windows, Linux and available macOS builds without rebuilding'
+        type: string
+        required: false
+      source_sha:
+        description: 'Full reviewed build commit required with publish_from'
+        type: string
+        required: false
 
 permissions:
   contents: read
@@ -25,7 +35,7 @@ env:
 
 jobs:
   build:
-    if: github.repository == 'zh2100/koda-opencode' && github.ref == 'refs/heads/koda-v2.0-workspace'
+    if: github.repository == 'zh2100/koda-opencode' && github.ref == 'refs/heads/koda-v2.0-workspace' && !inputs.publish_from && !inputs.source_sha
     strategy:
       fail-fast: false
       matrix:
@@ -78,16 +88,41 @@ jobs:
 
   publish:
     needs: build
+    if: >-
+      always() && !cancelled() && github.repository == 'zh2100/koda-opencode' &&
+      github.ref == 'refs/heads/koda-v2.0-workspace' &&
+      (needs.build.result == 'success' || (needs.build.result == 'skipped' && inputs.publish_from && inputs.source_sha))
     runs-on: ubuntu-24.04
     permissions:
       contents: write
+      actions: read
+    env:
+      SOURCE_RUN: ${{ inputs.publish_from || github.run_id }}
+      SOURCE_SHA: ${{ inputs.source_sha || github.sha }}
     steps:
+      - name: Verify the source workflow, commit, and successful build jobs
+        if: inputs.publish_from != ''
+        env:
+          GH_TOKEN: ${{ github.token }}
+          GH_REPO: ${{ github.repository }}
+        run: |
+          set -euo pipefail
+          [[ $SOURCE_RUN =~ ^[0-9]+$ && $SOURCE_SHA =~ ^[0-9a-f]{40}$ ]]
+          gh api "repos/$GH_REPO/actions/runs/$SOURCE_RUN" > run.json
+          jq -e '.status == "completed" and .event == "workflow_dispatch" and
+            .path == ".github/workflows/koda-release.yml" and .head_sha == env.SOURCE_SHA and
+            .head_repository.full_name == env.GH_REPO and .head_branch == env.GITHUB_REF_NAME' run.json
+          gh api "repos/$GH_REPO/compare/$SOURCE_SHA...$GITHUB_SHA" --jq .merge_base_commit.sha | grep -Fx "$SOURCE_SHA"
+          gh api "repos/$GH_REPO/actions/runs/$SOURCE_RUN/jobs?per_page=100" > jobs.json
+          jq -r '.jobs[] | select(.conclusion == "success") | .name' jobs.json > success.txt
       - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
         with:
+          github-token: ${{ github.token }}
+          run-id: ${{ env.SOURCE_RUN }}
+          digest-mismatch: error
           pattern: koda-*
           path: dist
-          merge-multiple: true
-      - name: Check packages and publish the complete release
+      - name: Check packages and publish the release
         working-directory: dist
         shell: bash
         env:
@@ -97,10 +132,26 @@ jobs:
           set -euo pipefail
           tag="koda-v$KODA_VERSION"
           files=()
+          collect() {
+            local os=$1 arch=$2 name
+            shift 2
+            if [[ $SOURCE_RUN != "$GITHUB_RUN_ID" ]]; then
+              grep -F "build ($os, $arch, " ../success.txt
+            fi
+            for name in "$@"; do
+              test -s "koda-$os-$arch/$name"
+              mv "koda-$os-$arch/$name" "$name"
+              files+=("$name")
+            done
+          }
+          macs=()
           for arch in x64 arm64; do
-            files+=(Koda-"$KODA_VERSION"-windows-"$arch"{-setup.exe,.tar.zst,.zip})
-            files+=(Koda-"$KODA_VERSION"-linux-"$arch".{AppImage,deb,rpm})
-            files+=(Koda-"$KODA_VERSION"-macos-"$arch".{dmg,zip})
+            collect windows "$arch" Koda-"$KODA_VERSION"-windows-"$arch"{-setup.exe,.tar.zst,.zip}
+            collect linux "$arch" Koda-"$KODA_VERSION"-linux-"$arch".{AppImage,deb,rpm}
+            if [[ $SOURCE_RUN == "$GITHUB_RUN_ID" || -d koda-macos-$arch ]] || grep -Fq "build (macos, $arch, " ../success.txt; then
+              collect macos "$arch" Koda-"$KODA_VERSION"-macos-"$arch".{dmg,zip}
+              macs+=("$arch")
+            fi
           done
           for file in "${files[@]}"; do test -s "$file"; done
           sha256sum "${files[@]}" > SHA256SUMS.txt
@@ -108,12 +159,15 @@ jobs:
           Koda Rune 桌面正式版，内含 CLI、浏览器和 Office 预览引擎。请根据处理器选择 x64 或 ARM64。
 
           - Windows：下载安装 `-setup.exe`。ZIP 为便携版，`.tar.zst` 用于更新。安装器未签署 Authenticode。安装版可从 Koda 2 分支检查签名更新。
-          - macOS 13+：Apple 芯片选 arm64，Intel 选 x64。打开 DMG，将 Koda 拖入「应用程序」。仅使用本机临时签名，未经 Apple 公证，系统可能阻止打开。
           - Linux：可选择 AppImage、DEB 或 RPM，AppImage 需赋予执行权限。建议使用 Ubuntu 24.04 或同等版本系统。
 
-          macOS 和 Linux 请从本页手动更新。下载后可通过 SHA256SUMS.txt 核对文件完整性。
+          Linux 和 macOS 请从本页手动更新。下载后可通过 SHA256SUMS.txt 核对文件完整性。
           NOTES
-          gh release create "$tag" --draft --latest=false --target "$GITHUB_SHA" --title "Koda Rune $KODA_VERSION" --notes-file notes.md
+          if (( ${#macs[@]} )); then
+            printf '\nmacOS 13+ 已发布架构：%s（x64 适用 Intel，arm64 适用 Apple 芯片）。请将 DMG 中的 Koda 拖入「应用程序」。使用临时签名，未经 Apple 公证，系统可能阻止打开。\n' "${macs[*]}" >> notes.md
+          fi
+          printf '\n[GitHub 构建记录](https://github.com/%s/actions/runs/%s) · 源码 `%s`\n' "$GH_REPO" "$SOURCE_RUN" "$SOURCE_SHA" >> notes.md
+          gh release create "$tag" --draft --latest=false --target "$SOURCE_SHA" --title "Koda Rune $KODA_VERSION" --notes-file notes.md
           gh release upload "$tag" "${files[@]}" SHA256SUMS.txt
           gh release view "$tag" --json assets --jq '.assets[] | [.digest,.name] | @tsv' > remote.tsv
           while read -r digest file; do grep -Fx "sha256:$digest"$'\t'"$file" remote.tsv; done < SHA256SUMS.txt

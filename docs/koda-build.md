@@ -514,6 +514,13 @@ gh workflow run koda-release.yml --repo zh2100/koda-opencode --ref koda-v2.0-wor
 
 六项构建全部成功后，工作流创建草稿、上传 16 个包与 `SHA256SUMS.txt`，核对 GitHub 返回的包摘要，再公开发行版。保留 Electron 的 latest 指向。Windows 安装器未签 Authenticode；macOS 使用 ad-hoc 签名，未公证。Windows 更新清单还需要在保管签名密钥的发布机上按[更新说明](koda-updates.md)单独签署。
 
+若 macOS 托管机器未能分配，原工作流的发布步骤会跳过。可在原运行结束、产物未过期、尚未创建发行版时指定 `publish_from` 和 `source_sha` 两个输入。先审阅构建提交、各任务结果和产物，再执行下方命令。此模式复用该次运行中成功的 Windows、Linux 和可用的 macOS 构建。Windows 和 Linux 两种架构都必须齐全。标签指向原构建提交。
+
+```bash
+gh workflow run koda-release.yml --repo zh2100/koda-opencode --ref koda-v2.0-workspace \
+  -f publish_from="$run_id" -f source_sha="$reviewed_commit"
+```
+
 ### 10.2 本地生成 Linux 和 macOS 双引擎包
 
 在目标系统和架构的原生环境中执行。依赖见工作流的安装步骤。以下命令在 `dist/` 中生成 Linux AppImage、DEB、RPM 或 macOS DMG、ZIP。
