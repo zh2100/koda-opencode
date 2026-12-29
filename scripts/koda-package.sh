@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# Native Unix releases use the engines built at this commit, even when the upstream
+# Unix releases use the engines built at this commit, even when the upstream
 # engine index has advanced to a different protocol revision.
 set -euo pipefail
 cd "$(dirname "$0")/.."
@@ -7,7 +7,8 @@ os=${1:?macos or linux}
 arch=${2:?x64 or arm64}
 case "$os-$arch-$(uname -s)-$(uname -m)" in
   linux-x64-Linux-x86_64|linux-arm64-Linux-aarch64|macos-arm64-Darwin-arm64|macos-x64-Darwin-x86_64) ;;
-  *) echo 'A matching native runner is required.' >&2; exit 1 ;;
+  macos-arm64-Darwin-x86_64) export KODA_TARGET=aarch64-apple-darwin ;;
+  *) echo 'Unsupported host and target combination.' >&2; exit 1 ;;
 esac
 work=$(mktemp -d)
 trap 'rm -rf "$work"' EXIT
@@ -52,7 +53,24 @@ else
   bash apps/desktop/scripts/build-app.sh "$work/app"
   app="$work/app/Koda.app"
   codesign --verify --deep --strict "$app"
-  "$app/Contents/MacOS/opencode-desktop" --office-check
+  if [[ $arch == arm64 && $(uname -m) == x86_64 ]]; then
+    # The Intel host cannot run arm64 executables. Inspect the shipped binaries instead.
+    resources="$app/Contents/Resources"
+    ditto -x -k "$resources/koda-office.zip" "$work/check-office"
+    codesign --verify --deep --strict "$work/check-office/OpenCode Office Engine.app"
+    lipo "$app/Contents/MacOS/opencode-desktop" -verify_arch arm64
+    lipo "$resources/koda-cli" -verify_arch arm64
+    lipo "$work/check-office/OpenCode Office Engine.app/Contents/MacOS/opencode-office-engine" -verify_arch arm64
+    lipo "$browser/Contents/MacOS/opencode-browser-engine" -verify_arch arm64
+    lipo "$browser/Contents/Frameworks/Chromium Embedded Framework.framework/Chromium Embedded Framework" -verify_arch arm64
+    for helper in "$browser"/Contents/Frameworks/*.app/Contents/MacOS/*; do
+      lipo "$helper" -verify_arch arm64
+    done
+    cmp "$resources/koda-browser.zip" "$KODA_ENGINE_DIR/koda-browser.zip"
+    cmp "$resources/koda-office.zip" "$KODA_ENGINE_DIR/koda-office.zip"
+  else
+    "$app/Contents/MacOS/opencode-desktop" --office-check
+  fi
   stem="dist/Koda-$KODA_VERSION-macos-$arch"
   ditto -c -k --keepParent "$app" "$stem.zip"
   mkdir "$work/image"

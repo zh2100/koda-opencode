@@ -13,7 +13,7 @@ on:
         required: false
       arm_runner:
         type: choice
-        options: [macos-15, macos-26]
+        options: [macos-15, macos-26, macos-26-intel]
         default: macos-15
 
 permissions:
@@ -76,6 +76,15 @@ jobs:
         with:
           ref: ${{ needs.source.outputs.sha }}
           persist-credentials: false
+      - name: Use the workflow's cross-packaging script with the tagged source
+        if: inputs.arch == 'arm64' && inputs.arm_runner == 'macos-26-intel'
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          gh api "repos/$GH_REPO/contents/scripts/koda-package.sh?ref=$GITHUB_SHA" \
+            -H 'Accept: application/vnd.github.raw+json' > scripts/koda-package.sh
+          test -s scripts/koda-package.sh
+          rustup toolchain install 1.99.1 --profile minimal --target aarch64-apple-darwin
       - name: Build the tagged desktop and engines
         run: |
           grep -Fx "version = \"$KODA_VERSION\"" apps/desktop/Cargo.toml
