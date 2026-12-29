@@ -19,6 +19,10 @@ on:
         description: 'Optional original Rune build run ID containing a successful macOS job'
         type: string
         required: false
+      build_from:
+        description: 'Optional Rune run ID to build in parallel before its release is published'
+        type: string
+        required: false
       arm_runner:
         type: choice
         options: [macos-15, macos-26, macos-26-intel]
@@ -55,12 +59,20 @@ jobs:
         env:
           GH_TOKEN: ${{ github.token }}
           REUSE: ${{ inputs.reuse_run }}
+          BUILD_FROM: ${{ inputs.build_from }}
         run: |
           set -euo pipefail
           [[ $ARCH == x64 || $ARCH == arm64 ]]
           tag="koda-v$KODA_VERSION"
-          gh api "repos/$GH_REPO/releases/tags/$tag" | jq -e '(.draft or .prerelease) | not'
-          sha=$(gh api "repos/$GH_REPO/commits/$tag" --jq .sha)
+          if [[ -n $BUILD_FROM ]]; then
+            [[ -z $REUSE && $BUILD_FROM =~ ^[0-9]+$ ]]
+            sha=$(gh api "repos/$GH_REPO/actions/runs/$BUILD_FROM" | jq -er '
+              select(.event == "workflow_dispatch" and .head_branch == env.GITHUB_REF_NAME and
+                .head_repository.full_name == env.GH_REPO and .path == ".github/workflows/koda-release.yml") | .head_sha')
+          else
+            gh api "repos/$GH_REPO/releases/tags/$tag" | jq -e '(.draft or .prerelease) | not'
+            sha=$(gh api "repos/$GH_REPO/commits/$tag" --jq .sha)
+          fi
           gh api "repos/$GH_REPO/compare/$sha...$GITHUB_SHA" --jq .merge_base_commit.sha | grep -Fx "$sha"
           if [[ -n $REUSE ]]; then
             [[ $REUSE =~ ^[0-9]+$ ]]
@@ -134,6 +146,7 @@ jobs:
         run: |
           set -euo pipefail
           tag="koda-v$KODA_VERSION"
+          gh api "repos/$GH_REPO/releases/tags/$tag" | jq -e '(.draft or .prerelease) | not'
           gh api "repos/$GH_REPO/commits/$tag" --jq .sha | grep -Fx "$SOURCE_SHA"
           gh release download "$tag" -p SHA256SUMS.txt
           stem="Koda-$KODA_VERSION-macos-$ARCH"
