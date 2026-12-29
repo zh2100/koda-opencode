@@ -500,34 +500,37 @@ pwsh scripts/web.ps1 -Check
 
 `-Check` 会执行 Web Cargo check，并扫描浏览器构建中不应出现的系统时钟调用。
 
-## 10. Linux 和 macOS 构建入口
+## 10. GitHub 多平台发布和 Unix 构建入口
 
-Linux native 包使用 `apps/desktop/scripts/package-linux.sh`。它会生成 AppImage、DEB 和 RPM，并按架构捆绑 CLI。
+### 10.1 GitHub Actions
+
+发布前同步修改 `apps/desktop/Cargo.toml`、相关锁文件及 [Koda 工作流](../.github/workflows/koda-release.yml) 中的版本号，并确认 `koda-v<版本>` 未发布。推送源码后，显式选择 Rune 分支。默认分支同名工作流用于旧版 Electron。
 
 ```bash
-export OPENCODE_RUNE_VERSION=2.0.1
-export OPENCODE_RUNE_BUILD_CHANNEL=local
-export KODA_CLI_VERSION=2.6.7
-export OPENCODE_RUNE_BUNDLE_CLI=1
-
-cargo build --release -p opencode-desktop
-apps/desktop/scripts/package-linux.sh \
-  target/release/opencode-desktop \
-  build/artifacts-koda-linux
+gh workflow run koda-release.yml --repo zh2100/koda-opencode --ref koda-v2.0-workspace
 ```
 
-macOS 应用包入口是 `apps/desktop/scripts/build-app.sh`。开发安装使用 `apps/desktop/scripts/dev.sh`。
+工作流为 Windows、macOS、Linux 各构建 x64 和 ARM64 两个版本。Windows ARM64 使用 x64 主机交叉编译，其余使用同架构主机。每个版本都从锁定的源码构建浏览器、Office 引擎，打包时固定 CLI 版本。桌面程序使用 Cargo release 配置、ThinLTO 和 16 个代码生成单元。
+
+六项构建全部成功后，工作流创建草稿、上传 16 个包与 `SHA256SUMS.txt`，核对 GitHub 返回的包摘要，再公开发行版。保留 Electron 的 latest 指向。Windows 安装器未签 Authenticode；macOS 使用 ad-hoc 签名，未公证。Windows 更新清单还需要在保管签名密钥的发布机上按[更新说明](koda-updates.md)单独签署。
+
+### 10.2 本地生成 Linux 和 macOS 双引擎包
+
+在目标系统和架构的原生环境中执行。依赖见工作流的安装步骤。以下命令在 `dist/` 中生成 Linux AppImage、DEB、RPM 或 macOS DMG、ZIP。
 
 ```bash
 export KODA_VERSION=2.0.1
 export KODA_BUILD_CHANNEL=local
 export KODA_CLI_VERSION=2.6.7
 export KODA_BUNDLE_CLI=1
+export KODA_APP_NAME=Koda KODA_WINDOW_TITLE=Koda
+export KODA_BUNDLE_ID=koda.desktop KODA_URL_SCHEME=koda
 
-apps/desktop/scripts/build-app.sh build/artifacts-koda-macos
+# 按主机选择 linux 或 macos，以及 x64 或 arm64
+bash scripts/koda-package.sh linux x64
 ```
 
-macOS 和 Linux release 构建同样要求固定 CLI 版本。生产签名由发布工作流完成，本地构建不应伪造发布签名。
+同一构建中，`scripts/koda-package.sh` 先生成引擎归档，将版本、目标、字节数和 SHA-256 编译进应用，再调用各平台打包脚本。Linux 将归档和 CLI 放在 `usr/share/koda/`，macOS 放在 `Koda.app/Contents/Resources/`。绕过此入口单独运行桌面打包脚本时不会自动构建引擎。
 
 ## 11. 发布前检查
 

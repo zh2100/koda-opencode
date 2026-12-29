@@ -16,6 +16,18 @@
 
 ## 发布顺序
 
+**使用 GitHub Actions 发布时**，按[多平台发布说明](koda-build.md#101-github-actions)触发 Rune 分支工作流。核实运行记录的提交与发布标签指向同一提交，确认 Release 公开且包摘要匹配。将两个架构的 `.tar.zst` 和 `-setup.exe` 下载到同一个新目录，核对本地 SHA-256 和 GitHub 资产的 `digest` 后，以这个目录作为 `$out` 执行第 2 步。只执行第 3 步中的清单提交和推送，跳过重复创建 Release。签名密钥始终留在发布机上。
+
+```powershell
+$version = '2.0.1'
+$out = "build/github-koda-$version"
+# 使用已核实的工作流运行 ID，确认其 headSha 对应所审阅的提交。
+$commit = gh run view $runId --repo zh2100/koda-opencode --json headSha --jq .headSha
+pwsh scripts/koda-release-download.ps1 -Version $version -Commit $commit -Out $out
+```
+
+**手动发布时**，按以下步骤操作。
+
 1. 在 `koda-v2.0-workspace` 分支确认本次发布源码已提交并推送，记录构建提交。按[构建说明](koda-build.md)生成安装器、`.tar.zst` 和 ZIP。每个架构的文件放在同一输出目录；脚本只收录有完整更新包与对应安装器的架构。以下以 x64 为例，版本号须替换为实际发布版本。
 
 ```powershell
@@ -29,7 +41,7 @@ $commit = git rev-parse HEAD
 pwsh apps/installer/scripts/package.ps1 -Out $out -Profile release -Arch x64
 ```
 
-2. 检查并签名。仅对可信的本地构建运行签名脚本：它会解包、检查内嵌公钥与架构、运行本机兼容的 `koda.exe --version`、计算归档和文件的 SHA-256。跨架构时必须在对应设备上另行确认 `--version`。清单应小于 12 KiB，以便通过 Windows 命令行交给助手。可用已内置更新器的 Koda 离线验证清单和本机更新包，按实际目录调整下方路径。验证命令只读取、解压和校验，不会安装。
+2. 检查并签名。仅对来源与摘要已核实的构建运行签名脚本：它会解包、检查内嵌公钥与架构、运行本机兼容的 `koda.exe --version`、计算归档和文件的 SHA-256。跨架构时必须在对应设备上另行确认 `--version`。清单应小于 12 KiB，以便通过 Windows 命令行交给助手。可用已内置更新器的 Koda 离线验证清单和本机更新包，按实际目录调整下方路径。验证命令只读取、解压和校验，不会安装。
 
 ```powershell
 pwsh scripts/koda-update.ps1 -Version $version -Artifacts $out
