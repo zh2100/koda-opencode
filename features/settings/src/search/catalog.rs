@@ -185,24 +185,6 @@ pub(super) const ROWS: &[Row] = &[
     ),
     (
         Page::Experimental,
-        "settings-tab-groups",
-        key!("settings.experimental.row.tabGroups.title"),
-        None,
-        Some(key!("settings.experimental.row.tabGroups.description")),
-        "tab groups server project colors drag organize search sessions",
-    ),
-    (
-        Page::Experimental,
-        "settings-sidebar-sections",
-        key!("rune.settings.experimental.row.sidebarSections.title"),
-        None,
-        Some(key!(
-            "rune.settings.experimental.row.sidebarSections.description"
-        )),
-        "sections select multiple batch group headers collapse side tabs",
-    ),
-    (
-        Page::Experimental,
         "settings-question-composer",
         key!("settings.experimental.row.questionComposer.title"),
         None,
@@ -240,26 +222,6 @@ pub(super) const ROWS: &[Row] = &[
             "rune.settings.experimental.row.readability.description"
         )),
         "readability contrast line width measure typography halation font",
-    ),
-    (
-        Page::Experimental,
-        "settings-snooze-tabs",
-        key!("rune.settings.experimental.row.snoozeTabs.title"),
-        None,
-        Some(key!(
-            "rune.settings.experimental.row.snoozeTabs.description"
-        )),
-        "snooze later remind hide tabs away come back timer",
-    ),
-    (
-        Page::Experimental,
-        "settings-sidebar-organize",
-        key!("settings.experimental.row.sidebarOrganize.title"),
-        None,
-        Some(key!(
-            "settings.experimental.row.sidebarOrganize.description"
-        )),
-        "vertical side tabs projects recents organize sidebar",
     ),
     (
         Page::Appearance,

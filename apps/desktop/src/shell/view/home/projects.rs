@@ -220,11 +220,6 @@ fn open_menu(s: &mut App, server: &ServerKey, id: &str, dir: &str, tx: &mut Tx) 
     crate::servers::runtime::with_server(s, server, |s| open_project_menu_in(s, id, Some(dir), menu_key(server, id, dir), tx));
 }
 
-/// `open_menu` under the element keyed `anchor`, for the server the window works against.
-pub(crate) fn open_project_menu(s: &mut App, id: &str, anchor: String, tx: &mut Tx) {
-    open_project_menu_in(s, id, None, anchor, tx);
-}
-
 fn open_project_menu_in(s: &mut App, id: &str, dir: Option<&str>, anchor: String, tx: &mut Tx) {
     let proj = dir
         .and_then(|d| {
@@ -237,17 +232,11 @@ fn open_project_menu_in(s: &mut App, id: &str, dir: Option<&str>, anchor: String
     let server = crate::servers::runtime::active(s).clone();
     let unread = project_unread(s, &proj).next().is_some();
     let local = matches!(&*s.source, crate::Source::Live { server, .. } if server.is_local());
-    // `ProjectMenuItems` (`home/projects/menu.tsx:28-64`): New session, View history (when
-    // project navigation is on), Import session, Edit project, Reveal in ..., Clear notifications,
-    // separator, Close.
     let mut menu = Menu::new(t!("command.category.project"))
         .min_width(160.0)
         .align(Align::End)
         .gap(6.0)
         .item(Item::new("new-session", t!("command.session.new")));
-    if s.project_navigation() {
-        menu = menu.item(Item::new("history", t!("project.browse.history")));
-    }
     menu = menu
         .item(Item::new("import", t!("command.session.import")).enabled(!s.project_state.import.importing()))
         .item(Item::new("edit", t!("dialog.project.edit.title")));
@@ -265,7 +254,6 @@ fn open_project_menu_in(s: &mut App, id: &str, dir: Option<&str>, anchor: String
             Some("new-session") => s.new_session_in(&proj.directory, tx),
             Some("import") => s.import_session(&proj.directory, tx),
             Some("edit") => s.edit_project(&proj.directory, tx),
-            Some("history") => super::browse::history(s, &server, &proj, tx),
             Some("reveal") => {
                 let target = super::super::location_card::reveal_target(s, &proj.directory);
                 if let Err(e) = target.and_then(|t| super::super::location_card::reveal(&t)) {
@@ -323,20 +311,8 @@ impl App {
     }
 }
 
-/// The focused server's name, when the picker names it in place of "All projects": under
-/// Consolidated, with several servers and no project chosen (`scopedServer`, opencode#66265).
-fn scoped_server(s: &App, selected: Option<&model::Project>) -> Option<String> {
-    if selected.is_some() || !s.settings.home_search() {
-        return None;
-    }
-    let servers = &s.kernel.slots.get(&crate::projects::HOME_STATE).servers;
-    let key = crate::projects::home::server(s);
-    (servers.len() > 1).then(|| servers.iter().find(|v| v.key == key).map(|v| v.label.clone())).flatten()
-}
-
-/// The picker's label (`label()`): the chosen project, else the scoped server, else All projects.
-fn picker_label(selected: Option<&model::Project>, scoped: Option<&str>) -> String {
-    selected.map(|proj| proj.name.as_str()).or(scoped).unwrap_or(t!("home.projects.all")).to_owned()
+fn picker_label(selected: Option<&model::Project>) -> String {
+    selected.map(|proj| proj.name.as_str()).unwrap_or(t!("home.projects.all")).to_owned()
 }
 
 /// The narrow window's projects dropdown (`home-projects-dropdown`): 40 tall and full width,
@@ -344,16 +320,15 @@ fn picker_label(selected: Option<&model::Project>, scoped: Option<&str>) -> Stri
 /// folder for all of them), its name, and a small chevron in icon-muted.
 pub(super) fn dropdown_trigger(s: &App, p: &Pal, selected: Option<&model::Project>) -> El {
     let open = s.project_state.home_menu_open;
-    let scoped = scoped_server(s, selected);
     let lead = match selected {
         Some(proj) => crate::icons::badge(s, p, Some(proj), &proj.name),
-        None => icon(if scoped.is_some() { &ic::SERVER } else { &ic::FOLDER }, 16.0).color(p.text),
+        None => icon(&ic::FOLDER, 16.0).color(p.text),
     };
-    let label = picker_label(selected, scoped.as_deref());
+    let label = picker_label(selected);
     // With several servers, the focused one's name under it, muted at 70%
     // (`leading-[var(--line-height-compact)]`); not when the first line already names it.
     let name = text(label).key("name").font(UI).color(p.text).truncate().dir(rune::Direction::Auto);
-    let server = (scoped.is_none() && s.kernel.slots.get(&crate::projects::HOME_STATE).servers.len() > 1).then(|| {
+    let server = (s.kernel.slots.get(&crate::projects::HOME_STATE).servers.len() > 1).then(|| {
         let key = crate::projects::home::server(s);
         s.kernel.slots.get(&crate::projects::HOME_STATE).servers.iter().find(|v| v.key == key).map(|v| text(v.label.clone()).key("server").font(UI).color(p.muted).opacity(0.7).truncate().dir(rune::Direction::Auto))
     });
@@ -388,16 +363,15 @@ pub(super) fn dropdown_trigger(s: &App, p: &Pal, selected: Option<&model::Projec
         .child(icon(&ic::CHEVRON_DOWN, 16.0).color(p.icon_muted))
 }
 
-/// Consolidated navigation's compact project picker at the end of Home's search field
+/// Compact project picker at the end of Home's search field
 /// (`HomeProjectsView`'s `scope`, `home-project-scope`): includes selected project in accessible
 /// label and exposes `aria-expanded`.
 pub(super) fn scope_trigger(s: &App, p: &Pal, selected: Option<&model::Project>) -> El {
     let open = s.project_state.home_menu_open;
-    let scoped = scoped_server(s, selected);
-    let label = picker_label(selected, scoped.as_deref());
+    let label = picker_label(selected);
     let lead = match selected {
         Some(proj) => Some(crate::icons::badge(s, p, Some(proj), &proj.name)),
-        None => scoped.is_some().then(|| icon(&ic::SERVER, 16.0).color(p.icon_muted)),
+        None => None,
     };
     row()
         .key("home-projects-trigger")
@@ -435,7 +409,7 @@ pub(crate) fn home_projects_popover(s: &App, p: &Pal) -> Option<[El; 2]> {
         return None;
     }
     let selected_dir = s.home_selected().map(|p| opencode_servers::home::same_directory_key(&p.directory));
-    let scope = super::scoped(s);
+    let scope = super::scoped();
     let width = if scope { 280.0 } else { s.project_state.trigger_w.max(160.0) };
     let server = crate::servers::runtime::active(s);
     let failed = s.kernel.slots.get(&crate::projects::HOME_STATE).servers.iter().any(|v| v.key == *server && v.failed());

@@ -24,7 +24,6 @@ pub(crate) const ORDER: &[&str] = &[
     "Sidebar/Peek",
     "Sidebar/Archive undo",
     "Sidebar/Archive out",
-    "Shell/Whisper sections",
     "Home/Session search",
     "Home/No server",
     "Components/Odometer",
@@ -120,7 +119,6 @@ pub(crate) const ORDER: &[&str] = &[
     "Timeline/Send receipts",
     "Timeline/Offline send",
     "Settings/Page",
-    "Settings/Layout switch",
     "Side panel/Close last tab",
     "Composer/Background helpers",
     "Stream/Text speed",
@@ -132,7 +130,5 @@ pub(crate) const ORDER: &[&str] = &[
     "Dialogs/Execute",
     "Home/Automation fold",
     "Shell/Automations",
-    "Windows/Tab from another window",
-    "Tabs/Snooze",
     "Prototypes/Readability",
 ];

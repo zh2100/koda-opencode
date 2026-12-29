@@ -1,9 +1,8 @@
-//! The narrow titlebar's tabs (`titlebar.tsx:581-706`, `titlebar.css:32-107`): one trigger in
-//! place of Home, Search and the tab strip, showing the open tab's avatar, title and the tab
-//! count, which opens a drawer of every tab, New session, Home, Settings and Help.
+//! Narrow titlebar trigger and Inbox drawer (packages/app/src/shell/titlebar/titlebar.tsx).
+//! Koda shares the sidebar's session list with the drawer, including archived sessions and drafts.
 
 use opencode_i18n::t;
-use rune::{El, Icon, PointerPress, TextStyle, Tx, col, el, icon, row, text};
+use rune::{El, Icon, TextStyle, Tx, col, el, icon, row, text};
 
 /// `sessions-stack` (`packages/ui/src/icons/catalog.ts:393`, `titlebar.tsx:796,879`, `opencode#66594`).
 static SESSIONS_STACK: Icon = Icon {
@@ -13,17 +12,14 @@ static SESSIONS_STACK: Icon = Icon {
 };
 use rune_theme_opencode::icons as ic;
 use opencode_ui::focus::FocusExt;
-use opencode_ui::palette::{Pal, kit};
-use opencode_ui::style::{INSTANT, activity_ring, tab_busy_glyph};
-use opencode_ui::tab::TabExt;
+use opencode_ui::palette::Pal;
+use opencode_ui::style::{INSTANT, activity_ring};
 
-use crate::host::{NarrowHost, NarrowTab, NarrowTabStatus};
+use crate::host::{NarrowHost, NarrowTabStatus};
 use crate::machine::TabsEvent;
 
 /// The drawer's rows' 13 / 16 at 440.
 const ROW: TextStyle = TextStyle::new(13.0, 440.0).lh(16.0);
-/// A tab's title in the drawer (`tab-title`: 530, `text-base`).
-const TITLE: TextStyle = TextStyle::new(13.0, 530.0).lh(16.0);
 
 pub const SHEET: &str = "narrow-tabs-sheet";
 
@@ -55,24 +51,10 @@ fn press_help(host: &mut dyn NarrowHost, tx: &mut Tx) {
     harness_log::open_url(tx, "https://opencode.ai/desktop-feedback");
 }
 
-fn pick_tab(host: &mut dyn NarrowHost, uid: &str, tx: &mut Tx) {
-    host.select_tab(uid, tx);
-    crate::tabs_drawer(host, TabsEvent::Close, tx);
-}
-
-fn close_tab(host: &mut dyn NarrowHost, uid: &str, tx: &mut Tx) {
-    host.close_tab(uid, tx);
-}
-
-fn open_tab_menu(host: &mut dyn NarrowHost, uid: &str, press: PointerPress, tx: &mut Tx) {
-    host.open_tab_menu(uid, press, tx);
-}
-
 /// `mobile-tabs-trigger`: 28 tall, `px-2 gap-2`, 6 pt corners; the layer-02 wash under the
 /// hover overlay while its drawer is open.
 pub fn trigger<H: NarrowHost + 'static>(s: &H, p: &Pal) -> El {
-    let current = s.current_tab_uid();
-    let tab = current.as_deref().and_then(|uid| s.narrow_tab(uid));
+    let tab = s.current_entry();
     let lead = match &tab {
         None => icon(&SESSIONS_STACK, 16.0).color(p.icon),
         Some(t) if t.is_draft => icon(&ic::EDIT, 16.0).color(p.icon),
@@ -87,7 +69,7 @@ pub fn trigger<H: NarrowHost + 'static>(s: &H, p: &Pal) -> El {
     let mut b = row()
         .key("narrow-tabs-trigger")
         .role("button")
-        .label_static(t!("titlebar.tabs"))
+        .label_static(t!("settings.general.row.interfaceMode.inbox"))
         .expanded(open)
         .h(28.0)
         .grow(1.0)
@@ -104,7 +86,7 @@ pub fn trigger<H: NarrowHost + 'static>(s: &H, p: &Pal) -> El {
         .child(row().key("avatar").size(16.0, 16.0).center().child(lead))
         .child(text(title).key("title").font(ROW).color(p.text).truncate().grow(1.0).shrink().min_w(0.0))
         .children(busy.then(|| activity_ring(p)))
-        .child(text(s.tab_count().to_string()).key("count").font(ROW).color(p.muted));
+        .child(text(s.inbox_count().to_string()).key("count").font(ROW).color(p.muted));
     if open {
         b = b.fill(p.layer2);
     }
@@ -114,11 +96,6 @@ pub fn trigger<H: NarrowHost + 'static>(s: &H, p: &Pal) -> El {
 /// The drawer's contents (`mobile-tabs-drawer`): 8 below the handle, its sections 8 apart.
 pub fn drawer<H: NarrowHost + 'static>(s: &H, p: &Pal) -> El {
     let home = s.is_home_route();
-    let current = s.current_tab_uid();
-    let tabs = s
-        .narrow_tabs()
-        .iter()
-        .fold(col().key("narrow-tabs-list").w_full().gap(2.0), |list, t| list.child(tab_row(s, p, t, current.as_deref())));
     let new = button("narrow-tabs-new", None, &ic::PLUS, 16.0, t!("command.session.new"), p.text, p.icon)
         .focus_inset(p)
         .hover(p.layer2)
@@ -153,11 +130,12 @@ pub fn drawer<H: NarrowHost + 'static>(s: &H, p: &Pal) -> El {
     col()
         .key("narrow-tabs-drawer")
         .w_full()
-        .mt(8.0)
+        .pt(8.0)
         .gap(8.0)
         .min_h(0.0)
-        // The drawer's vertical tab strip: no bar, as Desktop hides it (`no-scrollbar`, `tab-strip.tsx:629`).
-        .child(opencode_ui::scroller::scroller("narrow-tabs-scroll").hidden(col().w_full().shrink().min_h(0.0), tabs))
+        // Give the virtualized Inbox a bounded viewport; it owns its scroll and Working shelf.
+        .shrink()
+        .child(s.inbox_list(p))
         .child(new.w_full())
         .child(
             col()
@@ -188,79 +166,8 @@ fn button(key: &str, washed: Option<rune::Color>, glyph: &'static rune::Icon, si
         .child(text(label.to_owned()).font(ROW).color(ink).truncate().shrink().min_w(0.0))
 }
 
-/// One tab in the drawer (`TitlebarTabStrip` vertical in `mobile-tabs-drawer`): 44 tall, `px-1.5
-/// gap-1.5`, its avatar and title at 530, the 44 pt close button always showing at its end, the
-/// open tab on the pressed wash.
-fn tab_row<H: NarrowHost + 'static>(s: &H, p: &Pal, t: &NarrowTab, current: Option<&str>) -> El {
-    let uid = t.uid.clone();
-    let active = current == Some(uid.as_str());
-    let lead = if t.is_draft { icon(&ic::EDIT, 16.0).color(p.icon) } else { s.tab_avatar(p, &uid) };
-    // Mixed servers' tabs, in strip order, with no server badge (`TitlebarTabStrip`).
-    let title = t.title.clone();
-    let status = t.status.filter(|_| !active);
-    let (select, close, middle, menu_uid) = (uid.clone(), uid.clone(), uid.clone(), uid.clone());
-    let mut r = row()
-        .key(format!("narrow-tab-{uid}"))
-        .role("button")
-        .label(title.clone())
-        .w_full()
-        .min_h(44.0)
-        .h(44.0)
-        .px(6.0)
-        .gap(6.0)
-        .center_y()
-        .radius(6.0)
-        .focus_inset(p)
-        // A middle click closes it, as the titlebar's tabs do (`TabNavItem`'s `auxclick`).
-        .closable_tab(move |s: &mut H, tx: &mut Tx| close_tab(s, &middle, tx))
-        .on_press_tx(move |s: &mut H, tx: &mut Tx| pick_tab(s, &select, tx))
-        .children(active.then(|| wash(p.pressed, 6.0)))
-        .child(row().size(16.0, 16.0).center().child(lead))
-        .child(
-            text(title)
-                .key("title")
-                .font(TITLE)
-                .color(p.text)
-                .truncate()
-                .grow(1.0)
-                .shrink()
-                .min_w(0.0)
-                .mr(if status.is_some() { 58.0 - 6.0 } else { 38.0 - 6.0 }),
-        )
-        .children(status.map(|st| status_mark(p, st).pin(None, Some(12.0), Some(44.0), None)))
-        .child(
-            row()
-                .key("close")
-                .role("button")
-                .label_static(t!("common.close"))
-                .size(44.0, 44.0)
-                .radius(4.0)
-                .focus_inset(p)
-                .center()
-                .pin(None, Some(0.0), Some(0.0), None)
-                .on_press_tx(move |s: &mut H, tx: &mut Tx| close_tab(s, &close, tx))
-                .child(icon(&ic::XMARK_SMALL, 16.0).color(p.icon_faint)),
-        );
-    if active {
-        r = r.fill(p.bg_deep);
-    }
-    r.on_secondary_press(move |s: &mut H, press: PointerPress, tx: &mut Tx| open_tab_menu(s, &menu_uid, press, tx))
-}
-
 /// `background: linear-gradient(over, over), base`'s overlay: the first child of an element
 /// filled with `base`, under its content.
 pub fn wash(over: rune::Color, radius: f32) -> El {
     el().key("wash").pin(Some(0.0), Some(0.0), Some(0.0), Some(0.0)).radius(radius).fill(over)
-}
-
-/// The tab's mark in its 20 pt slot, 12 down, before the close button.
-fn status_mark(p: &Pal, st: NarrowTabStatus) -> El {
-    let dot = |c| el().size(7.0, 7.0).radius(3.5).fill(c);
-    let mark = match st {
-        NarrowTabStatus::Busy => tab_busy_glyph(kit(p), 14.0),
-        NarrowTabStatus::Attention => dot(p.warning),
-        NarrowTabStatus::Unread => dot(p.bg_accent),
-        NarrowTabStatus::Failed => dot(p.danger),
-    };
-    row().key("status").size(20.0, 20.0).center().child(mark)
 }

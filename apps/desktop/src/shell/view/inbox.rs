@@ -377,8 +377,8 @@ fn working(s: &App, p: &Pal, order: &Order, inset: (f32, f32)) -> El {
         .w_full()
         .gap(8.0)
         .pt(7.0)
-        // From 1pt into the sidebar to 1pt short of the panel, past the 8pt gutter (`--sidebar-divider-bleed`).
-        .child(el().key("inbox-working-rule").absolute(1.0 - inset.0, 0.0).w(*s.sidebar_w - 2.0 + 8.0).h(1.0).fill(p.border_muted))
+        // Match the list's actual width, including when mounted in the narrow drawer.
+        .child(el().key("inbox-working-rule").pin(Some(1.0 - inset.0), Some(0.0), Some(1.0 - inset.1), None).h(1.0).fill(p.border_muted))
         .child(working_header(s, p, open));
     if s.sidebar_inbox.height > 0.0 {
         shelf = shelf.max_h(s.sidebar_inbox.height * 0.4);
@@ -526,10 +526,6 @@ fn card(s: &App, p: &Pal, e: &Entry<'_>, in_shelf: bool, group: Group, card_epoc
         // to a surviving neighbour on removal or section collapse; show ring and scroll only when
         // driven by NAVIGATION keys (`focus-rescue.tsx:58-209`, `inbox.tsx:329`, `opencode#65690`, `opencode#66547`).
         .on_focus_change(move |s: &mut App, focused: bool, tx: &mut Tx| {
-            if s.tab_layout() != crate::layout_state::TabLayout::Inbox {
-                tx.live_only();
-                return;
-            }
             if focused {
                 let order = crate::session::inbox::focus::visible_card_keys(s);
                 let _ = crate::session::inbox::focus::step(
@@ -584,7 +580,7 @@ fn card(s: &App, p: &Pal, e: &Entry<'_>, in_shelf: bool, group: Group, card_epoc
         })
         .on_press_tx(move |s: &mut App, tx: &mut Tx| {
             if !tx.by_keys() { s.inbox_focus.note_pointer(); }
-            s.open_inbox_session(&id, tx);
+            s.nav_select(&id, tx);
         })
         .on_secondary_press(move |s: &mut App, press: rune::PointerPress, tx: &mut Tx| {
             s.inbox_focus.note_pointer();
@@ -603,14 +599,6 @@ fn card(s: &App, p: &Pal, e: &Entry<'_>, in_shelf: bool, group: Group, card_epoc
                 .children(pin),
         )
         .child(row().key("sub").w_full().h(16.0).pl(24.0).gap(8.0).center_y().children(server).child(place).child(end));
-    // The routed session's tab becomes this card as the layout switches, Settings open over it or
-    // not (`shell-active-{id}`): 28 tall in Side tabs, 54 here, on SETTLE; GLIDE from Top tabs.
-    if matches!(&*s.route, Route::Session { id: r, server } if server == e.server && s.root_of(r) == info.id) {
-        card = card.matched(format!("{}-{key}", super::tab_strip::ACTIVE)).matched_crop();
-        if let Some(spring) = s.switch_spring() {
-            card = card.motion(spring);
-        }
-    }
     if selected {
         card = card.fill(p.pressed);
     } else {
@@ -659,7 +647,6 @@ fn open_menu(s: &mut App, key: &str, archived: bool, at: rune::PointerPress, tx:
     popup::open(s, menu, at, tx, move |s: &mut App, picked, tx| {
         tx.instant();
         match picked {
-            // Pins are shared with the other sidebar layouts (`usePins`).
             Some("pin") => pins::update(s, |doc| if pinned { doc.unpin(&pin) } else { doc.pin(pin) }),
             Some("rename") => s.open_rename_dialog(&target),
             Some(action @ ("regenerate-title" | "export" | "read" | "unread")) => crate::session_menu::run(s, &target, action, tx),
@@ -709,7 +696,9 @@ fn draft_card(s: &App, p: &Pal, tab: &crate::tabs::Tab) -> El {
         .focus_inset(p)
         .focusable(true)
         .focus_selected(selected)
-        .on_press_tx(move |s: &mut App, tx: &mut Tx| s.select_tab(&open, tx))
+        .on_press_tx(move |s: &mut App, tx: &mut Tx| {
+            s.nav_select(&open, tx);
+        })
         .on_secondary_press(move |s: &mut App, press: rune::PointerPress, tx: &mut Tx| {
             let uid = menu.clone();
             tx.instant();
@@ -750,14 +739,11 @@ static SERVER: Icon = Icon {
 
 mod archived_peek_scene {
     use crate::App;
-    use crate::layout_state::TabLayout;
     use opencode_kit::model::SessionInfo;
 
     fn open_archived_peek(s: &mut App) {
         crate::scenes::open_scene(s);
         s.finish_stream();
-        s.settings.tab_layout = TabLayout::Inbox;
-        *s.layout = crate::layout_state::Shell::at_rest(TabLayout::Inbox);
         let ui = &mut s.kernel.slots.get_mut(&crate::restore::RESTORE).inbox;
         ui.working_expanded = true;
         ui.archived_expanded = false;

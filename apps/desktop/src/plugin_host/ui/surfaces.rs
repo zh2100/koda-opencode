@@ -247,12 +247,11 @@ fn titlebar_pills(app: &App, p: &Pal, vertical: bool) -> Vec<El> {
         })
         .collect()
 }
-/// Titlebar items at the trailing end of the horizontal titlebar row (`WindowTitlebar::trailing`),
-/// including narrow windows regardless of tab layout (`shell.tsx:61`, `titlebar.tsx:1049-1053`).
-/// In wide side tabs and the inbox, they belong in the sidebar's footer ([`sidebar_items`]).
+/// Narrow windows show plugin items in the titlebar (`shell.tsx:61`, `titlebar.tsx:1049-1053`).
+/// Wide windows show them below the Inbox ([`sidebar_items`]).
 pub fn titlebar_items(app: &App, p: &Pal) -> Option<El> {
     let chrome = crate::view::chrome();
-    if chrome.row_h <= 0.0 || chrome.layout != crate::layout_state::TabLayout::Horizontal {
+    if chrome.row_h <= 0.0 || !chrome.narrow {
         return None;
     }
     let items = titlebar_pills(app, p, false);
@@ -262,8 +261,7 @@ pub fn titlebar_items(app: &App, p: &Pal) -> Option<El> {
     Some(row().key("plugin-titlebar-items").gap(6.0).center_y().no_window_drag().children(items))
 }
 
-/// The sidebar's footer of titlebar items, in side tabs and the inbox (`vertical-tabs-footer`):
-/// 8 under the list, a column of pills.
+/// A column of plugin pills 8pt below the Inbox.
 pub fn sidebar_items(app: &App, p: &Pal) -> Option<El> {
     let items = titlebar_pills(app, p, true);
     (!items.is_empty()).then(|| col().key("vertical-tabs-footer").mt(8.0).w_full().items_start().children(items))

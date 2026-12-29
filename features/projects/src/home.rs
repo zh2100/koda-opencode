@@ -23,7 +23,7 @@ use opencode_servers::home::{self as machine, Selection};
 use opencode_servers::home_load::{self, Connection, Target, Timer, Unavailable};
 use opencode_platform::storage;
 use rune::machine::{Attempt, Effects};
-use rune::{TextEdit, Tx};
+use rune::Tx;
 use serde_json::{Map, Value, json};
 
 use crate::host::{ListedServer, ProjectsHost, on_server, storage_update_host};
@@ -73,28 +73,6 @@ impl ServerView {
     }
 }
 
-/// Project-navigation browser modal state (`home/projects/{landing,start,browse-view}.tsx`).
-#[derive(Default)]
-pub enum Browser {
-    #[default]
-    Closed,
-    Projects {
-        search: TextEdit,
-        selected: usize,
-        restore_focus: Option<String>,
-        restore_composer: bool,
-    },
-    History {
-        search: TextEdit,
-        server: ServerKey,
-        project: Project,
-        sessions: Vec<(String, String)>,
-        selected: usize,
-        restore_focus: Option<String>,
-        restore_composer: bool,
-    },
-}
-
 /// An armed `home_load` timer and the event it steps when it fires.
 #[derive(Clone, Debug, Default, PartialEq)]
 enum Armed {
@@ -112,26 +90,10 @@ enum Adding {
     Waiting { attempt: Attempt, server: ServerKey, directory: String },
 }
 
-/// `home/projects/landing.tsx` restores once per visit. A slow or failed session open
-/// must not enqueue the same navigation on every poll.
-#[derive(Default, PartialEq)]
-enum Landing {
-    #[default]
-    Away,
-    Visited,
-}
-
-enum Visit {
-    Left,
-    Arrived(Option<String>),
-}
-
 /// A window's Home.
 #[derive(Default)]
 pub struct Home {
     pub last_project: Option<(ServerKey, String)>,
-    pub browser: Browser,
-    landing: Landing,
     machine: machine::State,
     load: home_load::State,
     timers: [Armed; 3],
@@ -368,12 +330,6 @@ pub fn selection(host: &dyn ProjectsHost) -> Selection {
 
 /// The server Home shows: the selection's, else the app's own.
 pub fn server(host: &dyn ProjectsHost) -> ServerKey {
-    if host.project_navigation()
-        && let Some((key, _)) = &host.home_state().last_project
-        && host.home_state().servers.iter().any(|v| v.key == *key)
-    {
-        return key.clone();
-    }
     selection(host).server.unwrap_or_else(ServerKey::sidecar)
 }
 
@@ -589,7 +545,6 @@ fn added(host: &mut dyn ProjectsHost) {
 /// Each poll: the servers' latest state reaches the selection whenever any Home input moved, and
 /// while Home shows, its list's phase follows the focused server. True when what Home shows changed.
 pub fn poll(host: &mut dyn ProjectsHost, tx: &mut Tx) -> bool {
-    let landed = landing(host, tx);
     let snapshot = |h: &dyn ProjectsHost| {
         (
             selection(h),
@@ -642,51 +597,7 @@ pub fn poll(host: &mut dyn ProjectsHost, tx: &mut Tx) -> bool {
         }
     }
     let after = snapshot(host);
-    landed || closed || before != after
-}
-
-fn landing_step(state: &mut Landing, event: Visit) -> Option<String> {
-    match event {
-        Visit::Left => *state = Landing::Away,
-        Visit::Arrived(tab) if *state == Landing::Away => {
-            *state = Landing::Visited;
-            return tab;
-        }
-        Visit::Arrived(_) => {}
-    }
-    None
-}
-
-fn landing(host: &mut dyn ProjectsHost, tx: &mut Tx) -> bool {
-    let project_nav = host.project_navigation();
-    if project_nav
-        && !host.settings_open()
-        && let Some(tab) = host.current_tab()
-    {
-        let h: &dyn ProjectsHost = host;
-        let directory = h
-            .session(&tab.id)
-            .and_then(|ses| project_for_session(h, ses))
-            .map_or_else(|| tab.directory.clone(), |p| p.directory.clone());
-        let next = (tab.server, directory);
-        if host.home_state().last_project.as_ref() != Some(&next) {
-            host.home_state_mut().last_project = Some(next);
-        }
-    }
-    let visit = if project_nav && host.is_home_route() && !host.settings_open() {
-        if host.home_state().landing == Landing::Visited {
-            return false;
-        }
-        Visit::Arrived(host.restore_project_tab_uid())
-    } else {
-        if host.home_state().landing == Landing::Away {
-            return false;
-        }
-        Visit::Left
-    };
-    let Some(uid) = landing_step(&mut host.home_state_mut().landing, visit) else { return false };
-    host.select_tab(&uid, tx);
-    true
+    closed || before != after
 }
 
 /// The focused server as the list sees it (`HomeSessionsTarget`).

@@ -523,14 +523,6 @@ pub fn joined(s: &App) -> bool {
     s.store.peer.is_some()
 }
 
-/// Runs `f` on `s` in a turn of its own, for work outside the event loop's turns (a window's
-/// first state, built before its first turn).
-pub fn in_turn(s: &mut App, f: impl FnOnce(&mut App)) {
-    crate::servers::runtime::enter(s);
-    f(s);
-    crate::servers::runtime::leave(s);
-}
-
 /// `poll`: the stream's new events, applied to the copy once by whichever window polls first,
 /// then what this window hasn't reacted to yet, in order.
 pub fn heard(s: &mut App) -> Vec<Rc<Heard>> {

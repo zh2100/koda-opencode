@@ -40,7 +40,7 @@ enum Cursor { Idle(usize), Traversing { source: usize, target: usize } }
 
 impl Default for Cursor { fn default() -> Self { Self::Idle(0) } }
 
-enum Event { Location(Place), Back(Option<Place>), Forward }
+enum Event { Location(Place), Back, Forward }
 
 impl History {
     pub fn places(&self) -> Vec<Place> {
@@ -84,15 +84,11 @@ impl History {
     }
 
     fn step(&mut self, event: Event) -> Option<Place> {
-        let mut source = match self.cursor { Cursor::Idle(i) | Cursor::Traversing { source: i, .. } => i };
+        let source = match self.cursor { Cursor::Idle(i) | Cursor::Traversing { source: i, .. } => i };
         let target = match event {
             Event::Location(now) => { self.observe(now); return None; }
             Event::Forward => self.index() + 1,
-            Event::Back(None) => self.index().checked_sub(1)?,
-            Event::Back(Some(to)) => match self.index().checked_sub(1) {
-                Some(i) => { self.stack[i] = to; i }
-                None => { self.stack.insert(0, to); source += 1; 0 }
-            },
+            Event::Back => self.index().checked_sub(1)?,
         };
         let to = self.stack.get(target)?.clone();
         self.cursor = Cursor::Traversing { source, target };
@@ -148,8 +144,7 @@ impl App {
     /// Opens the entry before (or after) this one. False when there's nowhere to go.
     pub fn navigate(&mut self, forward: bool, tx: &mut Tx) -> bool {
         self.sync_history();
-        let dest = (self.settings_open() && self.project_navigation()).then(|| Place { route: self.restore_project_tab().map_or(Route::Home, |tab| tab.route()), settings: None });
-        let Some(to) = self.nav.step(if forward { Event::Forward } else { Event::Back(dest) }) else { return false };
+        let Some(to) = self.nav.step(if forward { Event::Forward } else { Event::Back }) else { return false };
         let keep_home = tx.focused() == Some("home");
         tx.instant();
         self.cancel_open(tx);

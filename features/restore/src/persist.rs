@@ -35,32 +35,24 @@ fn route_href(route: &RestoreRoute) -> String {
     .href()
 }
 
-/// The window's own rows (Desktop's `opencode.window.<id>.dat` keys) as they stand. The side
-/// panels of sessions with a tab open here are `side` (in the boot record, the first frame
-/// draws them); every other session's are `side.rest`, read after it, so the record doesn't
-/// grow with every session ever opened (3,600 sessions made it 1.2 MB).
+/// The boot record (`side`) holds the routed page, its root and legacy tabs. Other
+/// panels stay in `side.rest` so the first frame doesn't load every past session.
 fn window_keys(host: &dyn RestoreHost) -> [(&'static str, Value); 6] {
-    let routed = host.routed_child();
-    let key = routed
-        .as_ref()
-        .map(|(uid, _)| uid.clone())
-        .or_else(|| host.current_tab_uid())
-        .or_else(|| host.home_return_tab().map(str::to_owned))
-        .and_then(|uid| host.tab_key_by_uid(&uid))
-        .map(|k| k.encode());
+    let key = host.recent_key();
+    let route = host.route();
     let target = host
         .last_project()
         .map(|(server, directory)| json!({ "server": server, "directory": directory }));
-    let mut recent = json!({ "key": key, "target": target });
-    // A subagent's page: the session routed in that tab, as Desktop keeps it on the tab itself
-    // (`routeSessionId`, `packages/app/src/shell/tabs/tabs.tsx`). Without it `key` may be the tab
-    // Home returns to, which says nothing of the page: a launch takes a page's tab from here only.
-    if let (Some((_, session)), true) = (routed, key.is_some()) {
-        recent["routeSessionId"] = json!(session);
+    let mut recent = json!({ "key": key.as_ref().map(TabKey::encode), "target": target });
+    // packages/app/src/shell/tabs/tabs.tsx keeps routeSessionId alongside the root.
+    if let (Some(TabKey::Session { server, session_id }), RestoreRoute::Session { server: on, id }) = (&key, &route)
+        && server == on && session_id != id
+    {
+        recent["routeSessionId"] = json!(id);
     }
     let tabs = host.tabs();
-    let route = host.route();
-    let hot = |k: &str| tabs.iter().any(|t| t.id == k) || matches!(&route, RestoreRoute::Session { id, .. } if id == k);
+    let hot = |k: &str| tabs.iter().any(|t| t.id == k) || route.session_id() == Some(k)
+        || matches!(&key, Some(TabKey::Session { session_id, .. }) if session_id == k);
     [
         ("lastActiveUrl", json!(page_href(host))),
         ("tabs.recent", recent),
@@ -154,6 +146,7 @@ pub(crate) fn restore_stamp(host: &dyn RestoreHost) -> u64 {
     let r = host.restore();
     let composer = host.composer();
     host.last_project().hash(&mut h);
+    host.recent_key().hash(&mut h);
     (
         host.route(),
         host.sidebar_open(),

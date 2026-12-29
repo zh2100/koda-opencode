@@ -3197,7 +3197,7 @@ dependencies = [
 
 [[package]]
 name = "opencode-desktop"
-version = "2.0.1"
+version = "2.0.2"
 dependencies = [
  "base64 0.22.1",
  "browser-extensions",
@@ -3237,7 +3237,6 @@ dependencies = [
  "opencode-feature-settings",
  "opencode-feature-subagents",
  "opencode-feature-switcher",
- "opencode-feature-tab-groups",
  "opencode-feature-terminal-surface",
  "opencode-feature-timeline-extras",
  "opencode-feature-tips",
@@ -3284,7 +3283,7 @@ dependencies = [
 
 [[package]]
 name = "opencode-desktop-library"
-version = "2.0.1"
+version = "2.0.2"
 dependencies = [
  "mimalloc",
  "opencode-desktop",
@@ -3294,7 +3293,7 @@ dependencies = [
 
 [[package]]
 name = "opencode-desktop-thin"
-version = "2.0.1"
+version = "2.0.2"
 dependencies = [
  "win-install",
 ]
@@ -3679,14 +3678,6 @@ dependencies = [
 ]
 
 [[package]]
-name = "opencode-feature-tab-groups"
-version = "0.0.1"
-dependencies = [
- "rune",
- "serde_json",
-]
-
-[[package]]
 name = "opencode-feature-terminal-surface"
 version = "0.0.1"
 dependencies = [
@@ -3872,7 +3863,7 @@ dependencies = [
 
 [[package]]
 name = "opencode-rune-setup"
-version = "2.0.1"
+version = "2.0.2"
 dependencies = [
  "png 0.18.1",
  "tar-zst",
@@ -7252,7 +7243,7 @@ dependencies = [
 
 [[package]]
 name = "win-install"
-version = "2.0.1"
+version = "2.0.2"
 dependencies = [
  "serde_json",
  "windows",

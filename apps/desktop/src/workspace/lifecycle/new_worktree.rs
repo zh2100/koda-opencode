@@ -324,7 +324,7 @@ impl Feature<App> for WorkspaceToolsFeature {
                     let p = crate::palette::pal(s.dark(cx));
                     picker(s, p).into_iter().flatten().collect()
                 })
-                .above(crate::view::home::browse::OVERLAY_ID),
+                .above("overlay.add_menu"),
         );
         builder.add_setup("workspace_tools.home_search_waker", |s, waker| s.kernel.slots.get_mut(&crate::home_search::HOME_SEARCH).set_waker(waker));
         builder.add_setup("workspace_tools.rune_mcp", |s, waker| {

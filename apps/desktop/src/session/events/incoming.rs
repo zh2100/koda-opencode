@@ -61,8 +61,6 @@ pub(crate) fn poll(s: &mut App, tx: &mut Tx) -> bool {
                     crate::session_menu::unread::set(s, &server, id, false);
                     crate::session_menu::preferences::forget(s, &server, id);
                     crate::pickers::saved::forget(s, id);
-                    let ids: Vec<String> = std::iter::once(id.to_owned()).chain(e.done.deleted.iter().cloned()).collect();
-                    crate::tabs::snooze::forget(s, &server, &ids);
                     moved = s.on_server_inbox_removed(&server, id, &e.done.deleted, false, tx);
                 } else if e.ty == "session.archived" && let Some(id) = e.data["sessionID"].as_str() {
                     let server = crate::servers::runtime::active(s).clone();
@@ -71,9 +69,7 @@ pub(crate) fn poll(s: &mut App, tx: &mut Tx) -> bool {
                 if let Some(open_id) = open_deleted && !moved && s.route == Route::here(open_id.clone()) {
                     crate::session_state::missing(s, &open_id, tx);
                 }
-                // A session deleted or archived elsewhere leaves the sidebar on its springs, as an
-                // archive here does (`tabs::strip_motion`), unless its page was showing: that
-                // page changes, and lands at once.
+                // Animate removal from the Inbox unless the current page changes.
                 if matches!(e.ty.as_str(), "session.deleted" | "session.archived") && !gone && !moved {
                     tx.animated();
                 }
@@ -253,11 +249,7 @@ fn reply(s: &mut App, m: Incoming, tx: &mut Tx) -> bool {
                 s.note_tab_titles();
             }
             let tab_after = s.tab_status(&root);
-            let shown_here = matches!(&*s.route, crate::Route::Home)
-                || s.tab_layout() == crate::layout_state::TabLayout::Inbox
-                || s.kernel.slots.get(&crate::switcher::SWITCHER).is_open()
-                || matches!(&*s.route, crate::Route::Session { id, .. } if s.root_of(id) == root);
-            return promoted || recent_changed || visible_meta || tab_before != tab_after || (changed && shown_here);
+            return promoted || recent_changed || visible_meta || tab_before != tab_after || changed;
         }
         Incoming::Children { sessions, .. } => s.children_listed(sessions),
         Incoming::Messages { session, messages } => {
@@ -437,8 +429,8 @@ fn reply(s: &mut App, m: Incoming, tx: &mut Tx) -> bool {
                 return true;
             }
             let id = info.id.clone();
-            // A command sent from a draft started it: the draft's tab becomes its tab.
-            if let Some(draft) = s.promote_draft(&id, &info.directory) {
+            // A command started this session from a draft. Move the draft's choices with it.
+            if let Some(draft) = s.promote_draft() {
                 s.composer_ext.pickers.promote_draft(&draft, &id);
                 crate::pickers::saved::save(s, &draft);
                 crate::pickers::saved::save(s, &id);

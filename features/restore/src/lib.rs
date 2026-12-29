@@ -94,15 +94,17 @@ fn route_from(href: &str) -> Option<Saved> {
 /// shares (live mode, before the first frame). `server` is the app's own server.
 pub fn restore_ui(host: &mut dyn RestoreHost, doc: &WindowDoc, server: &str) {
     let tabs = host.tabs();
-    let home_return = doc.recent.as_ref().and_then(|key| tabs.iter().find(|t| t.key() == *key)).map(|t| t.uid.clone());
-    host.set_home_return_tab(home_return);
+    let home_return = doc.recent.clone().filter(|key| match key {
+        TabKey::Session { server, .. } => host.listed_server(server),
+        TabKey::Draft(_) => tabs.iter().any(|t| t.key() == *key),
+    });
 
     let namespace = opencode_storage::window_namespace(host.window_id());
     let recent = host.storage_json(&namespace, "tabs.recent");
     // The session that was routed in that tab, said only beside the key it was saved with.
     let routed = recent.as_ref().filter(|r| doc.recent.is_some() && r["key"].as_str().and_then(TabKey::parse) == doc.recent);
-    host.set_saved_routed_child(routed.and_then(|r| r["routeSessionId"].as_str()).map(str::to_owned));
-    let last_project = recent.and_then(|r| {
+    let child = routed.and_then(|r| r["routeSessionId"].as_str());
+    let last_project = recent.as_ref().and_then(|r| {
         Some((ServerKey::new(r["target"]["server"].as_str()?), r["target"]["directory"].as_str()?.to_owned()))
     });
     host.set_last_project(last_project);
@@ -138,11 +140,10 @@ pub fn restore_ui(host: &mut dyn RestoreHost, doc: &WindowDoc, server: &str) {
         let own = ServerKey::sidecar();
         let waiting = host.sidecar_launch_waiting();
         let lost = match &route {
-            // A session of another server keeps its page while its tab does: that server
-            // answers after the window opens.
-            RestoreRoute::Session { server, id } => {
-                !(waiting && *server == own) && !tabs.iter().any(|t| t.id == *id) && !(*server == own && host.has_session(id))
-            }
+            // Inbox pages can be absent from both tabs and the initial root list
+            // (packages/app/src/shell/titlebar/route-sync.ts). On connect, Lookup
+            // checks older, archived and child sessions and handles a real 404.
+            RestoreRoute::Session { server, .. } => !host.listed_server(server),
             RestoreRoute::Draft(id) => !tabs.iter().any(|t| t.id == *id && t.is_draft),
             RestoreRoute::Home => false,
         };
@@ -176,11 +177,12 @@ pub fn restore_ui(host: &mut dyn RestoreHost, doc: &WindowDoc, server: &str) {
         }
     }
 
+    host.restore_recent(home_return, child);
     let sidebar = &layout_v["sidebar"];
     if let Some(open) = sidebar["opened"].as_bool() {
         host.set_sidebar_open(open);
     }
-    // The vertical tabs sidebar's width lives in `layout.tabsSidebarWidth`, kept apart from
+    // The Inbox sidebar's width lives in `layout.tabsSidebarWidth`, kept apart from
     // legacy `layout.sidebar.width` so stale values from the old sidebar are not reused
     // (`packages/app/src/shell/state/layout.tsx`, `opencode#68275`).
     if let Some(w) = layout_v["tabsSidebarWidth"].as_f64().filter(|w| w.is_finite()) {

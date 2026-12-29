@@ -13,7 +13,7 @@ use crate::view;
 use crate::{App, Route};
 
 pub const VARIANTS: &[(&str, usize)] =
-    &[("Tab menu", 0), ("Home row menu", 1), ("Header menu", 2), ("Renaming a tab", 3), ("Renaming a row", 4), ("Renaming the title", 5), ("Delete", 6)];
+    &[("Home row menu", 0), ("Header menu", 1), ("Renaming a row", 2), ("Renaming the title", 3), ("Delete", 4)];
 pub const KEYS: &[Trigger] = &[
     replay(open),
     Trigger { key: 'm', label: "Open the real menu", run: |s, tx| native(s, tx) },
@@ -24,8 +24,7 @@ pub const KEYS: &[Trigger] = &[
 
 fn spot(v: usize) -> Spot {
     match v {
-        0 | 3 => Spot::Tab,
-        1 | 4 => Spot::Row,
+        0 | 2 => Spot::Row,
         _ => Spot::Header,
     }
 }
@@ -47,13 +46,13 @@ fn open(s: &mut App, _: &mut Play<App>) {
     *s.kernel.slots.get_mut(&session_menu::MENUS) = Default::default();
     session_menu::hydrate(s);
     match *s.fixture_run.variant {
-        0..=2 => {
+        0..=1 => {
             let t = target(s);
             let m = s.kernel.slots.get_mut(&session_menu::MENUS);
             m.on = Some(t);
             m.hot = Some("rename".into());
         }
-        3..=5 => start(s, false),
+        2..=3 => start(s, false),
         _ => { let id = first(s); s.ask_delete(&id) }
     }
 }
@@ -71,7 +70,6 @@ fn native(s: &mut App, tx: &mut Tx) {
     let t = target(s);
     s.kernel.slots.get_mut(&session_menu::MENUS).on = None;
     let anchor = match t.spot {
-        Spot::Tab => "story-tab-0",
         Spot::Row => "story-row-0",
         Spot::Header => "story-title",
     };
@@ -92,21 +90,12 @@ fn next(s: &mut App, _: &mut Tx) {
 
 pub fn view(s: &App, p: &Pal) -> El {
     let t = target(s);
-    let menu = (*s.fixture_run.variant <= 2).then(|| preview(s, p, "menu", &session_menu::lines(s, &t), s.kernel.slots.get(&session_menu::MENUS).hot.as_deref()));
+    let menu = (*s.fixture_run.variant <= 1).then(|| preview(s, p, "menu", &session_menu::lines(s, &t), s.kernel.slots.get(&session_menu::MENUS).hot.as_deref()));
     let stage = match t.spot {
-        Spot::Tab => tabs(s, p, menu),
         Spot::Row => rows(s, p, menu),
         Spot::Header => header(s, p, menu),
     };
     col().key("story-menus").w_full().max_w(820.0).child(stage)
-}
-
-/// The sidebar's tabs, as the app draws them.
-fn tabs(s: &App, p: &Pal, menu: Option<El>) -> El {
-    let list = view::tab_strip(s, p, "story-tabs", rune_kit::shell::TabOrientation::Vertical, None, None);
-    let side = col().key("story-sidebar").w(*s.sidebar_w).h(280.0).pt(8.0).pl(11.0).pr(3.0).fill(p.bg_deep).radius(10.0).child(list);
-    let stage = el().key("story-stage").w_full().h(300.0).child(side).child(row().key("story-tab-0").absolute(11.0, 8.0).w(*s.sidebar_w - 14.0).h(28.0));
-    place(stage, menu, 36.0 + 8.0, 40.0)
 }
 
 fn rows(s: &App, p: &Pal, menu: Option<El>) -> El {

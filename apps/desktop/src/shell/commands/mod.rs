@@ -252,7 +252,7 @@ fn toggle_sidebar(s: &mut App, tx: &mut Tx) {
     s.toggle_sidebar(tx);
 }
 
-/// Top tabs have no sidebar to toggle (`shell.tsx` registers the command for side tabs only).
+/// The narrow drawer has its own trigger.
 fn has_sidebar(s: &App) -> bool {
     s.shows_sidebar()
 }
@@ -325,40 +325,6 @@ pub fn register_shell_commands(b: &mut KernelBuilder<App>) {
             |s, tx| s.select_unread(1, tx),
         )
         .bind_id(Bind::UnseenNext.id()),
-    );
-    b.add_command(
-        CommandEntry::<App>::from_key("close-tab", opencode_i18n::key!("command.tab.close"), order::CLOSE_TAB, |s, tx| {
-            if let Some(id) = s.current_tab() {
-                s.close_tab(&id, tx);
-            }
-        })
-        .bind_id(Bind::TabClose.id())
-        // The Inbox layout lists sessions in place of tabs, so tab close/reopen shortcuts do nothing there (`titlebar.tsx:597-642`, `opencode#66496`).
-        .when(|s| s.tab_layout() != crate::layout_state::TabLayout::Inbox && s.current_tab().is_some())
-        // `titlebar.tsx:453-458`.
-        .hidden(),
-    );
-    // `titlebar.tsx:480-486`: the same close, listed.
-    b.add_command(
-        CommandEntry::<App>::from_key(
-            "close-session-tab",
-            opencode_i18n::key!("command.tab.closeSession"),
-            order::CLOSE_SESSION_TAB,
-            |s, tx| {
-                if let Some(id) = s.current_tab() {
-                    s.close_tab(&id, tx);
-                }
-            },
-        )
-        .bind_id(Bind::TabCloseSession.id())
-        .when(|s| s.tab_layout() != crate::layout_state::TabLayout::Inbox && s.current_tab().is_some()),
-    );
-    b.add_command(
-        CommandEntry::<App>::from_key("reopen-tab", opencode_i18n::key!("command.tab.reopenClosed"), order::REOPEN_TAB, |s, tx| {
-            s.reopen_tab(tx);
-        })
-        .bind_id(Bind::TabReopen.id())
-        .when(|s| s.tab_layout() != crate::layout_state::TabLayout::Inbox),
     );
     // Beyond Desktop, which forgets a closed window: the newest one kept opens again.
     #[cfg(not(target_arch = "wasm32"))]

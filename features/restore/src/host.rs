@@ -56,24 +56,14 @@ pub trait RestoreHost: opencode_kernel::AppEnv {
 
     // ── Open & closed tabs ──────────────────────────────────────────────────────────────────────
 
-    /// Open window tabs in strip order.
+    /// Drafts and legacy session records in storage order.
     fn tabs(&self) -> Vec<RestoreTab> { Vec::new() }
-    /// UID of the currently active tab, if any.
-    fn current_tab_uid(&self) -> Option<String> { None }
-    /// UID of the tab Home returns to when toggled back.
-    fn home_return_tab(&self) -> Option<&str> { None }
-    /// Sets the tab UID Home returns to (`tabs.recent`).
-    fn set_home_return_tab(&mut self, _uid: Option<String>) {}
-    /// The tab the page is in (its UID) and the page's session, when the page is a child session
-    /// that tab routes to (a subagent's page) and the sessions the server listed say so.
-    fn routed_child(&self) -> Option<(String, String)> { None }
-    /// What the window saved of [`Self::routed_child`]: the session that was routed in the tab
-    /// `tabs.recent` names (`tabs.recent.routeSessionId`), if it said one.
-    fn set_saved_routed_child(&mut self, _session: Option<String>) {}
-    /// Looks up a tab's [`TabKey`] by its unique tab UID.
-    fn tab_key_by_uid(&self, uid: &str) -> Option<TabKey> {
-        self.tabs().into_iter().find(|t| t.uid == uid).map(|t| t.key())
-    }
+    /// Active Inbox root or draft, or the page Home returns to (`tabs.recent`).
+    fn recent_key(&self) -> Option<TabKey>;
+    /// Visible servers, including those still loading their sessions.
+    fn listed_server(&self, server: &ServerKey) -> bool;
+    /// Restore the Home destination and the child routed under this exact root, if any.
+    fn restore_recent(&mut self, key: Option<TabKey>, child: Option<&str>);
     /// Looks up a tab's [`TabKey`] by its session or draft ID.
     fn tab_key_by_id(&self, id: &str) -> Option<TabKey> {
         self.tabs().into_iter().find(|t| t.id == id).map(|t| t.key())
@@ -219,8 +209,6 @@ pub trait RestoreHost: opencode_kernel::AppEnv {
     /// Whether messages older than session `id`'s loaded ones are still to read from its server.
     fn more_above(&self, _id: &str) -> bool { false }
 
-    /// Whether session `id` exists in the active server's loaded session list.
-    fn has_session(&self, _id: &str) -> bool { false }
     /// Title of session `id` in the loaded session list, if present.
     fn session_title(&self, _id: &str) -> Option<&str> { None }
     /// Last-updated timestamp (`SessionInfo::updated`) of session `id`, if loaded.
@@ -332,7 +320,7 @@ pub trait RestoreHost: opencode_kernel::AppEnv {
 
     /// Commits any pending undoable toast actions before close or quit (`undo::commit_all`).
     fn commit_pending_undos(&mut self) {}
-    /// Window pre-close cleanup before persisting (`tear_back`, `close_rune_mcp`).
+    /// Window pre-close cleanup before persisting (`close_rune_mcp`).
     fn before_close(&mut self) {}
     /// Window post-persist close teardown (`window_closed`, `servers::runtime::leave_all`).
     fn after_close(&mut self) {}

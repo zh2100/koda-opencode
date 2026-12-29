@@ -10,7 +10,7 @@ use opencode_ui::palette::flat;
 use opencode_ui::palette::{Elevate as _, Pal, kit};
 
 use crate::host::SessionMenuHost;
-use crate::{Line, Spot, Target};
+use crate::{Line, Target};
 
 /// `dialog-title`: 15 on 20 at 530, -0.13 tracking.
 pub const TITLE: TextStyle = TextStyle::new(15.0, 530.0).lh(20.0).tracking(-0.13);
@@ -34,7 +34,6 @@ fn field_shell(host: &dyn SessionMenuHost, p: &Pal, target: &Target, style: Text
     // first glyph. Room past the text (and any composition) keeps it in view; it still shrinks
     // and scrolls when the title is longer than the room.
     let input = match target.spot {
-        Spot::Tab => input.grow(1.0),
         _ => input.w(rune::text::measure(&host.menus().edit.display().0, &[], style, None).0 + CARET_ROOM),
     };
     Some(input.color(p.text).caret(p.text, p.selection).selection_style(p.field_selection))

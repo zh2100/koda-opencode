@@ -1,6 +1,6 @@
 [package]
 name = "opencode-desktop"
-version = "2.0.1"
+version = "2.0.2"
 description = "Koda, the native Rune desktop client"
 edition.workspace = true
 license.workspace = true
@@ -61,7 +61,6 @@ opencode-feature-session-menu = { path = "../../features/session-menu" }
 opencode-feature-settings = { path = "../../features/settings" }
 opencode-feature-subagents = { path = "../../features/subagents" }
 opencode-feature-switcher = { path = "../../features/switcher" }
-opencode-feature-tab-groups = { path = "../../features/tab-groups" }
 opencode-feature-terminal-surface = { path = "../../features/terminal-surface" }
 opencode-feature-timeline-extras = { path = "../../features/timeline-extras" }
 opencode-feature-tips = { path = "../../features/tips" }

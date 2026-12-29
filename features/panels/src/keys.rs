@@ -236,49 +236,12 @@ pub fn panels_key(host: &mut dyn PanelsHost, ev: &KeyEvent, tx: &mut Tx) -> bool
         return true;
     }
 
+    // 5. Side-region tab strip shortcuts when focus is in the side/bottom tab strip.
     if !host.side().focus.is_focused() {
         return false;
     }
-
-    // 5. Side-region tab strip shortcuts when focus is in the side/bottom tab strip.
     if is_close_key {
-        let Some(sid) = host.panel_session_id().map(str::to_owned) else { return false };
-        let pane = host.side().active_pane_focus;
-        let pane_act = resolve_side_region(host).and_then(|reg| {
-            let empty = SessionTabs::default();
-            let stored = host.side().sessions.get(&sid).map_or(&empty, |s| &s.tab_state.tabs);
-            reg.pane_active(pane, stored)
-        });
-        if let Some(nt) = shown_new_tab(host, &sid, pane, pane_act.as_deref()).cloned() {
-            release_pane_width_hold(host, pane);
-            dismiss_side_new_tab(host, &nt.id);
-            if !side_open(host) {
-                tx.animated();
-                host.side_mut().close_guard.step(CloseTabGuardEvent::Emptied);
-            } else {
-                tx.instant();
-            }
-            return true;
-        }
-        if let Some(act_key) = pane_act {
-            let is_pinned = resolve_side_region(host)
-                .and_then(|r| r.entry(&act_key).map(|e| !e.tab.can_close()))
-                .unwrap_or(false);
-            if is_pinned && pane != SessionPane::Bottom {
-                toggle_side_region(host, tx);
-                host.side_mut().close_guard.step(CloseTabGuardEvent::Emptied);
-                return true;
-            }
-            release_pane_width_hold(host, pane);
-            close_side_tab(host, &act_key, tx);
-            if !side_open(host) && pane != SessionPane::Bottom {
-                host.side_mut().close_guard.step(CloseTabGuardEvent::Emptied);
-            }
-            return true;
-        }
-        toggle_side_region(host, tx);
-        host.side_mut().close_guard.step(CloseTabGuardEvent::Emptied);
-        return true;
+        return close_panel_tab(host, tx);
     }
 
     if Bind::PaneTabNew.matches_tx(ev, tx) {
@@ -316,6 +279,58 @@ pub fn panels_key(host: &mut dyn PanelsHost, ev: &KeyEvent, tx: &mut Tx) -> bool
     }
 
     false
+}
+
+/// File › Close Tab and its shortcut share the panel action (`file.close` in
+/// packages/app/src/session/commands/use-session-commands.tsx). Inbox rows stay open.
+pub fn close_panel_tab(host: &mut dyn PanelsHost, tx: &mut Tx) -> bool {
+    let Some(sid) = host.panel_session_id().map(str::to_owned) else { return false };
+    if host.settings_open() || (!side_open(host) && !bottom_open(host)) {
+        return false;
+    }
+    let pane = match host.side().active_pane_focus {
+        SessionPane::Bottom if !bottom_open(host) => SessionPane::Side,
+        _ if !side_open(host) => SessionPane::Bottom,
+        pane => pane,
+    };
+    let pane_act = resolve_side_region(host).and_then(|reg| {
+        let empty = SessionTabs::default();
+        let stored = host.side().sessions.get(&sid).map_or(&empty, |s| &s.tab_state.tabs);
+        reg.pane_active(pane, stored)
+    });
+    if let Some(nt) = shown_new_tab(host, &sid, pane, pane_act.as_deref()).cloned() {
+        release_pane_width_hold(host, pane);
+        dismiss_side_new_tab(host, &nt.id);
+        if !side_open(host) {
+            tx.animated();
+            host.side_mut().close_guard.step(CloseTabGuardEvent::Emptied);
+        } else {
+            tx.instant();
+        }
+        return true;
+    }
+    if let Some(act_key) = pane_act {
+        let is_pinned = resolve_side_region(host)
+            .and_then(|r| r.entry(&act_key).map(|e| !e.tab.can_close()))
+            .unwrap_or(false);
+        if is_pinned && pane != SessionPane::Bottom {
+            toggle_side_region(host, tx);
+            host.side_mut().close_guard.step(CloseTabGuardEvent::Emptied);
+            return true;
+        }
+        release_pane_width_hold(host, pane);
+        close_side_tab(host, &act_key, tx);
+        if !side_open(host) && pane != SessionPane::Bottom {
+            host.side_mut().close_guard.step(CloseTabGuardEvent::Emptied);
+        }
+        return true;
+    }
+    if pane == SessionPane::Bottom {
+        return false;
+    }
+    toggle_side_region(host, tx);
+    host.side_mut().close_guard.step(CloseTabGuardEvent::Emptied);
+    true
 }
 
 /// The nearest other tab in `offset`'s direction, wrapping (`adjacentTabKey`).

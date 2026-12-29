@@ -265,8 +265,7 @@ pub struct Launch {
     pub early_page: Option<crate::session_pages::Early>,
     /// The session list the first frame drew from the saved state, until the server's lands.
     pub saved_list: Option<saved_list::SavedList>,
-    /// What the saved state says of the tab the restored page was in, held until the page's
-    /// family is loaded up to its root or the route leaves it (`saved::page_tab`).
+    /// Saved Inbox root for a restored child whose family is still loading.
     pub page_tab: saved::page_tab::PageTab,
     pub(crate) startup: StartupState,
     /// The first reads' thread `setup` started before the first frame, for `on_ready`'s Start.

@@ -27,26 +27,23 @@ impl App {
         let info = info.clone();
         self.inbox_file(info);
         let tab = self.tabs.iter().find(|t| t.is(&here, id) && !t.is_draft()).map(crate::tabs::Tab::uid);
-        let was = match &tab {
-            None => super::moves::TabWas::Absent,
-            Some(uid) if self.current_tab().as_deref() == Some(uid.as_str()) => super::moves::TabWas::Shown,
-            Some(_) => super::moves::TabWas::Behind,
+        let was = match (archive_current, &tab) {
+            (true, _) => super::moves::TabWas::Shown,
+            (false, Some(_)) => super::moves::TabWas::Behind,
+            (false, None) => super::moves::TabWas::Absent,
         };
         let successor = archive_current
             .then(|| self.pick_inbox_successor(&here, &[id.to_owned()]))
             .flatten();
-        let has_successor = successor.is_some();
         if let Some(next) = successor {
             // Open the successor before closing the archived tab (`opencode#66558`).
             self.open_inbox_session(&next, tx);
+        } else if archive_current {
+            self.go_home(tx);
         }
         if let Some(uid) = &tab {
-            // Its page goes now, the tab next frame, on its springs (`tabs::strip_motion`).
-            crate::tabs::strip_motion::close(self, uid, tx);
+            self.close_tab(uid, tx);
         } else {
-            if archive_current && !has_successor {
-                self.go_home(tx);
-            }
             let routed_family = matches!(&*self.route, Route::Session { id: rid, .. }
                 if rid == id
                     || self.ancestors(rid).any(|a| a == id)
@@ -63,10 +60,7 @@ impl App {
         })
         .unwrap_or(false);
         if sent {
-            // Beyond Desktop: the toast offers it back, tab and all, and so does ⌘Z.
-            // As it showed: the page shown (a tab or not, as under the Inbox layout), a tab behind it, or neither.
-            let shown = if archive_current { super::moves::TabWas::Shown } else { was };
-            crate::undo::archived(self, (here, id.to_owned()), shown, by);
+            crate::undo::archived(self, (here, id.to_owned()), was, by);
         }
     }
 

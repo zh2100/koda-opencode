@@ -20,12 +20,6 @@ pub(crate) fn busy_scene(s: &mut App) {
     }
 }
 
-/// Shows the scene in side tabs rather than Desktop's default top tabs.
-pub(crate) fn side_tabs(s: &mut App) {
-    s.settings.tab_layout = crate::layout_state::TabLayout::Vertical;
-    *s.layout = crate::layout_state::Shell::at_rest(s.settings.tab_layout);
-}
-
 /// A named scene: `--snap SCENE` and `--list-scenes`.
 pub(crate) type Scene = (&'static str, fn(&mut App));
 
@@ -54,8 +48,6 @@ const ORDER: &[&str] = &[
     "question-morph",
     "question-long",
     "sidebar-closed",
-    "layout-side-tabs",
-    "tab-overflow",
     "status",
     "tab-badges",
     "demo",
@@ -82,14 +74,6 @@ rune_register::register!(SCENE_LIST: Scene = [
     }),
     // The open session's turn still running, so Enter steers and ⌘⏎ queues.
     ("busy", busy_scene),
-    // New Navigation with the open session's turn running: its row's radar and the Running shelf.
-    ("new-navigation-busy", |s| {
-        busy_scene(s);
-        side_tabs(s);
-        s.settings.new_navigation.enabled = true;
-        s.settings.new_navigation.mode = crate::settings::new_navigation::NavMode::Sessions;
-        s.settings.new_navigation.running_at_bottom = true;
-    }),
     // Running turn with two active subagents so Working sits above the floating subagents pill.
     ("busy-subagents", |s| {
         busy_scene(s);
@@ -142,88 +126,7 @@ rune_register::register!(SCENE_LIST: Scene = [
     ("sidebar-closed", |s| {
         open_scene(s);
         s.finish_stream();
-        side_tabs(s);
         *s.sidebar_open = false;
-    }),
-    // Settings › Interface layout: Side tabs, with the session open.
-    ("layout-side-tabs", |s| {
-        open_scene(s);
-        s.finish_stream();
-        side_tabs(s);
-    }),
-    // Consolidated List: pinned area + grouped/sorted Recent in the sidebar (forces vertical).
-    ("sidebar-consolidated-list", |s| {
-        open_scene(s);
-        s.finish_stream();
-        s.settings.sidebar_organize = crate::settings::Organize::Consolidated;
-        s.settings.navigation = crate::settings::Navigation::List;
-        *s.layout = crate::layout_state::Shell::at_rest(s.settings.effective_tab_layout());
-    }),
-    // Consolidated List grouped by status with metadata on.
-    ("sidebar-consolidated-list-grouped", |s| {
-        open_scene(s);
-        s.finish_stream();
-        s.settings.sidebar_organize = crate::settings::Organize::Consolidated;
-        s.settings.navigation = crate::settings::Navigation::List;
-        *s.layout = crate::layout_state::Shell::at_rest(s.settings.effective_tab_layout());
-        crate::view::sidebar::recent_view::update(s, |v| {
-            v.group_by = crate::view::sidebar::recent_view::GroupBy::Status;
-            v.metadata = true;
-        });
-    }),
-    // Consolidated Home with compact project scope picker and ProviderTip.
-    ("home-consolidated", |s| {
-        s.settings.sidebar_organize = crate::settings::Organize::Consolidated;
-        s.settings.navigation = crate::settings::Navigation::Tabs;
-        s.settings.tab_layout = crate::layout_state::TabLayout::Vertical;
-        *s.layout = crate::layout_state::Shell::at_rest(s.settings.effective_tab_layout());
-        *s.route = crate::Route::Home;
-    }),
-    // Settings > Experimental > Organize vertical sidebar: One list.
-    ("sidebar-list", |s| {
-        open_scene(s);
-        s.finish_stream();
-        side_tabs(s);
-        s.settings.sidebar_organize = crate::settings::Organize::List;
-    }),
-    // Settings > Experimental > Organize vertical sidebar: Customize, grouped by project.
-    ("sidebar-customized", |s| {
-        open_scene(s);
-        s.finish_stream();
-        side_tabs(s);
-        s.settings.sidebar_organize = crate::settings::Organize::Customize;
-    }),
-    // Customize in one list, by last update, subagents shown.
-    ("sidebar-customized-list", |s| {
-        open_scene(s);
-        s.finish_stream();
-        side_tabs(s);
-        s.settings.sidebar_organize = crate::settings::Organize::Customize;
-        let c = &mut s.project_state.customize;
-        c.grouping = crate::view::sidebar::grouping::Grouping::None;
-        c.ordering = crate::view::sidebar::grouping::Ordering::Updated;
-        c.show.subagents = true;
-    }),
-    // Settings > Experimental > Organize vertical sidebar: Recent, two sessions pinned.
-    ("sidebar-recent", |s| {
-        open_scene(s);
-        s.finish_stream();
-        side_tabs(s);
-        s.settings.sidebar_organize = crate::settings::Organize::Recent;
-        let server = crate::servers::runtime::active(s).as_str().to_owned();
-        let ids: Vec<String> = s.sessions.iter().filter(|i| i.parent.is_none()).skip(2).take(2).map(|i| i.id.clone()).collect();
-        for id in ids {
-            s.project_state.recent.pin(crate::view::sidebar::state::key(&server, &id));
-        }
-    }),
-    // Top tabs past what the titlebar holds: they shrink to icons, then scroll.
-    ("tab-overflow", |s| {
-        open_scene(s);
-        s.finish_stream();
-        let dir = (*s.default_dir).clone();
-        for n in 1..=24 {
-            s.tabs.push(crate::tabs::Tab::session(format!("ses_overflow_{n:02}"), format!("Overflow tab {n}"), dir.clone()));
-        }
     }),
     ("status", |s| {
         open_scene(s);

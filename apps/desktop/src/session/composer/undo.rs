@@ -1,6 +1,6 @@
 //! One way back for what the app lets a person throw away, beyond Desktop (which has none of
 //! these): a draft tab closed with words or files in it, a window closed with its tabs, a session
-//! archived or deleted, a server removed, a tab snoozed. Each is offered back for as long as its toast shows (8 s,
+//! archived or deleted, a server removed. Each is offered back for as long as its toast shows (8 s,
 //! held while the pointer is on it): its `Undo` runs the inverse. Each is done at once, as
 //! Desktop does it. Session deletion is permanent once confirmed and has no undo offer. A closed draft tab and a
 //! closed window stay reopenable after the toast (⇧⌘T, Reopen closed window), across a restart
@@ -35,10 +35,6 @@ pub enum Undoable {
     Unqueued { session: String, removed: opencode_feature_inbox::queue::Removed },
     /// A comment box closed with words in it (`what` says which): it opens again with them.
     Comment(crate::line_comments::Discarded),
-    /// Sidebar sections as they were before one was removed: they come back, tabs and all.
-    Sections(Box<crate::tabs::sections::Doc>),
-    /// Tab `uid`, snoozed (`tabs::snooze`): it comes back in its place, shown if it was.
-    Snoozed { uid: String, shown: bool },
 }
 
 /// One offer: `what` goes back if toast `toast`'s Undo is pressed.
@@ -88,12 +84,7 @@ impl Undos {
                 self.offers.retain(|o| o.toast != toast);
                 self.offers.push(Offer { toast, what });
                 let over = self.offers.len().saturating_sub(MAX);
-                let mut dropped = 0;
-                self.offers.retain(|o| {
-                    let drop = dropped < over;
-                    dropped += usize::from(drop);
-                    !drop
-                });
+                self.offers.drain(..over);
                 None
             }
             Event::ToastClosed(toast) => {
@@ -120,13 +111,6 @@ pub fn offer(s: &mut App, title: &str, what: Undoable) {
     if !s.live() {
         return;
     }
-    let toast = crate::status_toast::undoable(s, title);
-    let _ = s.composer_ext.undos.step(Event::Offered { toast, what });
-}
-
-/// [`offer`] in every run, a story's too: for what is done at once and put back without a
-/// server.
-pub fn offer_now(s: &mut App, title: &str, what: Undoable) {
     let toast = crate::status_toast::undoable(s, title);
     let _ = s.composer_ext.undos.step(Event::Offered { toast, what });
 }
@@ -252,14 +236,11 @@ pub fn shortcut(s: &mut App, tx: &mut Tx) -> bool {
     crate::commands::run_bind(s, crate::keymap::Bind::ArchiveSession, tx)
 }
 
-/// Brings `batch` back, each session as it showed: a tab behind the page goes back in its
-/// place, a session with no tab is only listed again, and the page shown opens again (the first
-/// archived, as it did). The Inbox layout keeps no tabs: its page opens as its row would. A tab
-/// comes back a moment after its page, its slot opening as it fades in (`tabs::strip_motion`).
+/// Restore in reverse order so the first session archived is the one shown again.
 fn restore(s: &mut App, batch: Batch, tx: &mut Tx) {
     for ((server, session), was) in batch.sessions.into_iter().rev() {
         crate::servers::runtime::with_server(s, &server, |s| s.unarchive_session(&session));
-        crate::tabs::strip_motion::restore(s, &server, &session, was, tx);
+        s.restore_archived_page(&server, &session, was, tx);
     }
 }
 
@@ -280,7 +261,5 @@ fn run(s: &mut App, what: Undoable, tx: &mut Tx) {
         Undoable::Server { server, index } => crate::servers::put_back(server, index),
         Undoable::Unqueued { session, removed } => s.unwithdraw(&session, removed),
         Undoable::Comment(discarded) => s.restore_discarded_comment(discarded, tx),
-        Undoable::Sections(doc) => crate::tabs::sections::put_back(s, *doc),
-        Undoable::Snoozed { uid, shown } => crate::tabs::snooze::wake(s, &uid, crate::tabs::snooze::How::Undone { shown }, tx),
     }
 }

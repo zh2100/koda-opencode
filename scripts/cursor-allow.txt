@@ -28,7 +28,6 @@ crates/session-view/src/tools/execute.rs | Pointer | 3 | Execute's +N more, call
 crates/session-view/src/tools/lists.rs | Pointer | 1 | a long Read group: packages/session-ui/src/components/message-part.css:1900 [data-component=read-tool-group][role=button]
 crates/session-view/src/user_quotes.rs | Pointer | 1 | a quote that expands: packages/session-ui/src/components/message-part.css:2071 [data-expandable]
 features/composer-input/src/attachments/toast.rs | Pointer | 1 | an upload's cancel: packages/app/src/composer/attachments/attachments.css:85
-features/settings/src/mode_card.rs | Pointer | 1 | the layout and navigation cards: packages/app/src/settings/general/interface-mode.css:23
 features/settings/src/pages/about.rs | Pointer | 1 | the version that copies: packages/app/src/settings/settings.css:313 .settings-about-version
 features/settings/src/pages/providers/rows.rs | Pointer | 2 | Console group toggle and provider item: packages/app/src/settings/settings.css:1107,1154
 features/settings/src/pages/about/notices.rs | Pointer | 1 | a notice's License disclosure: packages/app/src/settings/settings.css:466 .settings-notice summary

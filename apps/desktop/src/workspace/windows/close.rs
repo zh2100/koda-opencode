@@ -1,21 +1,9 @@
-//! ⌘W and ⇧⌘W, as Safari and Chrome have them. ⌘W closes the tab in front; a window with no
-//! tab to close (an empty one showing Home) closes instead, unless it's the app's only window,
-//! where ⌘W does nothing. ⇧⌘W always closes the window. On macOS the last window hides rather
-//! than closing, so the app keeps running and its Dock icon brings the window back (Rune's
-//! reopen shows the window it hid last).
+//! Close Window and the Settings window shortcut. Inbox sessions have no tab to close.
 
 use rune::Tx;
 
 use super::OPEN;
 use crate::App;
-
-/// What ⌘W does.
-#[derive(Clone, Debug, PartialEq, Eq)]
-pub enum CloseKey {
-    Tab(String),
-    Window,
-    Nothing,
-}
 
 /// What Close Window does.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -25,23 +13,13 @@ pub enum CloseWindow {
     Hide,
 }
 
-/// ⌘W: the tab in front; else, in a window with no tabs while another window is open, the window.
-pub fn close_key(current_tab: Option<String>, has_tabs: bool, other_windows: bool) -> CloseKey {
-    match current_tab {
-        Some(id) => CloseKey::Tab(id),
-        None if !has_tabs && other_windows => CloseKey::Window,
-        None => CloseKey::Nothing,
-    }
-}
-
 /// ⇧⌘W: the window closes, except the last one on macOS, which hides.
 pub fn close_window(other_windows: bool, mac: bool) -> CloseWindow {
     if mac && !other_windows && !rune::quitting() { CloseWindow::Hide } else { CloseWindow::Close }
 }
 
 impl App {
-    /// Whether another window of the app is open (a torn-out tab's window still following the
-    /// pointer doesn't count).
+    /// Whether another saved app window is open.
     pub(crate) fn other_windows(&self) -> bool {
         let id = &rune::Tracked::untracked(&self.window).id;
         OPEN.with(|o| o.borrow().iter().any(|w| w.id != *id && w.life.saved()))
@@ -52,16 +30,6 @@ impl App {
         // Popped-out Settings window: ⌘W closes the window (`shell.tsx` `settings.window.close`, `opencode#67759`).
         if self.window.is_settings() {
             tx.close_window();
-            return;
-        }
-        // The Inbox layout lists sessions in place of tabs, so ⌘W / ⌥⌘W do nothing there (`titlebar.tsx:597-600`, `opencode#66496`).
-        if self.tab_layout() == crate::layout_state::TabLayout::Inbox {
-            return;
-        }
-        match close_key(self.current_tab(), !self.tabs.is_empty(), self.other_windows()) {
-            CloseKey::Tab(id) => self.close_tab(&id, tx),
-            CloseKey::Window => self.close_window(tx),
-            CloseKey::Nothing => {}
         }
     }
 

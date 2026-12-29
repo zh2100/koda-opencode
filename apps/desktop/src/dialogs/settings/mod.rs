@@ -98,18 +98,6 @@ impl SettingsHost for App {
         App::set_zoom_level(self, level);
     }
 
-    fn tab_layout(&self) -> TabLayout {
-        App::tab_layout(self)
-    }
-
-    fn set_tab_layout(&mut self, layout: TabLayout, tx: &mut Tx) {
-        App::set_tab_layout(self, layout, tx);
-    }
-
-    fn sync_tab_layout(&mut self, tx: &mut Tx) {
-        App::sync_tab_layout(self, tx);
-    }
-
     fn narrow(&self) -> bool {
         App::narrow(self)
     }
@@ -574,10 +562,6 @@ impl SettingsHost for App {
         self.composer.focused = false;
     }
 
-    fn try_navigate_back_from_settings(&mut self, tx: &mut Tx) -> bool {
-        self.project_navigation() && self.navigate(false, tx)
-    }
-
     fn restore_focus_after_settings_close(&mut self, tx: &mut Tx) {
         if self.has_composer() && crate::auto_focus_composer(tx) {
             self.composer.focused = true;
@@ -590,14 +574,6 @@ impl SettingsHost for App {
         if matches!(*self.route, crate::Route::Session { .. }) {
             tx.focus("settings", tx.focus_visible());
         }
-    }
-
-    fn open_navigation_layout_editor(&mut self, tx: &mut Tx) {
-        crate::shell::navigation::layout_editor::open(self, tx);
-    }
-
-    fn migrate_new_navigation(&mut self) {
-        crate::shell::navigation::migrate::run(self);
     }
 
     fn on_settings_changed(&mut self) {

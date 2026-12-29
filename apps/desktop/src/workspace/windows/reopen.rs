@@ -45,8 +45,7 @@ impl App {
     /// keeping.
     pub(super) fn keep_closed_window(&self, frame: Option<Frame>) -> bool {
         let id = self.window.id.clone();
-        // Snoozed tabs count: a window holding only those still has tabs to come back.
-        if id.is_empty() || (self.tabs.is_empty() && !crate::tabs::snooze::any(self)) {
+        if id.is_empty() || (self.tabs.is_empty() && !matches!(&*self.route, crate::Route::Session { .. })) {
             return false;
         }
         let rows: Map<String, Value> = crate::storage::window_rows(&id).into_iter().map(|(k, v)| (k, Value::String(v.to_string()))).collect();
@@ -131,9 +130,7 @@ fn keep_lost(s: &opencode_storage::Storage, ids: Vec<String>, now_ms: i64) {
             for id in ids.iter().rev().filter(|id| !listed.contains(*id)) {
                 let rows: Map<String, Value> = store.state().items(&opencode_storage::window_namespace(id)).unwrap_or_default().into_iter().map(|(k, v)| (k, Value::String(v.to_string()))).collect();
                 let tabs = rows.get("tabs").and_then(Value::as_str).and_then(|t| serde_json::from_str::<Vec<Value>>(t).ok()).map_or(0, |t| t.len());
-                // Snoozed tabs count: they come back when the window does.
-                let snoozed = rows.get(crate::tabs::snooze::KEY).and_then(Value::as_str).map_or(0, crate::tabs::snooze::count_row);
-                if tabs + snoozed > 0 {
+                if tabs > 0 || super::store::has_session_page(rows.get("lastActiveUrl").and_then(Value::as_str)) {
                     let prefix = opencode_storage::draft_document(id, "");
                     let (mut keys, mut bytes) = (Vec::new(), 0u64);
                     for doc_key in store.documents().keys(&prefix) {

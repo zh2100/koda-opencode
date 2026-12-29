@@ -197,9 +197,6 @@ impl App {
     /// so archiving or deleting it opens the row below it rather than falling back to tab order
     /// (`packages/app/src/shell/titlebar/inbox.tsx:212-248`, `opencode#66558`).
     pub(crate) fn record_inbox_shown(&mut self) {
-        if self.tab_layout() != crate::layout_state::TabLayout::Inbox {
-            return;
-        }
         let Some(current) = self.nav_current() else { return };
         let keys = self.nav_order();
         if !keys.contains(&current) {
@@ -229,9 +226,6 @@ impl App {
     /// Picks the inbox successor row after `gone` (sessions on `server`) left the list
     /// (`inbox.tsx:226-248`, `opencode#66558`).
     pub(crate) fn pick_inbox_successor(&self, server: &ServerKey, gone: &[String]) -> Option<String> {
-        if self.tab_layout() != crate::layout_state::TabLayout::Inbox {
-            return None;
-        }
         let (shown_key, shown_keys) = self.sidebar_inbox.shown.as_ref()?;
         let is_gone = |k: &str| {
             let (s, id) = self.inbox_target(k);
@@ -251,9 +245,6 @@ impl App {
     /// (`packages/app/src/shell/tabs/tabs.tsx:739-810`, `inbox.tsx:226-248`, `opencode#66558`).
     /// Returns `true` when this handler took over navigation for the removed session.
     pub(crate) fn on_server_inbox_removed(&mut self, server: &ServerKey, id: &str, deleted: &[String], archived: bool, tx: &mut rune::Tx) -> bool {
-        if self.tab_layout() != crate::layout_state::TabLayout::Inbox {
-            return false;
-        }
         let open_gone = matches!(
             &*self.route,
             crate::Route::Session { id: open, server: on } if on == server && (open == id || deleted.iter().any(|d| d == open) || self.root_of(open) == id)

@@ -345,7 +345,6 @@ fn open_inner(s: &mut App, tx: &mut Play<App>, apply_variant_defaults: bool) {
     }
     // Variant 5 also exercises the 0.20 s disclosure & shell springs after the timeline turns finish.
     if v == 5 {
-        s.settings.tab_layout = crate::settings::TabLayout::Vertical;
         *s.sidebar_open = true;
         tx.after(7.8, toggle_last_tool_group);
         tx.after(8.5, toggle_last_tool_group);

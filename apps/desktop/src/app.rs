@@ -88,9 +88,9 @@ pub struct App {
     pub nav: rune::Tracked<history::History>,
     pub transcripts: rune::Tracked<HashMap<String, Transcript>>,
     pub(crate) transcript_edits: events::TranscriptEdits,
-    /// Pinned session tabs, in sidebar order (see `tabs.rs` for where they come from).
+    /// Drafts and legacy session records used by storage and plugins.
     pub tabs: rune::Tracked<Vec<Tab>>,
-    /// The tab layout's switch and the collapsed sidebar's peek (`layout_state.rs`).
+    /// Window width and narrow drawer state.
     pub layout: rune::Tracked<layout_state::Shell>,
     /// The Inbox layout's request times, branches and height (`inbox_model.rs`).
     pub sidebar_inbox: rune::Tracked<inbox_model::SidebarInbox>,
@@ -274,15 +274,11 @@ impl App {
     pub(crate) fn go_home(&mut self, tx: &mut Tx) {
         let arrived = self.route != Route::Home;
         if arrived {
-            *self.gestures.home_return_tab = self.current_tab();
+            *self.gestures.home_return_tab = self.inbox_key();
         }
         self.close_settings();
         *self.opening = None;
         *self.route = Route::Home;
-        // Consolidated navigation has no search dialog, so Home's search field starts focused (#64668).
-        if arrived && self.settings.navigation_prototype() {
-            self.focus_home_search(tx);
-        }
         tx.settle();
     }
 
@@ -316,10 +312,6 @@ impl App {
         rune::marks::mark("state.load");
         let mut app = telemetry::startup("launch.load", || Self::load(window));
         appearance::apply_args(&mut app);
-        if let Some(layout) = arg("--tab-layout") {
-            app.settings.tab_layout = layout_state::TabLayout::parse(Some(&layout));
-            *app.layout = layout_state::Shell::at_rest(app.settings.effective_tab_layout());
-        }
         app.apply_appearance();
         if let Some(name) = arg("--preset") {
             knobs::apply_preset(&mut app, &name);
@@ -426,12 +418,7 @@ impl App {
         }
         *self.settings = settings::load();
         crate::background_notice::sync_keep_running(self.settings.keep_service_running);
-        *self.layout = layout_state::Shell::at_rest(self.settings.effective_tab_layout());
         tabs::pins::restore(self);
-        tabs::snooze::restore(self);
-        crate::shell::navigation::groups::restore(self);
-        tabs::navigation_switch::restore(self);
-        view::sidebar::recent_view::restore(self);
         self.load_open_in();
         // Not `persists()`: the source goes live below, so that reads false here in every launch.
         if attended() {
@@ -444,10 +431,6 @@ impl App {
         crate::pickers::saved::restore(self);
         if !is_settings {
             telemetry::startup("launch.restore_ui", || self.restore_ui(&doc, &server.base));
-            launch::saved::page_tab::note(self);
-            tabs::groups::restore(self);
-            tabs::auto_groups::restore(self);
-            tabs::sections::restore(self);
         }
         *self.fixture_run.base_ms = wall_ms();
         *self.now_ms = *self.fixture_run.base_ms;
@@ -663,9 +646,6 @@ impl App {
     /// else the last used or the first the server lists, and with neither it does nothing.
     pub fn new_session(&mut self, tx: &mut Tx) {
         let home = self.settings_open() || self.route == Route::Home;
-        if self.project_navigation() && home {
-            return view::home::browse::start(self, tx);
-        }
         let here = if home {
             self.home_selected().or_else(|| self.last_used_project()).or_else(|| self.projects.first()).map(|p| p.directory.clone())
         } else {

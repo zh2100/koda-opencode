@@ -24,7 +24,7 @@ use rune_theme_opencode::icons as ic;
 use crate::Settings;
 use crate::jobs::SettingsJob;
 use crate::pages;
-use crate::types::{ReduceMotion, TabLayout, TextRenderer};
+use crate::types::{ReduceMotion, TextRenderer};
 
 /// Process-wide configuration registered once at startup by the host binary.
 #[derive(Clone, Copy)]
@@ -188,19 +188,6 @@ pub trait SettingsHost:
     }
     fn set_zoom_level(&mut self, level: f32) {
         let _ = level;
-    }
-    fn tab_layout(&self) -> TabLayout {
-        self.settings().tab_layout
-    }
-    fn set_tab_layout(&mut self, layout: TabLayout, tx: &mut Tx) {
-        let _ = tx;
-        let before = self.settings().to_json();
-        self.settings_mut().tab_layout = layout;
-        crate::persist_settings_diff(self.persists(), &before, self.settings());
-    }
-    /// Reconciles the shell layout and navigation snapshot after Organize or Navigation changes.
-    fn sync_tab_layout(&mut self, tx: &mut Tx) {
-        let _ = tx;
     }
     fn narrow(&self) -> bool {
         false
@@ -549,11 +536,6 @@ pub trait SettingsHost:
 
     /// Prepares the host before Settings opens (closes pickers/switcher, blurs composer).
     fn before_settings_open(&mut self) {}
-    /// Handles project-navigation back-stack before closing Settings; returns true if handled.
-    fn try_navigate_back_from_settings(&mut self, tx: &mut Tx) -> bool {
-        let _ = tx;
-        false
-    }
     /// Restores focus (e.g. composer or blur) after leaving Settings via Back/Escape.
     fn restore_focus_after_settings_close(&mut self, tx: &mut Tx) {
         tx.blur();
@@ -564,11 +546,6 @@ pub trait SettingsHost:
     }
     /// Invoked after persisted settings change so sibling windows can sync live (`opencode#67759`).
     fn on_settings_changed(&mut self) {}
-    /// Opens the New navigation Row layout editor dialog (`settings-page.tsx:41-47`, `opencode#67795`).
-    fn open_navigation_layout_editor(&mut self, _tx: &mut Tx) {}
-    /// Migrates legacy tab groups, pin folders, and Recent pins into `navigation.groups` /
-    /// `navigation.pins` on New navigation's first enable (`experimental.tsx:29-65`, `opencode#67795`).
-    fn migrate_new_navigation(&mut self) {}
     /// Whether this window is a dedicated popped-out Settings window (`platform.settingsWindow`).
     fn is_settings_window(&self) -> bool {
         false

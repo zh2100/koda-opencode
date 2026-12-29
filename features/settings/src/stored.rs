@@ -16,15 +16,15 @@ pub(crate) const GLOBAL: &str = "opencode.global.dat";
 const V3: &str = "settings.v3";
 const RUNE: &str = "rune.settings";
 const LANGUAGE: &str = "language";
+// Keep packages/app/src/settings/model.tsx's appearance.tabLayout for older clients.
+pub(crate) const INBOX_LAYOUT: &str = "inbox";
 
 /// The flat keys kept in `settings.v3`, and where: (flat key, v3 section, v3 key).
-const SHARED: [(&str, &str, &str); 28] = [
+const SHARED: [(&str, &str, &str); 24] = [
     ("showAgentPicker", "general", "showCustomAgents"),
-    ("tabGroups", "general", "tabGroups"),
     ("foldUserMessages", "general", "foldUserMessages"),
     ("questionComposer", "general", "questionComposer"),
     ("sharedSidePanel", "general", "sharedSidePanel"),
-    ("sidebarOrganize", "general", "sidebarOrganize"),
     (
         "mobileTitlebarPosition",
         "general",
@@ -39,8 +39,6 @@ const SHARED: [(&str, &str, &str); 28] = [
     ("showTurnDiffs", "general", "showTurnDiffs"),
     ("wrapCodeBlocks", "general", "wrapCodeBlocks"),
     ("tabLayout", "appearance", "tabLayout"),
-    ("navigation", "appearance", "navigation"),
-    ("tabGrouping", "appearance", "tabGrouping"),
     ("reduceMotion", "appearance", "reduceMotion"),
     ("uiFont", "appearance", "sans"),
     ("codeFont", "appearance", "mono"),
@@ -73,6 +71,11 @@ pub fn load() -> Settings {
     let settings = Settings::from_json(&flat);
     if before_split {
         save(&settings);
+    } else if flat.get("tabLayout").is_some_and(|layout| layout != INBOX_LAYOUT) {
+        // Migrate just this key; leave unrelated and unknown settings untouched.
+        storage::update_json(GLOBAL, V3, |v3| {
+            object(v3, "appearance").insert("tabLayout".into(), json!(INBOX_LAYOUT));
+        });
     }
     settings
 }

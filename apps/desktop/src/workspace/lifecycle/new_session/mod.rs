@@ -307,8 +307,8 @@ impl App {
         };
         info.project = self.project_for_session(&info).map(|p| p.id.clone()).unwrap_or_default();
         self.sessions.insert(0, info);
-        // The draft's tab becomes the session's, where it stands.
-        self.promote_draft(id, directory)
+        // The session now has its own Inbox row.
+        self.promote_draft()
     }
 
     /// A start that can't journal (a fixture or a read-only window): the session shows, and a

@@ -1,7 +1,4 @@
-//! The shell's layouts and their motion state: Desktop's Interface layout setting
-//! (`appearance.tabLayout`), a switch between layouts while its flights run, and the collapsed
-//! sidebar's hover peek (`sidebar-peek-machine.ts`). One tab store (`App::tabs`, `App::route`)
-//! backs every layout; these say only how it shows. Both machines run on `App::clock`.
+//! Narrow-window state and the collapsed Inbox sidebar’s hover peek (`sidebar-peek-machine.ts`).
 
 use std::cell::{Cell, RefCell};
 use std::time::Duration;
@@ -12,7 +9,7 @@ use rune::Tx;
 use crate::App;
 
 /// Tracked sidebar hover-peek state, stored in its own slot so peek transitions never invalidate
-/// regions that only read `App::layout` (`TabLayout` / `Narrow`), such as `timeline-fade`,
+/// regions that only read `App::layout` (`Narrow`), such as `timeline-fade`,
 /// `session-header`, `composer-dock`, and `sidebar-contents`.
 pub static PEEK: Slot<SidebarPeekState> = Slot::new();
 
@@ -27,60 +24,6 @@ pub(crate) struct PeekInput {
 
 pub(crate) static PEEK_INPUT: Slot<PeekInput> = Slot::new();
 
-pub use opencode_feature_settings::TabLayout;
-
-/// How long a layout switch's flights run: the longest of them, `GLIDE`.
-pub const SWITCH_SECS: f64 = 0.32;
-
-/// A layout at rest, or a switch whose flights are still running. A switch begun mid-flight
-/// retargets from the layout it was heading for.
-#[derive(Clone, Copy, Debug, PartialEq)]
-pub enum LayoutMotionState {
-    AtRest(TabLayout),
-    Switching { from: TabLayout, to: TabLayout, started_at: f64 },
-}
-
-impl Default for LayoutMotionState {
-    fn default() -> Self {
-        Self::AtRest(TabLayout::default())
-    }
-}
-
-impl LayoutMotionState {
-    /// The layout shown, or being switched to.
-    pub fn target(self) -> TabLayout {
-        match self {
-            Self::AtRest(l) | Self::Switching { to: l, .. } => l,
-        }
-    }
-
-    fn switch(&mut self, to: TabLayout, now: f64) -> bool {
-        let from = self.target();
-        if from == to {
-            return false;
-        }
-        *self = Self::Switching { from, to, started_at: now };
-        true
-    }
-
-    fn due(self) -> Option<f64> {
-        match self {
-            Self::Switching { started_at, .. } => Some(started_at + SWITCH_SECS),
-            Self::AtRest(_) => None,
-        }
-    }
-
-    fn tick(&mut self, now: f64) -> bool {
-        match self.due() {
-            Some(at) if now + 1e-9 >= at => {
-                *self = Self::AtRest(self.target());
-                true
-            }
-            _ => false,
-        }
-    }
-}
-
 /// How long the pointer may stray past the sidebar and toggle before the peek closes.
 pub const PEEK_GRACE: f64 = 0.1;
 /// The slide out's fallback, when its spring never reports landing.
@@ -88,7 +31,7 @@ pub const PEEK_LEAVE_TIMEOUT: f64 = 0.8;
 /// A dock from a peek's fallback, when the docked sidebar's flight never reports landing.
 pub const PEEK_HANDOFF_TIMEOUT: f64 = 1.0;
 
-/// The collapsed side-tabs or inbox sidebar's hover peek (`sidebar-peek-machine.ts`). Only
+/// The collapsed Inbox sidebar's hover peek (`sidebar-peek-machine.ts`). Only
 /// resting at the window's start edge brings it: the toggle docks the sidebar and never peeks
 /// it. Each timed phase holds its deadline on `App::clock`, so a late timer from an earlier
 /// phase finds nothing to do.
@@ -130,7 +73,7 @@ pub enum PeekEvent {
     DockSettled,
     /// The slide out landed.
     LeaveSettled,
-    /// The sidebar is gone, as when tabs move to the titlebar.
+    /// The sidebar is gone, as when the window becomes narrow.
     Disabled,
 }
 
@@ -239,28 +182,14 @@ impl SidebarPeekState {
     }
 }
 
-/// The shell's tab-layout motion and narrow-window state, kept on `App::layout`.
-/// Sidebar hover-peek state lives in its own kernel slot (`PEEK`) so toggling or hovering
-/// the sidebar never invalidates regions that only read `tab_layout` or `narrow`.
+/// The sidebar peek lives in its own slot to avoid invalidating narrow-window regions.
 #[derive(Clone, Debug, Default, PartialEq)]
 pub struct Shell {
-    pub motion: LayoutMotionState,
     /// The narrow window's layout, views and drawers (`narrow`).
     pub narrow: crate::narrow::Narrow,
 }
 
-impl Shell {
-    pub fn at_rest(layout: TabLayout) -> Shell {
-        Shell { motion: LayoutMotionState::AtRest(layout), ..Shell::default() }
-    }
-}
-
 impl App {
-    /// The layout the shell shows, or is switching to.
-    pub fn tab_layout(&self) -> TabLayout {
-        self.layout.motion.target()
-    }
-
     /// The collapsed sidebar's hover-peek state (reads the dedicated `PEEK` slot).
     pub fn peek_state(&self) -> SidebarPeekState {
         *self.kernel.slots.get(&PEEK)
@@ -289,55 +218,6 @@ impl App {
         }
     }
 
-    /// Settings' Interface layout: saves the choice and starts the switch. It ends a tab drag,
-    /// a rename and the peek first, so nothing is mid-gesture while the tabs fly.
-    pub fn set_tab_layout(&mut self, layout: TabLayout, tx: &mut Tx) {
-        if self.settings.tab_layout != layout {
-            self.change_settings(|s| s.tab_layout = layout);
-        }
-        self.sync_tab_layout(tx);
-    }
-
-    /// Reconciles the shell layout and Consolidated Tabs/List snapshot with current settings.
-    pub fn sync_tab_layout(&mut self, tx: &mut Tx) {
-        crate::tabs::navigation_switch::sync(self, tx);
-        let prev = self.layout.motion.target();
-        let layout = self.settings.effective_tab_layout();
-        if !self.layout.motion.switch(layout, *self.clock) {
-            return;
-        }
-        if prev == TabLayout::Inbox && layout != TabLayout::Inbox {
-            self.ensure_routed_session_tab();
-        }
-        self.gestures.tab_drag.cancel();
-        self.finish_rename(true);
-        self.peek_event(PeekEvent::Disabled, *self.clock);
-        // The Inbox shows its cards in the switch's own frame when it can, so the active
-        // session's tab has a card to fly into.
-        if layout == TabLayout::Inbox {
-            crate::inbox_model::settle_now(self, tx);
-        }
-        tx.animated();
-        // The tabs and Home, Search and New session fly between the titlebar and the sidebar,
-        // which clip them at either end; they fly above both.
-        tx.unclipped_flights();
-        tx.wake_after(Duration::from_secs_f64(SWITCH_SECS));
-    }
-
-    /// Whether a layout switch's flights are still running.
-    pub fn switching_layout(&self) -> bool {
-        matches!(self.layout.motion, LayoutMotionState::Switching { .. })
-    }
-
-    /// The spring a layout switch flies the active session's tab or card on: Side tabs and
-    /// the Inbox swap in place on `SETTLE` (`layouts-design.md` 4: B ↔ C), any switch with Top
-    /// tabs glides on `GLIDE`. None at rest.
-    pub fn switch_spring(&self) -> Option<rune::Spring> {
-        let LayoutMotionState::Switching { from, to, .. } = self.layout.motion else { return None };
-        let in_sidebar = from.has_sidebar() && to.has_sidebar();
-        Some(if in_sidebar { rune::tok::motion::SETTLE } else { rune::tok::motion::GLIDE })
-    }
-
     /// Hands the peek `event`, applied on the next poll at its clock: handlers don't see the
     /// clock, and a dwell must count from now.
     pub fn queue_peek(&mut self, event: PeekEvent, tx: &mut Tx) {
@@ -353,10 +233,6 @@ impl App {
 pub fn poll(s: &mut App, now: f64, tx: &mut Tx) -> bool {
     let dwell = f64::from(s.diag.knobs.get(&crate::view::PEEK_DELAY));
     let due = |at: Option<f64>| at.is_some_and(|at| now + 1e-9 >= at);
-    // Borrow `s.layout` mutably only when the tab-layout switch itself is due, and `PEEK`
-    // only when the hover-peek state actually transitions, so regions stay reused.
-    let motion_changed = due(s.layout.motion.due()) && s.layout.motion.tick(now);
-
     let input = s.kernel.slots.untracked(&PEEK_INPUT);
     input.dwell.set(dwell);
     let queued = std::mem::take(&mut *input.queued.borrow_mut());
@@ -377,8 +253,8 @@ pub fn poll(s: &mut App, now: f64, tx: &mut Tx) -> bool {
         *s.kernel.slots.get_mut(&PEEK) = next_peek;
     }
 
-    if let Some(at) = [s.layout.motion.due(), next_peek.due()].into_iter().flatten().reduce(f64::min) {
+    if let Some(at) = next_peek.due() {
         tx.wake_after(Duration::from_secs_f64((at - now).max(0.0)));
     }
-    motion_changed || peek_changed
+    peek_changed
 }

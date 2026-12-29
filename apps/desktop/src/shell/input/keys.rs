@@ -10,7 +10,6 @@ pub(crate) fn on_key(s: &mut App, ev: &KeyEvent, tx: &mut Tx) -> bool {
     if crate::key_sequence::window_key(s, ev, tx) {
         return true;
     }
-    crate::tab_hints::key_down(s, ev, tx);
     // A key before the after-frame turn still finds the dormant built-ins' shortcuts.
     crate::plugin_host::doze_owed(s);
     crate::status_toast::hotkey(s, ev, tx);
@@ -59,7 +58,6 @@ pub(crate) fn timeline_key(s: &mut App, ev: &KeyEvent, tx: &mut Tx) -> bool {
     if crate::key_sequence::window_key(s, ev, tx) {
         return true;
     }
-    crate::tab_hints::key_down(s, ev, tx);
     crate::plugin_host::doze_owed(s);
     overlays_and_shortcuts(s, ev, tx, false) || global(s, ev, tx)
 }

@@ -77,7 +77,6 @@ impl PanelsHost for App {
             c.row_pad.to_bits(),
             c.caption_w.to_bits(),
             c.hairline.to_bits(),
-            std::mem::discriminant(&c.layout),
             c.narrow,
             c.bottom,
         )
@@ -355,25 +354,14 @@ impl App {
         }
     }
 
-    /// The session whose side panel strip the routed session shows: its root's when a tab holds
-    /// that root, so a subagent's page shows its parent's tabs and a tab picked there is the
-    /// parent's too (official `session-layout.ts` `panelKey`, opencode#65957).
+    /// Subagents share the root's side panel (`session-layout.ts` `panelKey`, opencode#65957).
     pub fn panel_session_id(&self) -> Option<&str> {
         self.active_session_id().map(|id| self.panel_root(id))
     }
 
-    /// [`Self::panel_session_id`] for session `sid` of the server the window works against
-    /// (official `host-apis.tsx` `panelSessionID`: the root of the tab that holds it). A session
-    /// whose parents aren't loaded, or whose root has no tab, keeps its own.
+    /// The Inbox root owns the panel even if no legacy session tab exists.
     pub fn panel_root<'a>(&'a self, sid: &'a str) -> &'a str {
-        let server = crate::servers::runtime::active(self);
-        let tab = |id: &str| self.tabs.iter().any(|t| t.id == id && !t.is_draft() && t.server == *server);
-        // A tab's own session, the usual page, with no look at its family.
-        if tab(sid) {
-            return sid;
-        }
-        let root = crate::launch::saved::page_tab::root_of(self, sid);
-        if root != sid && tab(root) { root } else { sid }
+        crate::launch::saved::page_tab::root_of(self, sid)
     }
 
     /// Whether session `sid`'s side panel is the one on the page (`AppEnv::panel_shows`).

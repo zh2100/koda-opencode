@@ -121,18 +121,6 @@ pub trait ProjectsHost: opencode_kernel::AppEnv + opencode_kernel::AppOverlays {
     fn tabs(&self) -> Vec<TabSummary> {
         Vec::new()
     }
-    /// Currently selected window tab, if any.
-    fn current_tab(&self) -> Option<TabSummary> {
-        None
-    }
-    /// Tab UID to restore when arriving on Home with project navigation enabled.
-    fn restore_project_tab_uid(&self) -> Option<String> {
-        None
-    }
-    /// Selects open window tab `uid`.
-    fn select_tab(&mut self, uid: &str, tx: &mut Tx) {
-        let _ = (uid, tx);
-    }
 
     // --- Directories & routes ---
 
@@ -166,10 +154,6 @@ pub trait ProjectsHost: opencode_kernel::AppEnv + opencode_kernel::AppOverlays {
     }
     /// Closes Settings if open.
     fn close_settings(&mut self) {}
-    /// Whether project-centric vertical sidebar navigation is active (`project_navigation`).
-    fn project_navigation(&self) -> bool {
-        false
-    }
 
     // --- Multi-server runtime & health ---
 

@@ -8,21 +8,11 @@
 //! process) so the two show the same tabs; without Desktop it starts with none.
 
 pub mod actions;
-pub mod auto_groups;
 pub mod badges;
-pub mod groups;
-pub mod hints;
-pub mod navigation_switch;
 pub mod pins;
-pub mod recently_closed;
-pub mod sections;
-pub mod snooze;
-pub mod strip_motion;
 
 use opencode_servers::tabs as doc;
 use opencode_kit::servers::{ServerKey, TabKey};
-
-use crate::Route;
 
 /// What a tab holds: a session, or Desktop's "New session" draft (`TabStorage.Draft`), which
 /// becomes a session tab in its place when its first prompt goes.
@@ -69,14 +59,6 @@ impl Tab {
     /// Whether it is this session's tab on `server`, or this draft's.
     pub fn is(&self, server: &ServerKey, id: &str) -> bool {
         self.id == id && (self.is_draft() || self.server == *server)
-    }
-
-    /// The page this tab shows.
-    pub fn route(&self) -> Route {
-        match self.kind {
-            TabKind::Session => Route::session(self.server.clone(), self.id.clone()),
-            TabKind::Draft => Route::Draft(self.id.clone()),
-        }
     }
 
     /// What the strips, menus and keys call it: unique among a window's tabs, as Desktop's
@@ -340,11 +322,6 @@ impl Closed {
             return Some(self.0.remove(i));
         }
         None
-    }
-
-    /// Newest first, without tabs open again (`listClosedTabs`).
-    pub fn list<'a>(&'a self, open: &'a [Tab]) -> impl Iterator<Item = &'a ClosedTab> + 'a {
-        self.0.iter().rev().filter(|e| !e.tab.is_draft()).filter(|e| !open.iter().any(|t| t.kind == TabKind::Session && t.is(&e.tab.server, &e.tab.id)))
     }
 
     /// Sessions of the server the window works against now that are gone for good leave the

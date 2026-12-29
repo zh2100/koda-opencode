@@ -1,9 +1,6 @@
-//! The storybook's Sidebar › Archive out: the side tabs as an archive takes a tab away and Undo
-//! puts it back. The row fades, then its space closes and the tabs below glide up; Undo opens
-//! the space as the row fades in. R replays, A archives the open session, Z presses ⌘Z.
+//! Sidebar › Archive out: archive an Inbox session and undo it.
 
 use rune::{El, Key, KeyEvent, Mods, Play, Tx, col, row};
-use rune_kit::shell::TabOrientation;
 
 use crate::App;
 use crate::palette::Pal;
@@ -53,14 +50,8 @@ fn start(s: &mut App, tx: &mut Play<App>) {
     tx.after(if *s.fixture_run.variant == 0 { 2.2 } else { 3.8 }, |s, tx| undo(s, tx));
 }
 
-/// The side tabs alone, at the sidebar's width.
+/// The Inbox at the sidebar's width.
 fn view(s: &App, p: &Pal) -> El {
-    let tabs = col()
-        .key("story-archive-out-tabs")
-        .w_full()
-        .grow(1.0)
-        .min_h(0.0)
-        .child(crate::shell::view::tab_strip::tab_strip(s, p, "tabs", TabOrientation::Vertical, None, None));
     let sidebar = col()
         .key("story-archive-out-sidebar")
         .w(260.0)
@@ -69,7 +60,7 @@ fn view(s: &App, p: &Pal) -> El {
         .gap(4.0)
         .fill(p.bg_deep)
         .radius(10.0)
-        .child(tabs);
+        .child(crate::view::inbox::inbox(s, p, (8.0, 8.0)));
     row().key("story-archive-out").w_full().h(420.0).padding(16.0).child(sidebar)
 }
 

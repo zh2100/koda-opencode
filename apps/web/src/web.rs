@@ -141,7 +141,7 @@ fn page_args() -> Vec<String> {
         let pair = js_sys::Array::from(&entry);
         let (Some(key), value) = (pair.get(0).as_string(), pair.get(1).as_string().unwrap_or_default()) else { continue };
         match key.as_str() {
-            "server" | "session" | "directory" | "language" | "tab-layout" | "preset" | "ui-font" | "code-font" | "font-smoothing" => {
+            "server" | "session" | "directory" | "language" | "preset" | "ui-font" | "code-font" | "font-smoothing" => {
                 if !value.is_empty() {
                     out.push(format!("--{key}"));
                     out.push(value);

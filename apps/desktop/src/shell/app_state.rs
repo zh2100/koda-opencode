@@ -57,23 +57,17 @@ pub struct WorkspacePanes {
     pub tool_open: rune::Tracked<Option<tool_open::Opened>>,
 }
 
-/// Shell gestures: tab drag/preview/reopen, pinch zoom, sidebar resize, and Home return tab.
+/// Shell gestures: reopening, pinch zoom, sidebar resize, and Home return navigation.
 #[derive(Default)]
 pub struct ShellGestures {
-    /// The tab strip's gestures: a press, a drag to a new place, the width a close holds.
-    pub tab_drag: rune::Tracked<rune_kit::shell::TabDragState>,
-    /// The card a resting pointer shows over a tab (`view::tab_preview`).
-    pub tab_preview: rune::Tracked<view::tab_preview::Preview>,
-    /// Closed session tabs, newest last, with the index they had (⌘⇧T reopens; `ui.json` keeps them).
+    /// Closed drafts and legacy session records, newest last, retained for Undo and restoration.
     pub closed: rune::Tracked<tabs::Closed>,
-    /// When a titlebar tab last closed (ms), for ⇧⌘T (`reopensSideTab`).
-    pub tab_closed_ms: rune::Tracked<Option<i64>>,
     /// A pinch's zoom gesture (`pinch.rs`).
     pub zoom_pinch: rune::Tracked<pinch::Pinch>,
     /// The width when a resize drag started.
     pub sidebar_drag: rune::Tracked<view::sidebar::Resize>,
-    /// The open tab this window left for Home, independent of tab order or layout.
-    pub(crate) home_return_tab: rune::Tracked<Option<String>>,
+    /// The Inbox session or draft this window left for Home.
+    pub(crate) home_return_tab: rune::Tracked<Option<opencode_kit::servers::TabKey>>,
 }
 
 /// Timeline presentation, animations, disclosures, hover state, and working indicator.

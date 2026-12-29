@@ -21,8 +21,20 @@ pub fn sheet<S: 'static>(p: &Pal, key: &str, leaving: bool, travel: f32, win_h: 
     draggable_sheet(p, key, leaving, travel, win_h, content, dismiss, None, handle(p))
 }
 
+const HANDLE_HEIGHT: f32 = 28.0;
+const BOTTOM_PADDING: f32 = 12.0;
+
+fn max_height(win_h: f32) -> f32 {
+    (win_h * 0.75).min(win_h - 16.0).max(0.0)
+}
+
+/// Space for a scrollable drawer below the handle, excluding the safe area.
+pub fn content_height(win_h: f32) -> f32 {
+    (max_height(win_h) - HANDLE_HEIGHT - BOTTOM_PADDING).max(0.0)
+}
+
 pub fn handle(p: &Pal) -> El {
-    el().key("handle").w_full().h(28.0).min_h(28.0).center().child(el().size(32.0, 4.0).radius(2.0).fill(p.q.border_strong))
+    el().key("handle").w_full().h(HANDLE_HEIGHT).min_h(HANDLE_HEIGHT).center().child(el().size(32.0, 4.0).radius(2.0).fill(p.q.border_strong))
 }
 
 /// A hand moving the handle owns the offset until release; the opening/closing transaction
@@ -45,10 +57,10 @@ pub fn draggable_sheet<S: 'static>(p: &Pal, key: &str, leaving: bool, travel: f3
         .key(key.to_owned())
         .role("dialog")
         .pin(Some(-left), None, Some(-right), Some(-bottom))
-        .max_h((win_h * 0.75).min(win_h - 16.0) + bottom)
+        .max_h(max_height(win_h) + bottom)
         .pl(12.0 + left)
         .pr(12.0 + right)
-        .pb(12.0 + bottom)
+        .pb(BOTTOM_PADDING + bottom)
         .corners([16.0, 16.0, 0.0, 0.0])
         .fill(p.bg_deep)
         .elevate(p.overlay)

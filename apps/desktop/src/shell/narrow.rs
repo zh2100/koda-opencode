@@ -4,16 +4,10 @@ pub use opencode_feature_narrow::*;
 
 use opencode_kernel::{Feature, KernelBuilder};
 use opencode_plugin_spec::PanelMobileKind;
-use rune::{El, PointerPress, Tx};
+use rune::{El, Tx};
 use session_view::palette::Pal;
 
 use crate::{App, Route};
-
-fn make_narrow_tab(s: &App, t: &crate::tabs::Tab) -> NarrowTab {
-    let title = crate::view::tab_strip::face(s, t).title;
-    let mark = if t.is_draft() { s.tab_status(&t.id) } else { s.tab_status_of(t) };
-    NarrowTab { uid: t.uid(), title, is_draft: t.is_draft(), status: mark }
-}
 
 impl NarrowHost for App {
     fn narrow_state(&self) -> &Narrow {
@@ -26,10 +20,6 @@ impl NarrowHost for App {
 
     fn stage_active(&self) -> bool {
         self.fixture_run.stage.is_some()
-    }
-
-    fn layout_has_sidebar(&self) -> bool {
-        self.tab_layout().has_sidebar()
     }
 
     fn settings_open(&self) -> bool {
@@ -45,26 +35,35 @@ impl NarrowHost for App {
         NarrowChrome { hairline: c.hairline, bottom: c.bottom }
     }
 
-    fn current_tab_uid(&self) -> Option<String> {
-        self.current_tab()
+    fn current_entry(&self) -> Option<NarrowTab> {
+        match &*self.route {
+            Route::Draft(id) => {
+                let draft = self.tab(id)?;
+                Some(NarrowTab { uid: draft.uid(), title: crate::tabs::draft_title(self.draft_text(id).as_deref()), is_draft: true, status: None })
+            }
+            Route::Session { id, server } => {
+                let root = self.root_of(id);
+                let title = self.session(root).or_else(|| self.inbox_archived().iter().find(|info| info.id == root))
+                    .map(|info| info.title.as_str()).unwrap_or_default();
+                Some(NarrowTab { uid: crate::tabs::session_uid(server, root), title: crate::tabs::tab_title(title), is_draft: false, status: self.tab_status(root) })
+            }
+            Route::Home | Route::Automations => None,
+        }
     }
 
-    fn tab_count(&self) -> usize {
-        self.tabs.iter().filter(|t| self.tab_in_strip(t)).count()
+    fn inbox_count(&self) -> usize {
+        self.nav_order().len()
     }
 
-    fn narrow_tab(&self, uid: &str) -> Option<NarrowTab> {
-        self.tab(uid).map(|t| make_narrow_tab(self, t))
+    fn inbox_list(&self, p: &Pal) -> El {
+        crate::view::inbox::inbox(self, p, (12.0, 12.0))
     }
 
-    fn narrow_tabs(&self) -> Vec<NarrowTab> {
-        self.tabs.iter().filter(|t| self.tab_in_strip(t)).map(|t| make_narrow_tab(self, t)).collect()
-    }
-
-    fn tab_avatar(&self, p: &Pal, uid: &str) -> El {
-        let Some(t) = self.tab(uid) else { return rune::el() };
-        let face = crate::view::tab_strip::face(self, t);
-        crate::icons::badge(self, p, face.project, &crate::view::project_or_dir(face.project, face.dir))
+    fn tab_avatar(&self, p: &Pal, _: &str) -> El {
+        let Route::Session { id, .. } = &*self.route else { return rune::el() };
+        let Some(info) = self.session(self.root_of(id)) else { return rune::el() };
+        let project = self.project_for_session(info);
+        crate::icons::badge(self, p, project, &crate::view::project_or_dir(project, &info.directory))
     }
 
     fn narrow_views(&self) -> Vec<NarrowView> {
@@ -175,21 +174,6 @@ impl NarrowHost for App {
     fn toggle_home(&mut self, tx: &mut Tx) {
         App::toggle_home(self, tx);
     }
-
-    fn select_tab(&mut self, uid: &str, tx: &mut Tx) {
-        App::select_tab(self, uid, tx);
-    }
-
-    fn close_tab(&mut self, uid: &str, tx: &mut Tx) {
-        App::close_tab(self, uid, tx);
-    }
-
-    fn open_tab_menu(&mut self, uid: &str, press: PointerPress, tx: &mut Tx) {
-        let Some(target) = self.tab(uid).map(|t| crate::view::tab_strip::target(self, t)) else {
-            return;
-        };
-        crate::session_menu::open(self, target, press, tx);
-    }
 }
 
 impl App {
@@ -248,7 +232,7 @@ impl Feature<App> for NarrowFeature {
                 .with_key_in(crate::overlays::key_band::POPUP, |s, ev, tx| key(s, ev, tx))
                 .after_key("overlay.popup"),
         );
-        // Precaution: layout and narrow machines coordinate sidebar/tab layout transitions.
+        // Update the drawer after the sidebar responds to the window width.
         builder
             .schedule(crate::tick::stage::REACT_SHELL, "narrow.poll", |s, now, tx| poll(s, now, tx))
             .after("layout_state.poll");

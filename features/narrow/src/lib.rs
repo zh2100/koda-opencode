@@ -1,7 +1,6 @@
 //! Desktop's narrow window (below 768 CSS px): the session's conversation goes edge to edge
 //! under a Session / Changes / More switcher, the side panel and the bottom pane fold into it,
-//! the side-tabs and inbox sidebar hide, and the titlebar's tabs become one trigger that opens
-//! a drawer of them (`shell.tsx`, `titlebar.tsx`, `session/screen.tsx`, `runtime/plugin/mobile.tsx`).
+//! and the titlebar opens the Inbox in a drawer (`shell.tsx`, `titlebar.tsx`, `session/screen.tsx`).
 //!
 //! The machines live in [`machine`]; every handler operates on non-generic `&dyn NarrowHost` /
 //! `&mut dyn NarrowHost`, keeping thin `H: NarrowHost + 'static` wrappers strictly on `rune::El`
@@ -86,9 +85,9 @@ pub fn narrow(host: &dyn NarrowHost) -> bool {
     host.narrow_state().is_narrow() && !host.stage_active()
 }
 
-/// The side-tabs or inbox sidebar shows: its layout has one, and the window is wide.
+/// Wide windows have a dockable Inbox sidebar.
 pub fn shows_sidebar(host: &dyn NarrowHost) -> bool {
-    host.layout_has_sidebar() && !narrow(host)
+    !narrow(host)
 }
 
 /// The view the routed session shows in a narrow window: `"session"` or a panel's plugin.

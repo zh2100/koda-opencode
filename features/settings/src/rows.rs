@@ -2,7 +2,7 @@
 
 use opencode_ui::palette::{Pal, kit};
 use opencode_ui::popup::PopupHost;
-use rune::{Color, Direction, El, Shadow, TextStyle, Tx, col, row, rule, text};
+use rune::{Color, El, Shadow, TextStyle, Tx, col, row, rule, text};
 use rune_kit::Switch;
 
 use crate::host::SettingsHost;
@@ -245,11 +245,4 @@ pub(crate) fn input_lift(p: &Pal) -> [Shadow; 4] {
         },
         Shadow::default(),
     ]
-}
-
-pub(crate) fn ui_direction() -> Direction {
-    match opencode_i18n::direction() {
-        opencode_i18n::Direction::Ltr => Direction::Ltr,
-        opencode_i18n::Direction::Rtl => Direction::Rtl,
-    }
 }

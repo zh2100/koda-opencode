@@ -16,7 +16,7 @@ use crate::host::SettingsHost;
 use crate::types::{DockPlacement, TerminalMarkShell};
 use crate::{
     Choice as _, FollowUp, QuestionSubmitKey, StartIn, TitlebarPosition, Worktree, change_settings,
-    list, set_show_agent, set_terminal_placement, setting, setting_at, switch,
+    list, set_show_agent, set_terminal_placement, setting, switch,
 };
 
 fn toggle_shared_side_panel(s: &mut dyn SettingsHost) {
@@ -167,69 +167,13 @@ fn toggle_terminal_mark(s: &mut dyn SettingsHost, id: &'static str) {
     });
 }
 
-fn navigation_rows<H: SettingsHost + PopupHost + 'static>(
-    s: &H,
-    p: &Pal,
-) -> Vec<(&'static str, El)> {
-    let st = s.settings();
-    if st.new_navigation_enabled() {
-        return super::sidebar_nav::rows(s, p);
-    }
-    if !st.navigation_prototype() {
-        return Vec::new();
-    }
-    let control = crate::navigation_mode::control(s, p);
-    let mut rows = vec![(
-        "settings-navigation",
-        setting_at(
-            p,
-            "settings-navigation",
-            t!("settings.general.row.navigation.title"),
-            t!("settings.general.row.navigation.description"),
-            control,
-            false,
-        ),
-    )];
-    if st.navigation() == crate::Navigation::Tabs {
-        let title = t!("settings.general.row.tabPosition.title");
-        let control = select(
-            s,
-            p,
-            "settings-tab-position",
-            title,
-            crate::navigation_mode::positions(),
-            st.tab_position().name(),
-            crate::navigation_mode::pick_position,
-        );
-        rows.push((
-            "settings-tab-position",
-            setting(p, "settings-tab-position", title, "", control),
-        ));
-        let title = t!("settings.general.row.tabGrouping.title");
-        let control = select(
-            s,
-            p,
-            "settings-tab-grouping",
-            title,
-            crate::navigation_mode::groupings(),
-            st.tab_grouping().name(),
-            crate::navigation_mode::pick_grouping,
-        );
-        rows.push((
-            "settings-tab-grouping",
-            setting(p, "settings-tab-grouping", title, "", control),
-        ));
-    }
-    rows
-}
-
 pub fn view<H: SettingsHost + PopupHost + 'static>(s: &H, p: &Pal) -> El {
     let st = s.settings();
     let alternate = Bind::SubmitAlternate
         .chord()
         .map_or_else(String::new, opencode_ui::keymap::base::sentence);
     let other_enter = key_words(st.question_submit.other());
-    let mut rows = navigation_rows(s, p);
+    let mut rows = Vec::new();
     rows.push((
         "settings-language",
         setting(

@@ -19,7 +19,7 @@
 **使用 GitHub Actions 发布时**，按[多平台发布说明](koda-build.md#101-github-actions)触发 Rune 分支工作流。核实运行记录的提交与发布标签指向同一提交，确认 Release 公开且包摘要匹配。将两个架构的 `.tar.zst` 和 `-setup.exe` 下载到同一个新目录，核对本地 SHA-256 和 GitHub 资产的 `digest` 后，以这个目录作为 `$out` 执行第 2 步。只执行第 3 步中的清单提交和推送，跳过重复创建 Release。签名密钥始终留在发布机上。
 
 ```powershell
-$version = '2.0.1'
+$version = '2.0.2'
 $out = "build/github-koda-$version"
 # 使用已核实的工作流运行 ID，确认其 headSha 对应所审阅的提交。
 $commit = gh run view $runId --repo zh2100/koda-opencode --json headSha --jq .headSha

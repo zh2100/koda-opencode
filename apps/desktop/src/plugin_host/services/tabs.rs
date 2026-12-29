@@ -85,7 +85,7 @@ pub fn build(ctx: &mut HostCtx<'_>, vmx: &Rc<Vmx>, obj: Val) -> JsResult<()> {
                     peer_root_of(&server_key, &sid)
                 };
                 let uid = crate::tabs::session_uid(&server_key, &root);
-                if !focus && app.tab_layout() == crate::layout_state::TabLayout::Inbox {
+                if !focus {
                     // Inbox layout does not create background session tabs.
                     let existing =
                         app.tabs.iter().any(|t| t.is(&server_key, &root) && !t.is_draft());
@@ -193,28 +193,6 @@ pub(crate) fn apply_open(
                 app.select_tab(&uid, tx);
             } else {
                 app.open(&sid, tx);
-            }
-        } else {
-            let active = crate::servers::runtime::active(app).clone();
-            if server == active {
-                app.open_in_background(&sid);
-            } else if app.tab_layout() != crate::layout_state::TabLayout::Inbox {
-                let root = peer_root_of(&server, &sid);
-                if !app.tabs.iter().any(|t| t.is(&server, &root) && !t.is_draft()) {
-                    let (title, dir) = crate::servers::runtime::peer(&server)
-                        .and_then(|peer| {
-                            peer.with_data(|sessions, _, _| {
-                                sessions
-                                    .iter()
-                                    .find(|s| s.id == root)
-                                    .map(|s| (s.title.clone(), s.directory.clone()))
-                            })
-                        })
-                        .flatten()
-                        .unwrap_or_else(|| (String::new(), directory.unwrap_or_default()));
-                    app.tabs.push(Tab::session(root, title, dir).on(server));
-                    app.save_tabs();
-                }
             }
         }
         return;

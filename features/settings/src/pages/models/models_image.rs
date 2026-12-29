@@ -9,7 +9,7 @@ use rune_kit::{ButtonVariant, Switch, TextInput};
 use serde_json::{Value, json};
 
 use super::{BODY, NAME, catalog};
-use crate::host::SettingsHost;
+use crate::host::{ProviderRow, SettingsHost};
 use crate::jobs::{SettingsJob, SettingsRequest};
 
 #[derive(Clone, Debug)]
@@ -204,6 +204,15 @@ fn choose_model(s: &mut dyn SettingsHost, value: &str, tx: &mut Tx) {
     }
 }
 
+// Like packages/app/src/settings/models/models.tsx, identify providers by ID and
+// show their catalog name. The provider and model catalogs may arrive separately.
+fn provider_name<'a>(providers: &'a [ProviderRow], id: &'a str, group: &'a str) -> &'a str {
+    providers.iter().find(|row| row.id == id)
+        .map(|row| row.name.trim())
+        .filter(|name| !name.is_empty() && *name != id)
+        .unwrap_or_else(|| if group.trim().is_empty() { id } else { group.trim() })
+}
+
 pub fn section<H: SettingsHost + PopupHost + 'static>(s: &H, p: &Pal) -> El {
     let state = &s.settings_pages().image_generation;
     let Some(config) = state.config() else {
@@ -215,10 +224,21 @@ pub fn section<H: SettingsHost + PopupHost + 'static>(s: &H, p: &Pal) -> El {
     };
     let enabled = config.enabled;
     let automatic = config.automatic;
+    let providers = s.provider_rows(None);
     let model = state.model();
     let model_empty = model.is_none_or(|field| field.text.trim().is_empty());
     let model_input = model.map(|field| {
-        TextInput::new(field)
+        let mut input = TextInput::new(field);
+        // Only replace the visible prefix. Editing, copying and saving retain the
+        // original provider ID, even when two providers share a display name.
+        if let Some((id, _)) = field.text.split_once('/') {
+            let group = s.models().iter().find(|m| m.provider == id).map_or(id, |m| m.group.as_str());
+            let name = provider_name(&providers, id, group);
+            if name != id {
+                input = input.replace_range(0..id.len(), name);
+            }
+        }
+        input
             .label(t!("settings.models.image.model"))
             .placeholder(t!("settings.models.image.modelPlaceholder"))
             .width(Some(300.0))
@@ -251,6 +271,7 @@ pub fn section<H: SettingsHost + PopupHost + 'static>(s: &H, p: &Pal) -> El {
         // Image generation accepts models whose advertised output includes
         // images. Keep the picker limited to those models so chat-only models
         // cannot be selected by accident.
+        let selected = model.map(|field| field.text.trim());
         for model in s
             .models()
             .iter()
@@ -261,7 +282,10 @@ pub fn section<H: SettingsHost + PopupHost + 'static>(s: &H, p: &Pal) -> El {
                         || is_image_model_id(&m.name))
             })
         {
-            menu = menu.item(Item::new(format!("{}/{}", model.provider, model.id), format!("{} / {}", model.group, model.name)));
+            let name = provider_name(&providers, &model.provider, &model.group);
+            let value = format!("{}/{}", model.provider, model.id);
+            let checked = selected == Some(value.as_str());
+            menu = menu.item(Item::new(value, format!("{name}/{}", model.id)).checked(checked));
         }
         button(t!("settings.models.image.choose"), ButtonVariant::Neutral)
             .build(kit(p))

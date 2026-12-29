@@ -3,16 +3,8 @@
 //! elsewhere (`opencode_ui::popup`); the actions go through the same calls Desktop's do
 //! (`PATCH /api/session/:id` with `{ title }`, `DELETE`, the Export JSON).
 //!
-//! | Where | Items |
-//! | --- | --- |
-//! | Sidebar tab | Rename, Close tab, Close other tabs, Close tabs to the right, —, Delete session… |
-//! | Home row | Open, Open in background, —, Rename, Export…, Mark as read or unread, —, Delete… |
-//! | Session header | Rename, Export…, —, Delete… |
-//! | Recent row | Pin (or Unpin, Move up, Move down), Mute or Unmute, Hide, —, Rename, Archive, —, Delete… |
-//! | Inbox card, project sidebar row | Rename (a dialog: `rename_dialog`), Export…, Mark as read or unread, Archive (the inbox), —, Delete… |
-//!
 //! Rename edits the title where it stands: ⏎ saves, Esc cancels, a click elsewhere saves (the
-//! Home row cancels, as Desktop's does). Double-clicking a tab and clicking a root session's
+//! Home row cancels, as Desktop's does). Clicking a root session's
 //! header title start it, and ⌃R does for the open session. Delete asks first.
 
 #![forbid(unsafe_code)]
@@ -38,7 +30,7 @@ use rune::{El, Key, KeyEvent, PointerPress, PopupAnchor, TextEdit, Tx};
 
 pub use delete::{ask_delete, ask_delete_on, cancel_delete, delete_session, poll_delete, send_delete};
 pub use export::{export_session_on, exporting};
-pub use host::{HostAction, HostDeliverer, MenuPick, Offered, SaveFileDone, SessionMarks, SessionMenuHost, TabSummary};
+pub use host::{HostAction, HostDeliverer, MenuPick, Offered, SaveFileDone, SessionMarks, SessionMenuHost};
 pub use rename::{begin_rename, finish_rename, poll_rename, rename_session};
 pub use rename_dialog::{cancel as close_rename_dialog, open as open_rename_dialog};
 
@@ -53,14 +45,10 @@ pub const DELETE_OVERLAY_ID: &str = "dialog.session_delete";
 /// Where a session's title is drawn: each has its own menu and its own blur rule.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Spot {
-    Tab,
     Row,
     Header,
 }
 
-/// What a menu is about: a session (a draft, for a draft's tab) on its server. Its actions run
-/// on that server whichever one the window works against, as Desktop's run on the tab's or
-/// row's own server context (`tab-nav.tsx:103-104`).
 #[derive(Clone, Debug, PartialEq)]
 pub struct Target {
     pub id: String,
@@ -77,16 +65,6 @@ impl Target {
     /// `id` on `server`.
     pub fn on(server: &ServerKey, id: &str, spot: Spot) -> Target {
         Target { id: id.to_owned(), server: server.clone(), spot }
-    }
-
-    /// Whether `tab` is the tab this target names.
-    pub fn matches_tab(&self, tab: &TabSummary) -> bool {
-        tab.id == self.id && (tab.is_draft || tab.server == self.server)
-    }
-
-    /// The tab a tab's target names.
-    pub fn tab(&self, host: &dyn SessionMenuHost) -> Option<TabSummary> {
-        host.tabs().into_iter().find(|t| self.matches_tab(t))
     }
 }
 
@@ -198,9 +176,6 @@ pub struct Item {
 pub enum Line {
     Item(Item),
     Sep,
-    /// Host-provided item row (`pin_menu_extra` / `tab_menu_extra`).
-    Extra(popup::Item),
-    /// Host-provided submenu row (`Add to group`).
     Sub { id: String, title: String, menu: Menu },
 }
 
@@ -213,26 +188,10 @@ fn asks(word: &str) -> String {
     format!("{word}\u{2026}")
 }
 
-/// The tabs Close other tabs and Close tabs below count and close for tab `t`: the ones its strip
-/// shows, in the strip's order (`tab-strip.tsx:946-954`), or every tab when the strip does not
-/// show `t` itself.
-fn closable(host: &dyn SessionMenuHost, t: &Target) -> Vec<TabSummary> {
-    let shown = host.strip_tabs();
-    if shown.iter().any(|x| t.matches_tab(x)) { shown } else { host.tabs() }
-}
-
-/// The menu for `t`, as Desktop lists it. A tab's Rename and Delete wait for its session to
-/// load, and its Close other tabs and Close tabs to the right for tabs to close; a subagent's
-/// header has no menu.
+/// The session menu for a Home or Inbox row, or the open session’s header.
 pub fn lines(host: &dyn SessionMenuHost, t: &Target) -> Vec<Line> {
-    // The session is known once its own server has it: live on the server the window works
-    // against, as of its last checkout on another (`props.session` from the tab's server).
-    let tabs = if t.spot == Spot::Tab { host.tabs() } else { Vec::new() };
-    let tab = (t.spot == Spot::Tab).then(|| tabs.iter().find(|x| t.matches_tab(x))).flatten();
     let here = t.server == host.active_server();
     let known = here.then(|| host.session(&t.id)).flatten();
-    let known_elsewhere = !here && host.checkout_known(&t.server, &t.id);
-    let draft = tab.is_some_and(|x| x.is_draft);
     let read_item = if host.menus().unread_generation == 0 || t.spot == Spot::Header {
         None
     } else if let Some(info) = known {
@@ -250,52 +209,6 @@ pub fn lines(host: &dyn SessionMenuHost, t: &Target) -> Vec<Line> {
         }
     });
     match t.spot {
-        Spot::Tab => {
-            let uid = tab.map(|x| x.uid.as_str()).unwrap_or_default();
-            let shown = closable(host, t);
-            let at = shown.iter().position(|x| x.uid == uid);
-            let subagent = known.is_some_and(|i| i.parent.is_some());
-            let known = known.is_some() || known_elsewhere;
-            let close = [
-                item("close", opencode_i18n::t!("common.closeTab"), true),
-                item("close-others", opencode_i18n::t!("common.closeOtherTabs"), shown.iter().any(|x| x.uid != uid)),
-                // Side tabs run down the sidebar; horizontal tabs invert under RTL (`TabCloseMenuItems`, `tab-nav.tsx:52-58`).
-                item(
-                    "close-right",
-                    if host.layout_has_sidebar() {
-                        opencode_i18n::t!("common.closeTabsBelow")
-                    } else if opencode_i18n::direction() == opencode_i18n::Direction::Rtl {
-                        opencode_i18n::t!("common.closeTabsToLeft")
-                    } else {
-                        opencode_i18n::t!("common.closeTabsToRight")
-                    },
-                    at.is_some_and(|i| i + 1 < shown.len()),
-                ),
-            ];
-            let extra = host.tab_menu_extra(uid);
-            // A draft has no session to rename or delete: only the close items (`DraftTabItem`).
-            if draft {
-                let sep = (!extra.is_empty()).then_some(Line::Sep);
-                return extra.into_iter().chain(sep).chain(close).collect();
-            }
-            // `tab-nav.tsx:667-695` (opencode#66576, opencode#67748): Rename, Regenerate title, extras, Mark read/unread, ---, Copy >, Export..., ---, Close..., ---, Delete...
-            let regenerating = host.menus().generating(&t.server, &t.id);
-            let copy_sub = copy::submenu(host, &t.server, &t.id);
-            [
-                item("rename", opencode_i18n::t!("common.rename"), known && !regenerating),
-                item("regenerate-title", opencode_i18n::t!("common.regenerateTitle"), known && !subagent && !regenerating),
-            ]
-            .into_iter()
-            .chain(extra)
-            .chain(read_item)
-            .chain([Line::Sep])
-            .chain(copy_sub)
-            .chain([item("export", asks(opencode_i18n::t!("common.export")), known && !exporting(host, &t.server, &t.id))])
-            .chain([Line::Sep])
-            .chain(close)
-            .chain([Line::Sep, item("delete", asks(opencode_i18n::t!("common.delete")), known)])
-            .collect()
-        }
         Spot::Row | Spot::Header if known.is_none_or(|i| i.parent.is_some() && t.spot == Spot::Header) => vec![],
         Spot::Header => {
             let regenerating = host.menus().generating(&t.server, &t.id);
@@ -322,14 +235,14 @@ pub fn lines(host: &dyn SessionMenuHost, t: &Target) -> Vec<Line> {
             ]
             .into_iter()
             .chain(read_item)
-                .chain([Line::Sep])
-                .chain(copy_sub)
-                .chain([
-                    item("export", asks(opencode_i18n::t!("common.export")), !exporting(host, &t.server, &t.id)),
-                    Line::Sep,
-                    item("delete", asks(opencode_i18n::t!("common.delete")), true),
-                ])
-                .collect()
+            .chain([Line::Sep])
+            .chain(copy_sub)
+            .chain([
+                item("export", asks(opencode_i18n::t!("common.export")), !exporting(host, &t.server, &t.id)),
+                Line::Sep,
+                item("delete", asks(opencode_i18n::t!("common.delete")), true),
+            ])
+            .collect()
         }
     }
 }
@@ -339,7 +252,6 @@ pub fn menu(lines: &[Line]) -> Menu {
     lines.iter().fold(Menu::new(opencode_i18n::t!("command.category.session")), |m, l| match l {
         Line::Item(i) => m.item(popup::Item::new(i.id, i.title.clone()).enabled(i.enabled).danger(i.danger)),
         Line::Sep => m.separator(),
-        Line::Extra(i) => m.item(i.clone()),
         Line::Sub { id, title, menu } => m.submenu(id.clone(), title.clone(), menu.clone()),
     })
 }
@@ -361,12 +273,11 @@ pub fn open_dialog(host: &mut dyn SessionMenuHost, t: Target, at: impl Into<Popu
     open_at(host, t, at.into(), true, tx);
 }
 
-/// [`open`] for a Home row: Open and Open in background lead the menu (`home/sessions/view.tsx`
-/// `HomeSessionRow`, upstream #65209 and #65212).
+/// Inbox lists every session, so HomeSessionRow (packages/app/src/home/sessions/view.tsx)
+/// needs only Open; there is no background tab to create.
 pub fn open_home(host: &mut dyn SessionMenuHost, t: Target, at: impl Into<PopupAnchor>, tx: &mut Tx) {
     let lead = vec![
         item("open", opencode_i18n::t!("common.open"), true),
-        item("open-background", opencode_i18n::t!("home.sessions.openInBackground"), true),
         Line::Sep,
     ];
     open_with(host, t, at.into(), false, lead, tx);
@@ -385,27 +296,6 @@ fn open_with(host: &mut dyn SessionMenuHost, t: Target, at: PopupAnchor, dialog:
     let mut items = lines(host, &t);
     if !items.is_empty() {
         items.splice(0..0, lead);
-    }
-    let is_draft = t.tab(host).is_some_and(|x| x.is_draft);
-    if !is_draft && (dialog || t.spot == Spot::Tab) {
-        if host.navigation_prototype() {
-            let mut lead = host.pin_menu_extra(&t.server, &t.id);
-            if !lead.is_empty() {
-                lead.push(Line::Sep);
-                items.splice(0..0, lead);
-            }
-        } else if host.project_navigation() {
-            let pinned = host.is_session_pinned(&t.server, &t.id);
-            let muted = preferences::muted(&t.server, &t.id);
-            items.splice(
-                0..0,
-                [
-                    item("pin-toggle", if pinned { opencode_i18n::t!("sidebar.recent.unpin") } else { opencode_i18n::t!("sidebar.recent.pin") }, true),
-                    item("mute-toggle", if muted { opencode_i18n::t!("sidebar.recent.unmute") } else { opencode_i18n::t!("sidebar.recent.mute") }, true),
-                    Line::Sep,
-                ],
-            );
-        }
     }
     if items.is_empty() {
         return;
@@ -450,60 +340,15 @@ pub fn on_home<H: SessionMenuHost + 'static>(e: El, t: Target) -> El {
     e.on_secondary_press(move |s: &mut H, press: PointerPress, tx: &mut Tx| open_home(s, t.clone(), press, tx))
 }
 
-/// [`on`] for a project sidebar's session row (`project-session-row.tsx:185-197`): Rename opens
-/// the dialog.
-pub fn on_dialog<H: SessionMenuHost + 'static>(e: El, t: Target) -> El {
-    e.on_secondary_press(move |s: &mut H, press: PointerPress, tx: &mut Tx| open_dialog(s, t.clone(), press, tx))
-}
-
 /// Runs the menu item `id` on `t`.
 pub fn run(host: &mut dyn SessionMenuHost, t: &Target, id: &str, tx: &mut Tx) {
     if copy::run(host, &t.server, &t.id, id, tx) {
         return;
     }
-    if host.run_pin_menu_extra(&t.server, &t.id, id, tx) {
-        return;
-    }
-    if t.spot == Spot::Tab
-        && let Some(tab) = t.tab(host)
-        && host.run_tab_menu_extra(&tab.uid, id, tx)
-    {
-        return;
-    }
     match id {
         "open" => host.open_session(&t.server, &t.id, tx),
-        "open-background" => host.open_session_in_background(&t.server, &t.id),
-        "pin-toggle" => host.toggle_session_pin(&t.server, &t.id),
-        "mute-toggle" => preferences::update(host, preferences::Kind::Muted, &t.server, &t.id, !preferences::muted(&t.server, &t.id)),
         "rename" => begin_rename(host, t),
         "regenerate-title" => generate_title::regenerate(host, &t.server, &t.id),
-        "close" => {
-            if let Some(tab) = t.tab(host) {
-                host.close_tab(&tab.uid, tx);
-            }
-        }
-        "close-others" | "close-right" => {
-            let tabs = closable(host, t);
-            let at = tabs.iter().position(|x| t.matches_tab(x)).unwrap_or(0);
-            let keep = tabs.get(at).map(|x| x.uid.as_str());
-            let gone: Vec<String> = tabs
-                .iter()
-                .enumerate()
-                .filter(|(i, x)| Some(x.uid.as_str()) != keep && (id == "close-others" || *i > at))
-                .map(|(_, x)| x.uid.clone())
-                .collect();
-            // The page's own tab is among the closed: the page goes to the tab the menu was on
-            // (official `packages/app/src/shell/tabs/tabs.tsx:671-680`), not to a neighbour of
-            // each closed tab in turn, which may be a tab the strip does not show.
-            if let Some(keep) = keep
-                && host.shown_tab().is_some_and(|shown| gone.contains(&shown))
-            {
-                host.show_tab(keep, tx);
-            }
-            for g in gone {
-                host.close_tab(&g, tx);
-            }
-        }
         "export" => export::export_session_on(host, &t.server, &t.id),
         "archive" => host.archive_session(&t.server, &t.id, tx),
         "unarchive" => host.unarchive_session(&t.server, &t.id),

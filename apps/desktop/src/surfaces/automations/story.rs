@@ -185,7 +185,6 @@ fn sample_rows(now_ms: i64) -> Vec<AutomationInfo> {
 fn setup_base(s: &mut App) {
     crate::scenes::open_scene(s);
     s.finish_stream();
-    crate::scenes::side_tabs(s);
     *s.route = Route::Automations;
 }
 

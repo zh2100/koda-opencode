@@ -87,7 +87,6 @@ impl RestoreHost for App {
         self.tabs
             .iter()
             .map(|t| RestoreTab {
-                uid: t.uid(),
                 id: t.id.clone(),
                 server: t.server.clone(),
                 title: t.title.clone(),
@@ -96,28 +95,17 @@ impl RestoreHost for App {
             .collect()
     }
 
-    fn current_tab_uid(&self) -> Option<String> {
-        App::current_tab(self)
+    fn recent_key(&self) -> Option<TabKey> {
+        self.inbox_key().or_else(|| (*self.gestures.home_return_tab).clone())
     }
 
-    fn home_return_tab(&self) -> Option<&str> {
-        self.gestures.home_return_tab.as_deref()
+    fn listed_server(&self, server: &ServerKey) -> bool {
+        crate::servers::registry::visible(self).iter().any(|entry| entry.key() == *server)
     }
 
-    fn set_home_return_tab(&mut self, uid: Option<String>) {
-        *self.gestures.home_return_tab = uid;
-    }
-
-    fn routed_child(&self) -> Option<(String, String)> {
-        crate::launch::saved::page_tab::routed_child(self)
-    }
-
-    fn set_saved_routed_child(&mut self, session: Option<String>) {
-        crate::launch::saved::page_tab::said(self, session);
-    }
-
-    fn tab_key_by_uid(&self, uid: &str) -> Option<TabKey> {
-        self.tab(uid).map(crate::tabs::Tab::key)
+    fn restore_recent(&mut self, key: Option<TabKey>, child: Option<&str>) {
+        crate::launch::saved::page_tab::restore(self, key.as_ref(), child);
+        *self.gestures.home_return_tab = key;
     }
 
     fn tab_key_by_id(&self, id: &str) -> Option<TabKey> {
@@ -381,10 +369,6 @@ impl RestoreHost for App {
         self.pages.more_above(id)
     }
 
-    fn has_session(&self, id: &str) -> bool {
-        self.sessions.iter().any(|s| s.id == id)
-    }
-
     fn session_title(&self, id: &str) -> Option<&str> {
         self.sessions.iter().find(|s| s.id == id).map(|s| s.title.as_str())
     }
@@ -597,7 +581,6 @@ impl RestoreHost for App {
     fn before_close(&mut self) {
         #[cfg(not(target_arch = "wasm32"))]
         crate::surfaces::browser::rpc::release_start_waiters(self);
-        self.tear_back();
         self.close_rune_mcp();
     }
 
@@ -689,10 +672,6 @@ impl App {
 
     pub(crate) fn composer_holds(&self, key: &str) -> bool {
         composer_holds(self, key)
-    }
-
-    pub(crate) fn draft_parked(&self, key: &str) -> Option<Parked> {
-        draft_parked(self, key)
     }
 
     pub(crate) fn park_draft(&mut self, key: String, text: String, parked: Parked) {

@@ -44,9 +44,9 @@ fn setup(s: &mut App, _: &mut Play<App>) {
     }
 }
 
-/// The sidebar's tabs, as the app draws them, at the sidebar's width.
+/// The Inbox at the sidebar's width.
 fn story_view(s: &App, p: &Pal) -> El {
-    let list = view::tab_strip(s, p, "story-tabs", rune_kit::shell::TabOrientation::Vertical, None, None);
+    let list = view::inbox::inbox(s, p, (11.0, 3.0));
     col().key("story-project-icons").w(*s.sidebar_w).h(300.0).pt(8.0).pl(11.0).pr(3.0).fill(p.bg_deep).radius(10.0).child(list)
 }
 

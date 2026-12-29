@@ -88,16 +88,15 @@ pub(crate) static AUTOMATIONS: Slot<State> = Slot::new();
 pub fn toggle(s: &mut App, tx: &mut Tx) {
     s.close_settings();
     if *s.route == Route::Automations {
-        if let Some(uid) = s.gestures.home_return_tab.take()
-            && s.tabs.iter().any(|tab| tab.uid() == uid && s.tab_visible(tab))
-        {
-            s.select_tab(&uid, tx);
+        if let Some(uid) = s.home_return_uid() {
+            s.gestures.home_return_tab.take();
+            s.nav_select(&uid, tx);
             return;
         }
         s.go_home(tx);
         return;
     }
-    if let Some(cur) = s.current_tab() {
+    if let Some(cur) = s.inbox_key() {
         *s.gestures.home_return_tab = Some(cur);
     }
     *s.route = Route::Automations;
@@ -107,7 +106,7 @@ pub fn toggle(s: &mut App, tx: &mut Tx) {
 /// Opens /automations directly (used by Home's utility nav, home/route.tsx:44).
 pub fn open(s: &mut App, tx: &mut Tx) {
     s.close_settings();
-    if let Some(cur) = s.current_tab() {
+    if let Some(cur) = s.inbox_key() {
         *s.gestures.home_return_tab = Some(cur);
     }
     *s.route = Route::Automations;

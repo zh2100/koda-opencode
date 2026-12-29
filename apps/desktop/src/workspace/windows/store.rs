@@ -59,7 +59,13 @@ pub fn launch_ids() -> (Vec<String>, bool) {
     (ids, saved.is_none())
 }
 
-/// Every window the boot packet has rows for, with how many tabs each holds, the one made last
+/// Inbox pages can be the only content of a window (packages/app/src/shell/titlebar/route-sync.ts).
+pub(super) fn has_session_page(url: Option<&str>) -> bool {
+    use opencode_kit::servers::key::Route;
+    matches!(url.and_then(|raw| serde_json::from_str::<String>(raw).ok()).as_deref().and_then(Route::parse), Some(Route::Session { .. }))
+}
+
+/// Every window the boot packet has rows for, with how many entries each holds, the one made last
 /// first: an id of ours starts with its time, newest first ([`new_id`]), and one imported from
 /// Desktop (a UUID) is older than any of ours. Only asked when the saved list is empty, so each
 /// is a window no launch opened again: the one made last is the last run's.
@@ -73,9 +79,7 @@ fn orphaned() -> Vec<(String, usize)> {
         .filter_map(|name| {
             let id = name.strip_prefix("opencode.window.")?.strip_suffix(".dat")?;
             let tabs = boot.state(name, "tabs").and_then(|t| serde_json::from_str::<Vec<Value>>(t).ok()).map_or(0, |t| t.len());
-            // Snoozed tabs are the window's tabs too, away for a while.
-            let snoozed = boot.state(name, crate::tabs::snooze::KEY).map_or(0, crate::tabs::snooze::count_row);
-            Some((id.to_owned(), tabs + snoozed))
+            Some((id.to_owned(), tabs.max(usize::from(has_session_page(boot.state(name, "lastActiveUrl"))))))
         })
         .collect();
     windows.sort_by_key(|(id, _)| !ours(id));

@@ -40,8 +40,6 @@ pub struct SessionMarks {
     pub unread: bool,
 }
 
-pub use opencode_runtime::TabSummary;
-
 /// Callback invoked when a session context menu closes with the picked item ID (or `None`).
 pub type MenuPick = Box<dyn FnOnce(&mut dyn SessionMenuHost, Option<&str>, &mut Tx)>;
 
@@ -89,28 +87,6 @@ pub trait SessionMenuHost: opencode_kernel::AppEnv + opencode_kernel::AppOverlay
         SessionMarks::default()
     }
 
-    /// Open window tabs in strip order.
-    fn tabs(&self) -> Vec<TabSummary> {
-        Vec::new()
-    }
-    /// The tabs the strip shows, in its order: what Close other tabs and Close tabs below act on
-    /// (official's `visibleTabs`, `shell/titlebar/tab-strip.tsx:946-954`). Every open tab by
-    /// default.
-    fn strip_tabs(&self) -> Vec<TabSummary> {
-        self.tabs()
-    }
-    /// Whether the active tab layout renders tabs down a sidebar (affects "Close tabs below" wording).
-    fn layout_has_sidebar(&self) -> bool {
-        false
-    }
-    /// Whether project/recent navigation (pin & mute items in menus) is enabled.
-    fn project_navigation(&self) -> bool {
-        false
-    }
-    /// Whether Consolidated navigation prototype is active (pin & group items lead tab menus).
-    fn navigation_prototype(&self) -> bool {
-        false
-    }
     /// Whether the side panel region currently holds keyboard focus (used to avoid stealing Ctrl+R).
     fn side_focused(&self) -> bool {
         false
@@ -132,11 +108,6 @@ pub trait SessionMenuHost: opencode_kernel::AppEnv + opencode_kernel::AppOverlay
     /// Live server client on the currently checked-out server, or `None` for fixtures.
     fn live_server(&self) -> Option<&Server> {
         None
-    }
-    /// Whether `server` had session `id` when this window last checked it out.
-    fn checkout_known(&self, server: &ServerKey, id: &str) -> bool {
-        let _ = (server, id);
-        false
     }
     /// Cached read-menu state (`Some(true)` -> mark read, `Some(false)` -> mark unread) for a parked server.
     fn checkout_read_menu(&self, server: &ServerKey, id: &str) -> Option<bool> {
@@ -247,48 +218,6 @@ pub trait SessionMenuHost: opencode_kernel::AppEnv + opencode_kernel::AppOverlay
     /// Opens session `id` on `server`.
     fn open_session(&mut self, server: &ServerKey, id: &str, tx: &mut Tx) {
         let _ = (server, id, tx);
-    }
-    /// Leading rows the host adds to a session tab's menu (Consolidated's Pin & Add to group).
-    fn pin_menu_extra(&self, _server: &ServerKey, _id: &str) -> Vec<crate::Line> {
-        Vec::new()
-    }
-    /// Runs a row [`SessionMenuHost::pin_menu_extra`] added; `false` for another id.
-    fn run_pin_menu_extra(&mut self, _server: &ServerKey, _id: &str, _menu_id: &str, _tx: &mut Tx) -> bool {
-        false
-    }
-    /// Rows the host adds to tab `uid`'s menu (Tab groups' Add to group); none by default.
-    fn tab_menu_extra(&self, _uid: &str) -> Vec<crate::Line> {
-        Vec::new()
-    }
-    /// Runs a row [`SessionMenuHost::tab_menu_extra`] added; `false` for another id.
-    fn run_tab_menu_extra(&mut self, _uid: &str, _menu_id: &str, _tx: &mut Tx) -> bool {
-        false
-    }
-    /// Closes window tab `uid`.
-    fn close_tab(&mut self, uid: &str, tx: &mut Tx) {
-        let _ = (uid, tx);
-    }
-    /// The window tab the open page belongs to (its `uid`), if any.
-    fn shown_tab(&self) -> Option<String> {
-        None
-    }
-    /// Shows window tab `uid`.
-    fn show_tab(&mut self, uid: &str, tx: &mut Tx) {
-        let _ = (uid, tx);
-    }
-    /// Whether `(server, id)` is currently pinned in the Recent sidebar.
-    fn is_session_pinned(&self, server: &ServerKey, id: &str) -> bool {
-        let _ = (server, id);
-        false
-    }
-    /// Toggles pin state for `(server, id)` in the Recent sidebar.
-    fn toggle_session_pin(&mut self, server: &ServerKey, id: &str) {
-        let _ = (server, id);
-    }
-    /// Opens session `id` on `server` as a tab behind the page that shows (Home row menu's
-    /// "Open in background", upstream #65209/#65212).
-    fn open_session_in_background(&mut self, server: &ServerKey, id: &str) {
-        let _ = (server, id);
     }
     /// Archives session `id` on `server`.
     fn archive_session(&mut self, server: &ServerKey, id: &str, tx: &mut Tx) {

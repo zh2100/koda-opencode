@@ -99,19 +99,6 @@ impl ProjectsHost for App {
         self.tab_summaries()
     }
 
-    fn current_tab(&self) -> Option<TabSummary> {
-        let uid = App::current_tab(self)?;
-        self.tab(&uid).map(crate::tabs::Tab::summary)
-    }
-
-    fn restore_project_tab_uid(&self) -> Option<String> {
-        self.restore_project_tab().map(crate::tabs::Tab::uid)
-    }
-
-    fn select_tab(&mut self, uid: &str, tx: &mut Tx) {
-        App::select_tab(self, uid, tx);
-    }
-
     fn home_dir(&self) -> &str {
         &self.home
     }
@@ -146,10 +133,6 @@ impl ProjectsHost for App {
 
     fn close_settings(&mut self) {
         App::close_settings(self);
-    }
-
-    fn project_navigation(&self) -> bool {
-        App::project_navigation(self)
     }
 
     fn active_server(&self) -> ServerKey {
@@ -510,12 +493,6 @@ impl App {
         apply_project_opened(self, location, projects, session, tx);
     }
 
-    /// Consolidated navigation under side tabs: the sidebar already lists sessions, so Home drops
-    /// its projects column and picks the project from the search field (`route.tsx`'s `projectScope`).
-    pub(crate) fn home_project_scope(&self) -> bool {
-        self.settings.navigation_prototype() && self.tab_layout() == crate::layout_state::TabLayout::Vertical
-    }
-
     pub fn home_selected(&self) -> Option<&Project> {
         home::selected(self)
     }
@@ -561,16 +538,6 @@ impl Feature<App> for ProjectsFeature {
                 },
             )
             .when(|s| s.active_session_id().and_then(|id| s.session(id)).is_some_and(|i| !i.project.is_empty())),
-        );
-        builder.register_overlay(
-            OverlayRegistration::<App>::new(crate::view::home::browse::OVERLAY_ID)
-                .with_render(crate::overlays::layer::SURFACE_POPOVER, |s, cx| {
-                    let p = crate::palette::pal(s.dark(cx));
-                    crate::view::home::browse::view(s, p, cx)
-                })
-                .with_key(crate::view::home::browse::key)
-                .above("overlay.add_menu")
-                .with_dismiss(crate::view::home::browse::close),
         );
         builder.register_overlay(
             OverlayRegistration::<App>::new("overlay.home_projects")

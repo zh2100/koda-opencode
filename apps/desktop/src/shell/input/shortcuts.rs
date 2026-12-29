@@ -112,7 +112,6 @@ const TABLE: &[Entry] = &[
         true
     }),
     cmd(Bind::Settings, Phase::AfterPlugins, true),
-    cmd(Bind::TabReopen, Phase::AfterPlugins, true),
     direct(Bind::TabNew, Phase::AfterPlugins, true, |s, tx| {
         s.new_session(tx);
         true
@@ -120,10 +119,6 @@ const TABLE: &[Entry] = &[
     cmd(Bind::QuickOpen, Phase::AfterPlugins, true),
     cmd(Bind::SelectProject, Phase::AfterPlugins, true),
     direct(Bind::TabClose, Phase::AfterPlugins, true, |s, tx| {
-        s.close_tab_key(tx);
-        true
-    }),
-    direct(Bind::TabCloseSession, Phase::AfterPlugins, true, |s, tx| {
         s.close_tab_key(tx);
         true
     }),
@@ -170,6 +165,13 @@ const TABLE: &[Entry] = &[
     }),
     // ── Global (checked ahead of field editing and after picker_key) ───
     direct(Bind::Sidebar, Phase::Global, false, |s, tx| s.shows_sidebar() && s.toggle_sidebar(tx)),
+    // packages/app/src/shell/titlebar/titlebar.tsx: home.toggle returns to the prior page.
+    direct(Bind::Home, Phase::Global, false, |s, tx| {
+        if s.toggle_home(tx) {
+            s.focus_home_search(tx);
+        }
+        true
+    }),
 ];
 
 // Compile-time check: a `Bind` can appear at most once in `TABLE`.

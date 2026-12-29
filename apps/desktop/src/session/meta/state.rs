@@ -241,13 +241,11 @@ pub fn panel(s: &App, p: &Pal, id: &str) -> Option<El> {
     if open != id {
         return None;
     }
-    let tab = s.current_tab();
-    let close = tab.as_deref().unwrap_or(id);
     match view(s, id) {
         View::Session => None,
         View::SignedOut => Some(server_unavailable::signed_out(p, server)),
-        View::Incompatible => Some(server_unavailable::unavailable(p, server_unavailable::Reason::Incompatible, server, Some(close))),
-        View::Unreachable => Some(server_unavailable::unavailable(p, server_unavailable::Reason::Unreachable, server, Some(close))),
-        View::NotFound => Some(server_unavailable::not_found(p, server, id, close)),
+        View::Incompatible => Some(server_unavailable::unavailable(p, server_unavailable::Reason::Incompatible, server)),
+        View::Unreachable => Some(server_unavailable::unavailable(p, server_unavailable::Reason::Unreachable, server)),
+        View::NotFound => Some(server_unavailable::not_found(p, server, id)),
     }
 }

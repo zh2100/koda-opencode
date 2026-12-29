@@ -13,7 +13,6 @@ use opencode_kit::model::{Project, SessionInfo};
 use opencode_kit::servers::ServerKey;
 use rune::Tx;
 
-use crate::layout_state::TabLayout;
 use crate::{App, Route, Source};
 
 /// Recent shows this many before Show more (`RECENT_LIMIT`).
@@ -259,7 +258,7 @@ impl App {
     /// whatever the window's toggles say.
     pub fn inbox_sections_with(&self, expanded: bool, archived: bool) -> Sections<'_> {
         let list = self.inbox_entries();
-        // Pins are shared with the other sidebar layouts. They lead Recent in their own order,
+        // Pins lead Recent in their own order,
         // whatever the session's state (`inbox.tsx` `sections`).
         let pins = &crate::tabs::pins::state(self).doc;
         let rank = |e: &Entry<'_>| pins.refs().position(|r| r.server == *e.server && r.session_id == e.session.id);
@@ -311,25 +310,24 @@ impl App {
     /// The server and session the inbox row `key` names (`Entry::key`): a session of the server
     /// the window works against when no row of another server has that key.
     pub fn inbox_target(&self, key: &str) -> (ServerKey, String) {
-        let here = crate::servers::runtime::active(self);
-        if let Some(info) = self.sessions.iter().chain(self.inbox_archived()).find(|s| crate::tabs::session_uid(here, &s.id) == key) {
-            return (here.clone(), info.id.clone());
-        }
-        let found = self.sidebar_inbox.servers.iter().find_map(|(server, rows)| rows.iter().find(|r| crate::tabs::session_uid(server, &r.session.id) == key).map(|r| (server.clone(), r.session.id.clone())));
-        found.unwrap_or_else(|| (here.clone(), key.to_owned()))
+        self.find_inbox_target(key).unwrap_or_else(|| (crate::servers::runtime::active(self).clone(), key.to_owned()))
     }
 
-    /// An inbox row opens its session on its server; outside the Inbox layout it also adds a tab
+    pub(crate) fn find_inbox_target(&self, key: &str) -> Option<(ServerKey, String)> {
+        let here = crate::servers::runtime::active(self);
+        if let Some(info) = self.sessions.iter().chain(self.inbox_archived()).find(|s| crate::tabs::session_uid_eq(here, &s.id, key)) {
+            return Some((here.clone(), info.id.clone()));
+        }
+        self.sidebar_inbox.servers.iter().find_map(|(server, rows)| {
+            rows.iter().find(|r| crate::tabs::session_uid_eq(server, &r.session.id, key)).map(|r| (server.clone(), r.session.id.clone()))
+        })
+    }
+
+    /// An Inbox row opens its session directly on its server
     /// (`packages/app/src/shell/titlebar/inbox-model.ts:407-409`, `opencode#66496`).
     pub fn open_inbox_session(&mut self, key: &str, tx: &mut Tx) {
         let (server, id) = self.inbox_target(key);
-        let (title, dir) = self.sidebar_inbox.servers.iter().find(|(k, _)| *k == server).and_then(|(_, rows)| rows.iter().find(|r| r.session.id == id)).map(|r| (r.session.title.clone(), r.session.directory.clone())).unwrap_or_default();
         crate::servers::runtime::switch(self, &server);
-        if self.tab_layout() != crate::layout_state::TabLayout::Inbox && !self.tabs.iter().any(|t| t.is(&server, &id) && !t.is_draft()) {
-            let (title, dir) = self.session(&id).or_else(|| self.inbox_archived().iter().find(|a| a.id == id)).map_or((title, dir), |s| (s.title.clone(), s.directory.clone()));
-            self.tabs.push(crate::tabs::Tab::session(id.clone(), title, dir).on(server));
-            self.save_tabs();
-        }
         self.open(&id, tx);
         self.record_inbox_shown();
     }
@@ -559,16 +557,6 @@ pub fn poll(s: &mut App, now: f64, tx: &mut Tx) -> bool {
     } else {
         Vec::new()
     };
-    if s.tab_layout() != TabLayout::Inbox {
-        rune::Tracked::untracked(&s.sidebar_inbox).tick_wake.set(TickWake::Idle);
-        let archived = needs_archived(s) && load_archived(s, now, tx);
-        if draft_dir.is_none() && hovered.is_none() && revealed.is_empty() { return archived; }
-        let server = crate::servers::runtime::active(s).clone();
-        s.sidebar_inbox.branches.enqueue_draft(&server, draft_dir);
-        s.sidebar_inbox.branches.observe(&server, hovered.into_iter().chain(revealed));
-        let waker = (*s.waker).clone();
-        return archived | s.sidebar_inbox.branches.poll(&server, &s.source, waker.as_ref(), now, tx);
-    }
     // A working root's pending requests load in `session_status::poll`, so a run waiting on a
     // person shows in Needs attention rather than Working (`inbox-settle-machine`).
     // Read first: writing the inbox's state every poll would build the sidebar again each frame.
@@ -658,7 +646,6 @@ fn load_archived(s: &mut App, now: f64, tx: &mut Tx) -> bool {
     false
 }
 
-fn needs_archived(s: &App) -> bool { s.tab_layout() == TabLayout::Inbox || (s.settings.new_navigation_enabled() && s.settings.new_navigation.archived) }
 pub(crate) fn reset_archived(s: &mut App) {
     let here = crate::servers::runtime::active(s).clone();
     if let Some(a) = s.sidebar_inbox.archives.get_mut(&here) { a.fetch.step(ArchivedEvent::Reset); }
@@ -677,9 +664,8 @@ pub use super::snap::snap;
 
 /// `runtime::poll`, for a server the window isn't checked out on: branches and archived roots load.
 pub fn poll_branches(s: &mut App, now: f64, tx: &mut Tx) -> bool {
-    let archived = needs_archived(s) && load_archived(s, now, tx);
+    let archived = load_archived(s, now, tx);
     if archived { snap(s); }
-    if s.tab_layout() != TabLayout::Inbox { return archived; }
     let server = crate::servers::runtime::active(s).clone();
     let waker = (*s.waker).clone();
     archived | s.sidebar_inbox.branches.poll(&server, &s.source, waker.as_ref(), now, tx)
@@ -701,11 +687,6 @@ pub(super) fn is_worktree(project: Option<&Project>, dir: &str) -> bool {
     project.is_some_and(|p| !same_path(&p.directory, dir))
 }
 
-/// Whether `dir` is a worktree of its project: a folder other than the project's own.
-pub fn in_worktree(s: &App, info: &SessionInfo) -> bool {
-    is_worktree(s.project_for_session(info), &info.directory)
-}
-
 fn same_path(a: &str, b: &str) -> bool {
     let a = a.trim_end_matches(['/', '\\']);
     let b = b.trim_end_matches(['/', '\\']);
@@ -724,8 +705,6 @@ fn same_path(a: &str, b: &str) -> bool {
 /// fixture already has a permission waiting, two runs and two unread; this adds a question
 /// waiting, a failed run and when the runs started.
 fn scene(s: &mut App) {
-    *s.layout = crate::layout_state::Shell::at_rest(TabLayout::Inbox);
-    s.settings.tab_layout = TabLayout::Inbox;
     let now = *s.now_ms;
     s.requests.insert(("ses_fx0003aaaaaaaaaaaaaaaaaa".into(), "que_fx0001".into()));
     for (id, busy) in [("ses_fx0006aaaaaaaaaaaaaaaaaa", 95_000), ("ses_fx0018aaaaaaaaaaaaaaaaaa", 12_000)] {

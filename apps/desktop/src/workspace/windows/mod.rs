@@ -6,7 +6,6 @@
 //! New Window (Ctrl+Shift+N, the ≡ menu) opens one with Rune's `open_window`; Close Window
 //! (Ctrl+Shift+W) closes the one in front (`close`). Each keeps its tabs, closed tabs, panes, page and
 //! drafts under its own id (`store`), and every window open at quit opens again where it was.
-//! A tab dragged off the strip opens in a window of its own under the pointer (`tear`).
 
 use std::cell::RefCell;
 use std::sync::mpsc::{Receiver, Sender};
@@ -24,8 +23,7 @@ pub mod placement;
 pub mod reopen;
 pub mod store;
 pub mod taskbar;
-pub mod tear;
-pub(crate) mod tear_stories;
+
 
 pub use open::{new_window, open_settings_window};
 
@@ -65,13 +63,7 @@ pub struct Window {
     pub taskbar: taskbar::Taskbar,
     /// The frame last saved.
     saved: Option<store::Frame>,
-    /// The tab strip's rect in window points, where a tab dropped from another window lands.
-    pub strip: Option<[f32; 4]>,
-    /// A tab being dragged out of this window's strip into a window of its own.
-    pub tear: tear::Tear,
-    /// Tabs the window opened with (a torn-out tab), and their drafts.
-    pub seed: Option<open::Seed>,
-    /// How it starts its life: open, or a torn-out tab's window following the pointer.
+    /// Whether this window participates in session restoration.
     pub life: life::Life,
     /// The last window, hidden by Close Window on macOS while the app keeps running.
     pub hidden: bool,
@@ -118,12 +110,11 @@ pub fn first_saved() -> Window {
     Window::new(ids.swap_remove(0), fresh)
 }
 
-/// An open window: its handles, where its strip is, and its life.
+/// An open window: its handles and its life.
 struct Open {
     id: String,
     handle: WindowHandle,
     app: AppHandle<App>,
-    strip: Option<[f32; 4]>,
     life: life::Life,
     /// When it last came to the front (`FOCUSES`): of windows under one point, the latest is on top.
     focused: u64,
@@ -209,7 +200,7 @@ pub fn register(id: &str, handle: WindowHandle, app: AppHandle<App>, life: life:
     OPEN.with(|o| {
         let mut o = o.borrow_mut();
         o.retain(|w| w.id != id);
-        o.push(Open { id: id.to_owned(), handle, app, strip: None, life, focused: 0, has_focus: false, reported: false, shown_stamp: 0, shown: Vec::new(), pages: Vec::new() });
+        o.push(Open { id: id.to_owned(), handle, app, life, focused: 0, has_focus: false, reported: false, shown_stamp: 0, shown: Vec::new(), pages: Vec::new() });
     });
     focused(id);
 }
@@ -427,7 +418,6 @@ pub fn sync_settings(exclude_id: &str, next: &crate::settings::Settings) {
             }
             let prev_scheme = s.settings.scheme;
             let prev_fonts = crate::settings::families(&s.settings);
-            let prev_layout = s.settings.effective_tab_layout();
             let prev_reduce = s.settings.reduce_motion;
             let prev_term_font = (s.settings.terminal_font, s.settings.terminal_font_name.clone());
             let prev_keybinds = s.settings.keybinds.clone();
@@ -439,9 +429,6 @@ pub fn sync_settings(exclude_id: &str, next: &crate::settings::Settings) {
             let next_fonts = crate::settings::families(&s.settings);
             if prev_fonts != next_fonts {
                 tx.set_font_families(next_fonts.0, next_fonts.1);
-            }
-            if prev_layout != s.settings.effective_tab_layout() {
-                s.sync_tab_layout(tx);
             }
             if prev_reduce != s.settings.reduce_motion {
                 s.apply_reduce_motion();
@@ -528,25 +515,9 @@ pub fn connect(server: &opencode_kit::client::Server, wake: rune::Waker) -> (Sen
 
 
 impl App {
-    /// Notes the strip's rect for drops from other windows: laid out in the view's points, kept
-    /// in the window's (times the zoom), as other windows find it.
-    pub(crate) fn strip_laid_out(&mut self, rect: [f32; 4]) {
-        let rect = rect.map(|v| v * *self.zoom);
-        self.window.strip = Some(rect);
-        let id = self.window.id.clone();
-        OPEN.with(|o| o.borrow_mut().iter_mut().filter(|w| w.id == id).for_each(|w| w.strip = Some(rect)));
-    }
-
     /// `poll`: twice a second at most, reads where the window is and saves it when it moved
     /// (written behind, coalesced), so a restart, an update or a crash reopens it there too.
     pub(crate) fn poll_window(&mut self) {
-        self.poll_tear();
-        if self.window.strip.is_some() && self.tab_layout() == crate::layout_state::TabLayout::Inbox {
-            // The inbox has no strip to drop a tab on.
-            self.window.strip = None;
-            let id = self.window.id.clone();
-            OPEN.with(|o| o.borrow_mut().iter_mut().filter(|w| w.id == id).for_each(|w| w.strip = None));
-        }
         if self.window.id.is_empty() || !self.persists() || (*self.clock - self.window.read_at.get()).abs() < 0.5 {
             return;
         }

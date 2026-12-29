@@ -10,7 +10,6 @@ use rune::Tracked;
 
 use super::model::{Row, is_worktree};
 use crate::App;
-use crate::layout_state::TabLayout;
 
 type CellVer = (u32, u64);
 
@@ -144,9 +143,6 @@ fn snap_stamp(s: &App, key: &ServerKey) -> SnapStamp {
 /// Snapshots this server's Inbox rows before leaving checkout, for multi-server Inbox rendering.
 /// Skips rebuilding when every tracked input for the checked-out server matches the last snapshot.
 pub fn snap(s: &mut App) {
-    if s.tab_layout() != TabLayout::Inbox {
-        return;
-    }
     let key = crate::servers::runtime::active(s).clone();
     let stamp = snap_stamp(s, &key);
     if Tracked::untracked(&s.sidebar_inbox).snap_stamps.get(&key) == Some(&stamp) {

@@ -1,85 +1,21 @@
 //! Opening windows: every window saved at the last quit at launch (Desktop's `restore`), and a
-//! new one in the running app (`window.new`, a torn-out tab).
-
-use std::collections::HashMap;
-
-use session_view::composer::mode::Mode;
+//! new one in the running app (`window.new`).
 
 use rune::{AppSpec, Display, WindowHandle, WindowSpec};
 
-use super::peer;
 use super::store::{self, Frame};
 use super::{Window, register};
-use crate::tabs::Tab;
-use crate::{App, Route};
-
-/// What a window opened from another starts with: the tabs it moves, each with its server, and
-/// their drafts. It shows them at once from their servers' shared copies (`servers::runtime`).
-pub struct Seed {
-    pub tabs: Vec<Tab>,
-    pub route: Route,
-    pub drafts: HashMap<String, String>,
-    /// The moving drafts' attachments, quotes and pills.
-    parked: HashMap<String, crate::restore::Parked>,
-    /// The moving drafts in shell mode, which they keep.
-    shell: Vec<String>,
-    default_dir: String,
-}
-
-impl Seed {
-    /// `tabs` (with their drafts) moving out of `s` into the new window, `route` showing, in
-    /// `s`'s session data.
-    pub fn from(s: &App, tabs: Vec<Tab>, route: Route) -> Seed {
-        Seed {
-            drafts: tabs.iter().filter_map(|t| Some((t.id.clone(), s.draft_text(&t.id)?))).collect(),
-            parked: tabs.iter().filter_map(|t| Some((t.id.clone(), s.draft_parked(&t.id)?))).collect(),
-            shell: tabs.iter().filter(|t| s.draft_mode(&t.id) == Mode::Shell).map(|t| t.id.clone()).collect(),
-            tabs,
-            route,
-            default_dir: (*s.default_dir).clone(),
-        }
-    }
-}
+use crate::App;
 
 impl App {
-    /// The window's first state: its saved tabs and page, then what its opener gave it.
+    /// Restore the window, then apply the requested Settings page if present.
     pub(crate) fn new_in(mut w: Window) -> App {
-        let seed = w.seed.take();
         let settings_target = w.settings_target.take();
         let mut app = App::new_window(w);
-        if let Some(seed) = seed {
-            app.plant(seed);
-        }
         if let Some((page, server)) = settings_target {
             app.open_settings_window_target(page, server);
         }
         app
-    }
-
-    fn plant(&mut self, seed: Seed) {
-        *self.default_dir = seed.default_dir;
-        *self.tabs = seed.tabs;
-        let r = self.kernel.slots.get_mut(&crate::restore::RESTORE);
-        r.drafts.extend(seed.drafts);
-        r.parked.extend(seed.parked);
-        for id in seed.shell {
-            self.kernel.slots.get_mut(&crate::add_menu::ADD_MENU).park(id, Mode::Shell);
-        }
-        *self.route = seed.route;
-        // Before the window's first turn: the page's server's copy comes in for this, and goes back.
-        peer::in_turn(self, |s| {
-            s.set_media_fetch();
-            s.show_draft();
-            s.save_tabs();
-        });
-    }
-
-    /// Draft `id`'s mode, the open one's from the composer.
-    pub(crate) fn draft_mode(&self, id: &str) -> Mode {
-        if self.kernel.slots.get(&crate::restore::RESTORE).shown.as_deref() == Some(id) {
-            return self.kernel.slots.get(&crate::add_menu::ADD_MENU).mode;
-        }
-        self.kernel.slots.get(&crate::add_menu::ADD_MENU).parked().find(|(k, _)| *k == id).map_or(Mode::Normal, |(_, m)| m)
     }
 
     /// The composer words kept for tab `id`, the open one's from the composer.
@@ -226,7 +162,6 @@ pub(super) fn open(s: &App, w: Window, frame: Option<Frame>, inactive: bool) -> 
     if !s.persists() || s.window.id.is_empty() {
         return None;
     }
-    // A torn-out tab's window joins the saved list only if it stays (`life`).
     if w.life.saved() {
         let mut ids = super::saved_ids();
         ids.push(w.id.clone());

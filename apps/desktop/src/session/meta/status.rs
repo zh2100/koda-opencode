@@ -5,8 +5,8 @@
 //!
 //! Pending permissions and forms load as Desktop's data store syncs them
 //! (`session.permission.sync`, `session.form.sync`): each session's once per connection, for the
-//! open session and what runs below it (`session/requests/model.ts`), an inactive tab whose family
-//! runs (`tab-strip.tsx`) and a root that works, for the Inbox (`inbox-settle-machine.ts`) and
+//! open session and what runs below it (`session/requests/model.ts`), and working roots
+//! for the Inbox (`inbox-settle-machine.ts`) and
 //! for Home's rows, so a row waiting on a person shows its unread dot as Desktop's does. The
 //! `permission.*` and `form.*` events keep them current (`session::events`).
 
@@ -17,12 +17,7 @@ use opencode_kit::client::Request;
 use opencode_kit::model::{Pending, SessionInfo};
 use rune::Tx;
 
-use crate::layout_state::TabLayout;
 use crate::{App, Route, Source};
-
-/// A tab's requests load this long after it shows, the next tab's 50 ms later (`tab-strip.tsx`).
-const TAB_DELAY: f64 = 0.3;
-const TAB_STEP: f64 = 0.05;
 
 /// A session's marks wherever it's listed (`useSessionTabAvatarState` for a root).
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
@@ -42,8 +37,6 @@ const RETRY_MAX: f64 = 30.0;
 /// Per-session pending-request fetch state on the current connection (absence means unread).
 #[derive(Clone, Copy, Debug, PartialEq)]
 enum SessionRead {
-    /// Inactive busy tab waiting out its stagger delay until `at` (`App::clock`).
-    Scheduled { at: f64 },
     /// A `Request::Pending` fetch stamped with `epoch` is currently in flight.
     InFlight { epoch: u64, attempts: u32 },
     /// A prior fetch failed transiently; retry at `at` (`App::clock`).
@@ -68,8 +61,8 @@ enum ReadEvent {
     /// connection (e.g. after execution ends, since server interrupt drops pending permissions
     /// without emitting `permission.replied`).
     Reread { session: String, directory: Option<String> },
-    /// Reconcile inactive busy tabs and advance scheduled/retry timers at `now`.
-    SyncTabs { tabs: Vec<(usize, String)>, now: f64 },
+    /// Advance retry timers at `now`.
+    Tick { now: f64 },
     /// A `Request::Pending` reply arrived for `session` at `epoch`.
     Settled { session: String, directory: Option<String>, epoch: u64, failed: bool, now: f64 },
     /// Connection dropped: forget all read marks and pending schedules.
@@ -82,9 +75,9 @@ enum ReadEffect {
 }
 
 /// Which sessions' pending requests this connection has read (`sync.run`'s done keys), the
-/// tabs waiting out their delay or retry backoff, and SSE arrival epochs so a delayed GET
+/// sessions waiting for retry, and SSE arrival epochs so a delayed GET
 /// snapshot never deletes a request that arrived over SSE while the GET was in flight.
-type StatusPollStamp = ([u64; 9], [u32; 9], u8, bool);
+type StatusPollStamp = ([u64; 8], [u32; 8]);
 
 #[derive(Default)]
 pub struct RequestReads {
@@ -120,7 +113,7 @@ impl RequestReads {
     }
 
     fn has_timers(&self) -> bool {
-        self.sessions.values().any(|s| matches!(s, SessionRead::Scheduled { .. } | SessionRead::Retry { .. }))
+        self.sessions.values().any(|s| matches!(s, SessionRead::Retry { .. }))
     }
 
     /// Stamps an SSE `permission.asked` / `form.created` arrival after every already-dispatched
@@ -155,7 +148,7 @@ impl RequestReads {
                 let attempts = match self.sessions.get(&key) {
                     Some(SessionRead::Read | SessionRead::InFlight { .. }) => return Vec::new(),
                     Some(SessionRead::Retry { attempts, .. }) => *attempts,
-                    Some(SessionRead::Scheduled { .. }) | None => 0,
+                    None => 0,
                 };
                 let epoch = self.next_epoch();
                 let (session, directory) = key.clone();
@@ -173,24 +166,14 @@ impl RequestReads {
                 self.sessions.insert(key, SessionRead::InFlight { epoch, attempts });
                 vec![ReadEffect::Fetch { session, directory, epoch }]
             }
-            ReadEvent::SyncTabs { tabs, now } => {
-                self.sessions.retain(|(id, dir), state| {
-                    !matches!(state, SessionRead::Scheduled { .. })
-                        || (dir.is_none() && tabs.iter().any(|(_, t)| t == id))
-                });
-                for (index, id) in tabs {
-                    self.sessions
-                        .entry((id, None))
-                        .or_insert(SessionRead::Scheduled { at: now + TAB_DELAY + TAB_STEP * index as f64 });
-                }
+            ReadEvent::Tick { now } => {
                 let mut effects = Vec::new();
                 let mut next: Option<f64> = None;
                 let mut due: Vec<(ReadKey, u32)> = Vec::new();
                 for (key, state) in &self.sessions {
                     match *state {
-                        SessionRead::Scheduled { at } if at <= now + 1e-9 => due.push((key.clone(), 0)),
                         SessionRead::Retry { at, attempts } if at <= now + 1e-9 => due.push((key.clone(), attempts)),
-                        SessionRead::Scheduled { at } | SessionRead::Retry { at, .. } => {
+                        SessionRead::Retry { at, .. } => {
                             next = Some(next.map_or(at, |m| m.min(at)));
                         }
                         SessionRead::InFlight { .. } | SessionRead::Read => {}
@@ -438,7 +421,6 @@ pub fn poll(s: &mut App, now: f64, tx: &mut Tx) -> bool {
     if !matches!(*s.source, Source::Live { requests: Some(_), .. }) {
         return false;
     }
-    let layout = s.tab_layout();
     let stamp_of = |s: &App| -> StatusPollStamp {
         (
             [
@@ -446,7 +428,6 @@ pub fn poll(s: &mut App, now: f64, tx: &mut Tx) -> bool {
                 rune::Tracked::version(&s.running),
                 rune::Tracked::version(&s.requests),
                 rune::Tracked::version(&s.pending),
-                rune::Tracked::version(&s.tabs),
                 rune::Tracked::version(&s.route),
                 rune::Tracked::version(&s.source),
                 rune::Tracked::version(&s.request_reads),
@@ -457,14 +438,11 @@ pub fn poll(s: &mut App, now: f64, tx: &mut Tx) -> bool {
                 rune::Tracked::id(&s.running),
                 rune::Tracked::id(&s.requests),
                 rune::Tracked::id(&s.pending),
-                rune::Tracked::id(&s.tabs),
                 rune::Tracked::id(&s.route),
                 rune::Tracked::id(&s.source),
                 rune::Tracked::id(&s.request_reads),
                 rune::Tracked::id(&s.queue.starts),
             ],
-            u8::from(layout == TabLayout::Inbox),
-            s.settings_open(),
         )
     };
     let rr = rune::Tracked::untracked(&s.request_reads);
@@ -489,39 +467,16 @@ pub fn poll(s: &mut App, now: f64, tx: &mut Tx) -> bool {
             s.read_global_forms(Some(&dir));
         }
     }
-    // The tab strip (top or side tabs): every session in an inactive tab's family that is running
-    // or holds cached requests (`tab-strip.tsx:516-528`, `UP-115`).
-    let shown = match &*s.route {
-        Route::Session { id, server } if server == crate::servers::runtime::active(s) => Some(s.root_of(id).to_owned()),
-        _ => None,
-    };
-    let tabs: Vec<(usize, String)> = if layout == TabLayout::Inbox {
-        Vec::new()
-    } else {
-        s.tabs
-            .iter()
-            .enumerate()
-            .filter(|(_, t)| !t.is_draft() && t.server == *crate::servers::runtime::active(s) && shown.as_deref() != Some(t.id.as_str()))
-            .flat_map(|(i, t)| {
-                s.family_request_ids(&t.id, false)
-                    .into_iter()
-                    .filter(|sid| !s.request_reads.is_read_or_active(sid))
-                    .map(move |sid| (i, sid))
-            })
-            .collect()
-    };
-    if !tabs.is_empty() || s.request_reads.has_timers() {
-        let effects = s.request_reads.step(ReadEvent::SyncTabs { tabs, now });
+    if s.request_reads.has_timers() {
+        let effects = s.request_reads.step(ReadEvent::Tick { now });
         apply_effects(s, effects, Some(tx));
     }
     // A live run or cached-request family may be waiting on a person. A saved busy timestamp is
     // not a live run: asking for its permissions/forms can boot a cold location just to draw the
     // Inbox (`inbox-model.ts:278-287`, `UP-115`).
-    if layout == TabLayout::Inbox || s.settings_open() {
-        for id in s.inbox_request_ids() {
-            if !s.request_reads.is_read_or_active(&id) {
-                s.read_requests(&id);
-            }
+    for id in s.inbox_request_ids() {
+        if !s.request_reads.is_read_or_active(&id) {
+            s.read_requests(&id);
         }
     }
     let rr = rune::Tracked::untracked(&s.request_reads);

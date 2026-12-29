@@ -1,6 +1,6 @@
 [package]
 name = "opencode-rune-setup"
-version = "2.0.1"
+version = "2.0.2"
 description = "Koda's Windows setup: per-user installation without administrator rights"
 edition.workspace = true
 license.workspace = true

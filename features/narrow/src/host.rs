@@ -1,6 +1,6 @@
 //! Object-safe host boundary for the narrow-window (<768 px) shell feature.
 
-use rune::{El, PointerPress, Tx};
+use rune::{El, Tx};
 use opencode_ui::palette::Pal;
 
 use crate::Narrow;
@@ -50,10 +50,6 @@ pub trait NarrowHost: opencode_kernel::AppEnv {
     fn stage_active(&self) -> bool {
         false
     }
-    /// Whether the chosen tab layout has a left sidebar when the window is wide.
-    fn layout_has_sidebar(&self) -> bool {
-        false
-    }
     /// Whether the Settings screen currently covers the active route.
     fn settings_open(&self) -> bool {
         false
@@ -68,22 +64,10 @@ pub trait NarrowHost: opencode_kernel::AppEnv {
         NarrowChrome::default()
     }
 
-    /// Currently active tab UID, if any.
-    fn current_tab_uid(&self) -> Option<String> {
-        None
-    }
-    /// Total number of open tabs in the window.
-    fn tab_count(&self) -> usize {
-        0
-    }
-    /// Pure-data descriptor of the single tab with `uid`, if present.
-    fn narrow_tab(&self, uid: &str) -> Option<NarrowTab> {
-        self.narrow_tabs().into_iter().find(|t| t.uid == uid)
-    }
-    /// Pure-data descriptors of every open tab, in strip order.
-    fn narrow_tabs(&self) -> Vec<NarrowTab> {
-        Vec::new()
-    }
+    /// Current Inbox session or draft, and the same visible rows as the wide sidebar.
+    fn current_entry(&self) -> Option<NarrowTab>;
+    fn inbox_count(&self) -> usize;
+    fn inbox_list(&self, p: &Pal) -> El;
     /// Renders the 16 pt project avatar badge for non-draft tab `uid`.
     fn tab_avatar(&self, p: &Pal, uid: &str) -> El {
         let _ = (p, uid);
@@ -123,17 +107,5 @@ pub trait NarrowHost: opencode_kernel::AppEnv {
     /// Navigates to Home (from the tabs drawer).
     fn toggle_home(&mut self, tx: &mut Tx) {
         let _ = tx;
-    }
-    /// Selects tab `uid` (from the tabs drawer).
-    fn select_tab(&mut self, uid: &str, tx: &mut Tx) {
-        let _ = (uid, tx);
-    }
-    /// Closes tab `uid` (from the tabs drawer's close button or middle-click).
-    fn close_tab(&mut self, uid: &str, tx: &mut Tx) {
-        let _ = (uid, tx);
-    }
-    /// Opens the context menu for tab `uid` on secondary press.
-    fn open_tab_menu(&mut self, uid: &str, press: PointerPress, tx: &mut Tx) {
-        let _ = (uid, press, tx);
     }
 }

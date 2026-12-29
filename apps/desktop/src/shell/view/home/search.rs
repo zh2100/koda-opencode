@@ -39,12 +39,11 @@ pub(super) fn field(s: &App, p: &Pal, selected: Option<&model::Project>, width: 
                 .on_input_change(|s: &mut App, _: &mut Tx| s.kernel.slots.get_mut(&crate::home_search::HOME_SEARCH).query_changed())
                 // The window's command keys first, as from the composer: Alt+Home back to the tab.
                 .on_input_key(|s: &mut App, ev, tx| {
-                    crate::tab_hints::key_down(s, ev, tx);
                     crate::keys::global(s, ev, tx) || s.home_search_key(ev, tx)
                 }),
         );
     if !s.search.text.is_empty() {
-        let (size, glyph) = if s.settings.home_search() { (24.0, 16.0) } else { (20.0, 20.0) };
+        let (size, glyph) = (20.0, 20.0);
         field = field.child(
             row()
                 .key("search-clear")
@@ -199,16 +198,11 @@ fn result_row(s: &App, p: &Pal, ses: &SessionInfo, selected: bool, show_project:
                 tx.instant();
             }
         })
-        .pointer_buttons([rune::PointerButton::Middle])
         .on_press_tx(move |s: &mut App, tx: &mut Tx| {
             if s.session(&id).is_none()
                 && let Some(ses) = s.kernel.slots.get(&crate::home_search::HOME_SEARCH).search.exact().filter(|x| x.id == id).cloned()
             {
                 s.sessions.push(ses);
-            }
-            // In the background the search stays open (`search.ts` `select`).
-            if super::opens_in_background(tx) {
-                return s.open_in_background(&id);
             }
             s.open_home_result(&id, tx);
         })

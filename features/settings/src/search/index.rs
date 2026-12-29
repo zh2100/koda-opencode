@@ -56,8 +56,6 @@ pub fn index(s: &dyn SettingsHost) -> Vec<Entry> {
         .or_else(|| servers.first())
         .cloned()
         .unwrap_or_else(pages::servers::inventory::fallback_own);
-    let new_nav = s.settings().new_navigation_enabled();
-    let proto = !new_nav && s.settings().navigation_prototype();
     for (page, target, title, section, description, keywords) in ROWS {
         if matches!(page, Page::Servers | Page::Models) && !selected.availability.can_index() {
             continue;
@@ -73,129 +71,6 @@ pub fn index(s: &dyn SettingsHost) -> Vec<Entry> {
             *description,
             keywords,
         );
-    }
-    if crate::new_navigation::available() {
-        add(
-            Page::Experimental,
-            "settings-new-navigation",
-            key!("navigation.experiment.title"),
-            None,
-            Some(key!("navigation.experiment.description")),
-            "new navigation sidebar tabs sessions experiment",
-        );
-    }
-    if new_nav {
-        add(
-            Page::General,
-            "settings-navigation-mode",
-            key!("navigation.setting.mode.title"),
-            Some(key!("navigation.page.title")),
-            Some(key!("navigation.setting.mode.description")),
-            "tabs sessions navigation sidebar",
-        );
-        if s.settings().new_navigation.mode == crate::new_navigation::NavMode::Tabs {
-            add(
-                Page::General,
-                "settings-navigation-tab-position",
-                key!("navigation.setting.tabPosition.title"),
-                Some(key!("navigation.page.title")),
-                Some(key!("navigation.setting.tabPosition.description")),
-                "top side tabs position",
-            );
-        } else {
-            add(
-                Page::General,
-                "settings-navigation-group-by",
-                key!("navigation.setting.groupBy.title"),
-                Some(key!("navigation.page.title")),
-                Some(key!("navigation.setting.groupBy.description")),
-                "group status project server",
-            );
-            add(
-                Page::General,
-                "settings-navigation-row-details",
-                key!("navigation.setting.rowDetails.title"),
-                Some(key!("navigation.page.title")),
-                Some(key!("navigation.setting.rowDetails.description")),
-                "compact detailed custom row details layout",
-            );
-            add(
-                Page::General,
-                "settings-navigation-show",
-                key!("navigation.setting.show.title"),
-                Some(key!("navigation.page.title")),
-                Some(key!("navigation.setting.show.description")),
-                "show count sessions week all",
-            );
-            add(
-                Page::General,
-                "settings-navigation-row-actions",
-                key!("navigation.setting.rowActions.title"),
-                Some(key!("navigation.page.title")),
-                Some(key!("navigation.setting.rowActions.description")),
-                "hover actions archive pin read hide",
-            );
-            add(
-                Page::General,
-                "settings-navigation-subagents",
-                key!("navigation.setting.subagents.title"),
-                Some(key!("navigation.page.title")),
-                Some(key!("navigation.setting.subagents.description")),
-                "subagents children nested",
-            );
-            add(
-                Page::General,
-                "settings-navigation-archived",
-                key!("navigation.setting.archived.title"),
-                Some(key!("navigation.page.title")),
-                Some(key!("navigation.setting.archived.description")),
-                "archived hidden sessions",
-            );
-            add(
-                Page::General,
-                "settings-navigation-runningAtBottom",
-                key!("navigation.setting.runningAtBottom.title"),
-                Some(key!("navigation.page.title")),
-                Some(key!("navigation.setting.runningAtBottom.description")),
-                "running working bottom shelf",
-            );
-            add(
-                Page::General,
-                "settings-navigation-auto-archive",
-                key!("navigation.setting.autoArchive.title"),
-                Some(key!("navigation.page.title")),
-                Some(key!("navigation.setting.autoArchive.description")),
-                "auto archive days inactive",
-            );
-        }
-    }
-    if proto {
-        add(
-            Page::General,
-            "settings-navigation",
-            key!("settings.general.row.navigation.title"),
-            None,
-            Some(key!("settings.general.row.navigation.description")),
-            "tabs list navigation sidebar mode layout vertical horizontal",
-        );
-        if s.settings().navigation() == crate::Navigation::Tabs {
-            add(
-                Page::General,
-                "settings-tab-position",
-                key!("settings.general.row.tabPosition.title"),
-                None,
-                None,
-                "top side tabs position vertical horizontal",
-            );
-            add(
-                Page::General,
-                "settings-tab-grouping",
-                key!("settings.general.row.tabGrouping.title"),
-                None,
-                None,
-                "group tabs project server none",
-            );
-        }
     }
     if cfg!(target_os = "macos") {
         add(

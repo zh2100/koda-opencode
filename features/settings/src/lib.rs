@@ -12,12 +12,8 @@
 extern crate ureq_web as ureq;
 pub mod host;
 pub mod jobs;
-mod mode_card;
-mod navigation_mode;
 mod provider_persistence;
-pub mod new_navigation;
 pub mod pages;
-pub mod row_layout;
 mod rows;
 pub use rows::*;
 pub mod prefs;
@@ -35,12 +31,12 @@ pub use host::{
 };
 pub use jobs::{SettingsJob, SettingsReply, SettingsRequest, apply_reply, execute_request};
 pub use prefs::{
-    BackgroundActivity, Choice, FileLinks, FollowUp, Navigation, Organize, QuestionSubmitKey,
-    SOUNDS, Sounds, StartIn, TabGrouping, TimelineWidth, TitlebarPosition, Worktree,
+    BackgroundActivity, Choice, FileLinks, FollowUp, QuestionSubmitKey,
+    SOUNDS, Sounds, StartIn, TimelineWidth, TitlebarPosition, Worktree,
 };
 pub use types::{
     CODE_FONTS, DockPlacement, Font, NotifyKind, NotifyKinds, ReduceMotion, Scheme, TERMINAL_FONTS,
-    TabLayout, TerminalMarkShell, TextRenderer, UI_FONTS, ZOOM_LEVELS, ZOOM_MAX, ZOOM_MIN,
+    TerminalMarkShell, TextRenderer, UI_FONTS, ZOOM_LEVELS, ZOOM_MAX, ZOOM_MIN,
     css_family, custom_name, font_index, step_zoom,
 };
 pub const OVERLAY_ID: &str = "dialog.settings";
@@ -95,31 +91,16 @@ pub struct Settings {
     pub terminal_font_name: String,
     /// Rune records the last minute of frames for ⌘⇧⌥R (`glitch`); on by default.
     pub record_glitches: bool,
-    /// Desktop's Interface layout (`appearance.tabLayout`): top tabs unless changed. The shell
-    /// renders [`Settings::effective_tab_layout`].
-    pub tab_layout: TabLayout,
-    /// The navigation prototype's Tabs or List (`appearance.navigation`, #64668).
-    pub navigation: Navigation,
-    /// The navigation prototype's Group tabs (`appearance.tabGrouping`, anomalyco/opencode#66350).
-    /// The shell reads [`Settings::tab_grouping`].
-    pub tab_grouping: TabGrouping,
     /// One side panel open state for every session tab instead of one per tab (`general.sharedSidePanel`, #64950).
     pub shared_side_panel: bool,
     /// Questions answer from the composer instead of Classic (Desktop's `general.questionComposer`,
     /// Settings › Experimental › New question UI, `opencode#66825`). Only local and dev builds offer
     /// it, on by default there.
     pub question_composer: Option<bool>,
-    /// Experimental side tab groups (`general.tabGroups`, #64407): opt-in (`false` by default).
-    pub tab_groups: Option<bool>,
-    /// Experimental › Sidebar sections (`rune.settings`): opt-in.
-    pub sidebar_sections: Option<bool>,
     /// Smooth timeline motion (`smoothTimelineV2`, default false). Read [`Settings::smooth_timeline`].
     pub smooth_timeline: Option<bool>,
     /// High-readability timeline (`readability`, default false): calibrated contrast, prose measure, and tuned typography.
     pub readability: Option<bool>,
-    /// Experimental › Snooze tabs (`snoozeTabs`, Rune's own, off by default): a tab's menu puts it
-    /// away for a while and it comes back on its own (`apps/desktop/src/shell/tabs/snooze`).
-    pub snooze_tabs: Option<bool>,
     /// Flatten Code Mode scripts into native rows (`newCodeModeTimeline`, `opencode#67515`).
     pub new_code_mode_timeline: Option<bool>,
     /// macOS: Option in the terminal is Meta (Esc and the key, for a shell's word motions) instead
@@ -159,8 +140,6 @@ pub struct Settings {
     pub mobile_titlebar: TitlebarPosition,
     /// The ChatGPT plan welcome has shown (Desktop's `chatgpt-plan-welcome.v1`).
     pub chatgpt_welcome_seen: bool,
-    /// Experimental › Organize vertical sidebar (`general.sidebarOrganize`).
-    pub sidebar_organize: Organize,
     /// Notifications › Sound effects (`sounds`).
     pub sounds: Sounds,
     /// Shortcuts the user changed (`keybinds`): command id to keybind, "none" for unbound.
@@ -181,8 +160,6 @@ pub struct Settings {
     pub scroll_to_bottom_on_submit: bool,
     /// Preferences › Timeline › Open file links in (Rune's own `fileLinks`).
     pub file_links: FileLinks,
-    /// Experimental › New navigation (`settings.v3` -> `navigation`, `opencode#67793`).
-    pub new_navigation: new_navigation::NavigationSettings,
 }
 impl Default for Settings {
     fn default() -> Self {
@@ -206,16 +183,10 @@ impl Default for Settings {
             code_font_name: String::new(),
             terminal_font_name: String::new(),
             record_glitches: true,
-            tab_layout: TabLayout::default(),
-            navigation: Navigation::default(),
-            tab_grouping: TabGrouping::default(),
             shared_side_panel: false,
             question_composer: None,
-            tab_groups: None,
-            sidebar_sections: None,
             smooth_timeline: None,
             readability: None,
-            snooze_tabs: None,
             new_code_mode_timeline: None,
             terminal_option_meta: false,
             terminal_marks: Vec::new(),
@@ -236,7 +207,6 @@ impl Default for Settings {
             mobile_diff_wrap: true,
             mobile_titlebar: TitlebarPosition::default(),
             chatgpt_welcome_seen: false,
-            sidebar_organize: Organize::default(),
             sounds: Sounds::default(),
             keybinds: BTreeMap::new(),
             keep_screen_active: false,
@@ -248,7 +218,6 @@ impl Default for Settings {
             wrap_code_blocks: false,
             scroll_to_bottom_on_submit: true,
             file_links: FileLinks::default(),
-            new_navigation: new_navigation::NavigationSettings::default(),
         }
     }
 }
@@ -264,14 +233,8 @@ impl Settings {
                 "backgroundNoticeShown".into(),
                 json!(self.background_notice_shown),
             );
-            if let Some(on) = self.tab_groups {
-                m.insert("tabGroups".into(), json!(on));
-            }
             if let Some(on) = self.question_composer {
                 m.insert("questionComposer".into(), json!(on));
-            }
-            if let Some(on) = self.sidebar_sections {
-                m.insert("sidebarSections".into(), json!(on));
             }
             if let Some(on) = self.smooth_timeline {
                 m.insert("smoothTimelineV2".into(), json!(on));
@@ -280,25 +243,12 @@ impl Settings {
             if let Some(on) = self.readability {
                 m.insert("readability".into(), json!(on));
             }
-            if let Some(on) = self.snooze_tabs {
-                m.insert("snoozeTabs".into(), json!(on));
-            }
             if let Some(on) = self.new_code_mode_timeline {
                 m.insert("newCodeModeTimeline".into(), json!(on));
             }
         }
         v
     }
-    /// Experimental › Sidebar sections: off unless turned on.
-    pub fn sidebar_sections(&self) -> bool {
-        self.sidebar_sections.unwrap_or(false)
-    }
-    /// Experimental › Tab groups (`general.tabGroups`, #64407): opt-in (`false` by default) in
-    /// every build while preserving any explicit `Some(true)` / `Some(false)` saved by the user.
-    pub fn tab_groups(&self) -> bool {
-        self.tab_groups.unwrap_or(false)
-    }
-    /// Experimental › Smooth timeline (deliveries, text reveals, rolling counts): off unless turned on.
     fn to_json_base(&self) -> Value {
         json!({
             "showAgentPicker": self.show_agent,
@@ -315,9 +265,7 @@ impl Settings {
             "codeFont": if self.code_font_name.is_empty() { CODE_FONTS[self.code_font.min(CODE_FONTS.len() - 1)].name } else { self.code_font_name.as_str() },
             "terminalFontName": self.terminal_font_name,
             "developer": { "rewind": self.record_glitches },
-            "tabLayout": self.tab_layout.name(),
-            "navigation": self.navigation.name(),
-            "tabGrouping": self.tab_grouping.name(),
+            "tabLayout": stored::INBOX_LAYOUT,
             "sharedSidePanel": self.shared_side_panel,
             "terminal": { "optionAsMeta": self.terminal_option_meta, "marks": self.terminal_marks },
             "language": self.language,
@@ -330,7 +278,6 @@ impl Settings {
             "mobileDiffWrap": self.mobile_diff_wrap,
             "mobileTitlebarPosition": self.mobile_titlebar.name(),
             "chatgptPlanWelcomeSeen": self.chatgpt_welcome_seen,
-            "sidebarOrganize": self.sidebar_organize.name(),
             "sounds": self.sounds.to_json(),
             "keybinds": self.keybinds,
             "keepScreenActive": self.keep_screen_active,
@@ -341,7 +288,6 @@ impl Settings {
             "wrapCodeBlocks": self.wrap_code_blocks,
             "scrollToBottomOnSubmit": self.scroll_to_bottom_on_submit,
             "fileLinks": self.file_links.name(),
-            "navigation": self.new_navigation.to_json(),
         })
     }
     pub fn from_json(v: &Value) -> Settings {
@@ -389,30 +335,10 @@ impl Settings {
                 .unwrap_or("")
                 .to_owned(),
             record_glitches: v["developer"]["rewind"].as_bool().unwrap_or(true),
-            // Files from before the setting read as Desktop's default; Desktop nests it under
-            // `appearance`, which here is the colour scheme.
-            tab_layout: TabLayout::parse(
-                v["tabLayout"]
-                    .as_str()
-                    .or_else(|| v["appearance"]["tabLayout"].as_str()),
-            ),
-            navigation: Navigation::parse(
-                v["navigation"]
-                    .as_str()
-                    .or_else(|| v["appearance"]["navigation"].as_str()),
-            ),
-            tab_grouping: TabGrouping::parse(
-                v["tabGrouping"]
-                    .as_str()
-                    .or_else(|| v["appearance"]["tabGrouping"].as_str()),
-            ),
             shared_side_panel: v["sharedSidePanel"].as_bool().unwrap_or(false),
             question_composer: v["questionComposer"].as_bool(),
-            tab_groups: v["tabGroups"].as_bool(),
-            sidebar_sections: v["sidebarSections"].as_bool(),
             smooth_timeline: v["smoothTimelineV2"].as_bool(),
             readability: v["readability"].as_bool(),
-            snooze_tabs: v["snoozeTabs"].as_bool(),
             new_code_mode_timeline: v["newCodeModeTimeline"].as_bool(),
             terminal_option_meta: v["terminal"]["optionAsMeta"].as_bool().unwrap_or(false),
             terminal_marks: v["terminal"]["marks"]
@@ -470,7 +396,6 @@ impl Settings {
                 })
                 .unwrap_or_default(),
             chatgpt_welcome_seen: v["chatgptPlanWelcomeSeen"].as_bool().unwrap_or(false),
-            sidebar_organize: Organize::parse(v["sidebarOrganize"].as_str()),
             sounds: if v["sounds"].is_object() {
                 Sounds::from_json(&v["sounds"])
             } else {
@@ -495,66 +420,6 @@ impl Settings {
                 .as_bool()
                 .unwrap_or(d.scroll_to_bottom_on_submit),
             file_links: FileLinks::parse(v["fileLinks"].as_str()),
-            new_navigation: new_navigation::NavigationSettings::from_json(&v["navigation"]),
-        }
-    }
-    /// Experimental › Organize vertical sidebar › Consolidated (`navigationPrototype`, `settings/model.tsx`).
-    pub fn navigation_prototype(&self) -> bool {
-        !self.new_navigation_enabled()
-            && self.sidebar_organize.effective() == Organize::Consolidated
-    }
-    /// Search lives on Home and the sidebar has no Search button: Consolidated prototype, or New
-    /// navigation's Sessions mode (`settings/model.tsx:659`, `opencode#67795`).
-    pub fn home_search(&self) -> bool {
-        self.navigation_prototype()
-            || (self.new_navigation_enabled()
-                && self.new_navigation.mode == crate::new_navigation::NavMode::Sessions)
-    }
-    /// The navigation prototype's List, else Tabs (`navigation`, `settings/model.tsx`).
-    pub fn navigation(&self) -> Navigation {
-        if self.navigation_prototype() {
-            self.navigation
-        } else {
-            Navigation::Tabs
-        }
-    }
-    /// How open tabs are grouped: only under Consolidated, else not at all (`tabGrouping`,
-    /// `settings/model.tsx:538-540`).
-    pub fn tab_grouping(&self) -> TabGrouping {
-        if self.navigation_prototype() {
-            self.tab_grouping
-        } else {
-            TabGrouping::None
-        }
-    }
-    /// Whether the New navigation experiment is switched on and offered by this build.
-    pub fn new_navigation_enabled(&self) -> bool {
-        new_navigation::available() && self.new_navigation.enabled
-    }
-    /// The shell layout (`tabLayout`, `settings/model.tsx`).
-    pub fn effective_tab_layout(&self) -> TabLayout {
-        if self.new_navigation_enabled() {
-            return match (self.new_navigation.mode, self.new_navigation.tab_position) {
-                (new_navigation::NavMode::Tabs, new_navigation::TabPosition::Top) => {
-                    TabLayout::Horizontal
-                }
-                _ => TabLayout::Vertical,
-            };
-        }
-        let forced = self.navigation_prototype()
-            && (self.navigation == Navigation::List || self.tab_layout == TabLayout::Inbox);
-        if forced {
-            TabLayout::Vertical
-        } else {
-            self.tab_layout
-        }
-    }
-    /// Where tabs sit under the prototype's Tabs mode (`tabPosition`), preserved while List forces side tabs.
-    pub fn tab_position(&self) -> TabLayout {
-        if self.tab_layout == TabLayout::Horizontal {
-            TabLayout::Horizontal
-        } else {
-            TabLayout::Vertical
         }
     }
     /// The zoom as a whole percentage, as Appearance › Zoom names it.
@@ -731,7 +596,7 @@ pub fn settings_key(host: &mut dyn SettingsHost, ev: &KeyEvent, tx: &mut Tx) -> 
 }
 /// Escape or Back to app leaves Settings (no-op on root pages in a dedicated Settings window).
 pub fn back_to_app(host: &mut dyn SettingsHost, tx: &mut Tx) {
-    if host.is_settings_window() || host.try_navigate_back_from_settings(tx) {
+    if host.is_settings_window() {
         return;
     }
     close_settings(host);

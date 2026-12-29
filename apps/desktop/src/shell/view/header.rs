@@ -152,9 +152,9 @@ pub(crate) fn header_in(s: &App, p: &Pal, info: Option<&SessionInfo>, _t: Option
                 .h(28.0)
                 .motion(crate::panels::view::SIDE_SPRING)
         }));
-    // Official `--session-header-inset-end`: `10px` when vertical tabs / Inbox, `12px` in Top tabs
+    // Official Inbox `--session-header-inset-end`: `10px`
     // (`packages/app/src/shell/shell.tsx:217`, `session-identity-header.tsx:57`, `.css:97`).
-    let inset_end = if s.tab_layout().has_sidebar() { 10.0 } else { 12.0 };
+    let inset_end = 10.0;
     row()
         .key(header_key(scope))
         .h(48.0)

@@ -59,8 +59,6 @@ pub fn draft_key(route: &RestoreRoute) -> Option<String> {
 /// Pure-data descriptor of one open window tab relevant to restoration and persistence.
 #[derive(Clone, Debug, PartialEq, Eq, Hash)]
 pub struct RestoreTab {
-    /// Unique tab identifier in the window (`Tab::uid`).
-    pub uid: String,
     /// Session ID or draft ID (`draft_...`).
     pub id: String,
     /// Server the session lives on, or where a draft's session will start.

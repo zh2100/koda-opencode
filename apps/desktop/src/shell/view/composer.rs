@@ -291,7 +291,6 @@ impl ComposerHost for App {
     fn composer_on_change(&mut self, tx: &mut Tx) {
         crate::dictation::dismiss_error(self);
         crate::plugin_host::services::composer_state::on_composer_edit(self);
-        crate::tab_hints::cancel(self, tx);
         if self.composer_typed() {
             // The + button and the pickers fade out over 200 ms (`editor.tsx:178-182`).
             tx.animated();
@@ -314,7 +313,6 @@ impl ComposerHost for App {
         true
     }
     fn composer_on_key(&mut self, ev: &KeyEvent, tx: &mut Tx) -> bool {
-        crate::tab_hints::key_down(self, ev, tx);
         // editor.tsx:343, 387-395: on touch, Return writes a line and Mod+Return submits (never stops).
         if ev.key == Key::Enter && self.composer_docked_actions() && !self.composer.is_composing() {
             if ev.mods.cmd || ev.mods.ctrl {

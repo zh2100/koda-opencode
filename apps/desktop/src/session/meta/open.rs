@@ -2,7 +2,6 @@ use opencode_kit::client::Request;
 use rune::Tx;
 
 use crate::pickers::PickerHost as _;
-use crate::tabs::Tab;
 use crate::{App, Route, Source, flag};
 
 impl App {
@@ -35,43 +34,6 @@ impl App {
         }
     }
 
-    /// Opens a session as a tab behind the page that shows (Desktop's `open` with `background`,
-    /// `home/sessions/controller.tsx:567-586`): the page stays, its messages aren't read yet and
-    /// its project isn't touched.
-    pub fn open_in_background(&mut self, id: &str) {
-        if self.tab_layout() == crate::layout_state::TabLayout::Inbox {
-            return;
-        }
-        let root = self.root_of(id).to_owned();
-        let here = crate::servers::runtime::active(self);
-        if self.tabs.iter().any(|t| t.is(here, &root) && !t.is_draft()) {
-            return;
-        }
-        let (title, directory) = self.session(&root).map(|s| (s.title.clone(), s.directory.clone())).unwrap_or_default();
-        self.tabs.push(Tab::session(root, title, directory));
-        self.save_tabs();
-    }
-
-    /// Leaving the Inbox layout opens a tab for the currently routed session's root
-    /// (`packages/app/src/shell/titlebar/route-machine.ts:136`, `opencode#66496`).
-    pub(crate) fn ensure_routed_session_tab(&mut self) {
-        let Route::Session { id, server } = (*self.route).clone() else { return };
-        let root = crate::servers::runtime::with_server(self, &server, |s| s.root_of(&id).to_owned())
-            .unwrap_or_else(|| id.clone());
-        if self.tabs.iter().any(|t| t.is(&server, &root) && !t.is_draft()) {
-            return;
-        }
-        let (title, directory) = crate::servers::runtime::with_server(self, &server, |s| {
-            s.session(&root)
-                .or_else(|| s.inbox_archived().iter().find(|a| a.id == root))
-                .map(|i| (i.title.clone(), i.directory.clone()))
-        })
-        .flatten()
-        .unwrap_or_default();
-        self.tabs.push(Tab::session(root, title, directory).on(server));
-        self.save_tabs();
-    }
-
     /// Commits the input destination immediately; the transcript can still be loading.
     pub(crate) fn open_now(&mut self, id: &str, tx: &mut Tx) {
         // What the session's screen draws from plugins is there in its first frame.
@@ -96,9 +58,8 @@ impl App {
         crate::session_state::opened(self, id, tx);
         // Its own draft is in the composer on the first frame.
         let _ = self.show_draft();
-        // Use `page_tab::root_of` so a restored subagent route keeps its held root tab before its
-        // `SessionInfo` lands from `Request::Lookup`, rather than spawning a tab for the child id.
-        let root = crate::launch::saved::page_tab::root_of(self, id).to_owned();
+        // A restored subagent keeps its saved root while Lookup loads the family.
+        let root = self.panel_root(id).to_owned();
         // As in Desktop, you can type straight away, handing focus on from whatever control held it
         // when the session opened (including a titlebar button or side panel via a tab shortcut,
         // `session/composer/focus.tsx` #64418/#64504). A subagent's page waits for a click into its
@@ -119,12 +80,6 @@ impl App {
         crate::windows::peer::touch(self);
         // The Inbox layout lists sessions in place of tabs, so routing to a session opens no tab
         // (`packages/app/src/shell/titlebar/route-sync.ts:186`, `opencode#66496`).
-        let here = crate::servers::runtime::active(self);
-        if self.tab_layout() != crate::layout_state::TabLayout::Inbox && !self.tabs.iter().any(|t| t.is(here, &root) && !t.is_draft()) {
-            let (title, directory) = self.session(&root).map(|s| (s.title.clone(), s.directory.clone())).unwrap_or_default();
-            self.tabs.push(Tab::session(root.clone(), title, directory));
-            self.save_tabs();
-        }
         self.record_inbox_shown();
         if let Some(pid) = self.session(&root).and_then(|s| self.project_for_session(s)).map(|p| p.id.clone()) {
             self.touch_project(&pid);

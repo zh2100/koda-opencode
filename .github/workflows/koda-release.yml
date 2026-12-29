@@ -19,7 +19,7 @@ permissions:
 concurrency: ${{ inputs.publish_from && 'koda-rune-publish' || 'koda-rune-release' }}
 
 env:
-  KODA_VERSION: '2.0.1'
+  KODA_VERSION: '2.0.2'
   KODA_CLI_VERSION: '2.6.7'
   KODA_BUILD_CHANNEL: local
   KODA_BUNDLE_CLI: '1'
@@ -44,11 +44,9 @@ jobs:
           - { os: windows, arch: arm64, runner: windows-2025 }
           - { os: linux, arch: x64, runner: ubuntu-24.04 }
           - { os: linux, arch: arm64, runner: ubuntu-24.04-arm }
-          - { os: macos, arch: arm64, runner: macos-26 }
-          - { os: macos, arch: x64, runner: macos-26-intel }
     runs-on: ${{ matrix.runner }}
     timeout-minutes: 240
-    steps:
+    steps: &package
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           persist-credentials: false
@@ -86,6 +84,28 @@ jobs:
           compression-level: 0
           retention-days: 5
 
+  macos-arm64:
+    if: github.repository == 'zh2100/koda-opencode' && github.ref == 'refs/heads/koda-v2.0-workspace' && !inputs.publish_from && !inputs.source_sha
+    strategy:
+      matrix:
+        include:
+          - { os: macos, arch: arm64, runner: macos-26 }
+    name: build (${{ matrix.os }}, ${{ matrix.arch }}, ${{ matrix.runner }})
+    runs-on: ${{ matrix.runner }}
+    timeout-minutes: 240
+    steps: *package
+
+  macos-x64:
+    if: github.repository == 'zh2100/koda-opencode' && github.ref == 'refs/heads/koda-v2.0-workspace' && !inputs.publish_from && !inputs.source_sha
+    strategy:
+      matrix:
+        include:
+          - { os: macos, arch: x64, runner: macos-26-intel }
+    name: build (${{ matrix.os }}, ${{ matrix.arch }}, ${{ matrix.runner }})
+    runs-on: ${{ matrix.runner }}
+    timeout-minutes: 240
+    steps: *package
+
   publish:
     needs: build
     if: >-
@@ -120,7 +140,7 @@ jobs:
           github-token: ${{ github.token }}
           run-id: ${{ env.SOURCE_RUN }}
           digest-mismatch: error
-          pattern: ${{ inputs.publish_from && 'koda-{windows,linux}-*' || 'koda-*' }}
+          pattern: koda-{windows,linux}-*
           path: dist
       - name: Check packages and publish the release
         working-directory: dist
@@ -144,28 +164,22 @@ jobs:
               files+=("$name")
             done
           }
-          macs=()
           for arch in x64 arm64; do
             collect windows "$arch" Koda-"$KODA_VERSION"-windows-"$arch"{-setup.exe,.tar.zst,.zip}
             collect linux "$arch" Koda-"$KODA_VERSION"-linux-"$arch".{AppImage,deb,rpm}
-            if [[ $SOURCE_RUN == "$GITHUB_RUN_ID" ]]; then
-              collect macos "$arch" Koda-"$KODA_VERSION"-macos-"$arch".{dmg,zip}
-              macs+=("$arch")
-            fi
           done
           for file in "${files[@]}"; do test -s "$file"; done
           sha256sum "${files[@]}" > SHA256SUMS.txt
           cat > notes.md <<'NOTES'
           Koda Rune 桌面正式版，内含 CLI、浏览器和 Office 预览引擎。请根据处理器选择 x64 或 ARM64。
 
+          **2.0.2 更新**：会话统一采用收件箱布局。宽窗口在左侧列出会话，窄窗口可从标题栏打开同一份列表。旧的顶部和侧边标签页布局自动切换到收件箱，保留草稿、固定会话和其他偏好设置。
+
           - Windows：下载安装 `-setup.exe`。ZIP 为便携版，`.tar.zst` 用于更新。安装器未签署 Authenticode。安装版可从 Koda 2 分支检查签名更新。
           - Linux：可选择 AppImage、DEB 或 RPM，AppImage 需赋予执行权限。建议使用 Ubuntu 24.04 或同等版本系统。
 
           Linux 和 macOS 请从本页手动更新。下载后可通过 SHA256SUMS.txt 核对文件完整性。
           NOTES
-          if (( ${#macs[@]} )); then
-            printf '\nmacOS 13+ 已发布架构：%s（x64 适用 Intel，arm64 适用 Apple 芯片）。请将 DMG 中的 Koda 拖入「应用程序」。使用临时签名，未经 Apple 公证，系统可能阻止打开。\n' "${macs[*]}" >> notes.md
-          fi
           printf '\n[GitHub 构建记录](https://github.com/%s/actions/runs/%s) · 源码 `%s`\n' "$GH_REPO" "$SOURCE_RUN" "$SOURCE_SHA" >> notes.md
           if [[ $SOURCE_RUN == "$GITHUB_RUN_ID" ]]; then
             gh release create "$tag" --draft --latest=false --target "$SOURCE_SHA" --title "Koda Rune $KODA_VERSION" --notes-file notes.md
@@ -179,3 +193,23 @@ jobs:
           gh release view "$tag" --json assets --jq '.assets[] | [.digest,.name] | @tsv' > remote.tsv
           while read -r digest file; do grep -Fx "sha256:$digest"$'\t'"$file" remote.tsv; done < SHA256SUMS.txt
           gh release edit "$tag" --notes-file notes.md --draft=false --latest=false
+
+  append-arm64:
+    needs: [macos-arm64, publish]
+    permissions:
+      actions: read
+      contents: write
+    uses: ./.github/workflows/koda-macos.yml
+    with:
+      arch: arm64
+      reuse_run: ${{ format('{0}', github.run_id) }}
+
+  append-x64:
+    needs: [macos-x64, publish]
+    permissions:
+      actions: read
+      contents: write
+    uses: ./.github/workflows/koda-macos.yml
+    with:
+      arch: x64
+      reuse_run: ${{ format('{0}', github.run_id) }}

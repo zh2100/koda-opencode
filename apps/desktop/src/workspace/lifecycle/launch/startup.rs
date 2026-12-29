@@ -60,17 +60,15 @@ fn step(state: &mut State, stage: Stage, now: f64) -> Effects {
             changed: false,
             wake_after: Some(Duration::from_secs_f64((*until - now).max(0.0))),
         },
-        State::Loading { progress } if stage == Stage::Connected => {
-            *progress = 100;
-            *state = State::Completing { until: now + 0.28 };
-            Effects { changed: true, wake_after: Some(Duration::from_millis(280)) }
-        }
         State::Loading { progress } => {
             let target = match stage {
                 Stage::Waiting => 4,
                 Stage::Probing => 72,
-                Stage::Offline => 88,
-                Stage::Connected => 100,
+                Stage::Offline => return Effects { changed: false, wake_after: None },
+                Stage::Connected => {
+                    *state = State::Completing { until: now + 0.28 };
+                    return Effects { changed: true, wake_after: Some(Duration::from_millis(280)) };
+                }
             };
             let next = (*progress).saturating_add(3).min(target);
             let changed = next != *progress;
@@ -84,15 +82,17 @@ fn stage(s: &App) -> Option<Stage> {
     let phase = s.launch.phase(crate::servers::runtime::active(s).as_str())?;
     Some(match phase {
         Phase::Waiting { .. } => Stage::Waiting,
-        Phase::Probing { .. } => Stage::Probing,
-        Phase::Offline { .. } | Phase::Unlisted => Stage::Offline,
+        Phase::Probing { again: None, .. } => Stage::Probing,
+        Phase::Offline { .. } | Phase::Unlisted | Phase::Probing { again: Some(_), .. } => Stage::Offline,
         Phase::Connected => Stage::Connected,
     })
 }
 
 /// The progress shown by the first live window, or none for fixtures and already-ready windows.
 pub(crate) fn progress(s: &App) -> Option<u8> {
-    (s.live() && stage(s).is_some() && s.launch.startup.visible()).then(|| s.launch.startup.progress())
+    // Leave the recovery actions in packages/app/src/session/route.tsx and Home accessible
+    // while the launch machine retries. Only a real connection can complete startup.
+    (s.live() && stage(s)? != Stage::Offline && s.launch.startup.visible()).then(|| s.launch.startup.progress())
 }
 
 /// Advances the first-window startup presentation from the actual local service phase.

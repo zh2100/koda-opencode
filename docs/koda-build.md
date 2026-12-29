@@ -112,7 +112,7 @@ Remove-Item Env:KODA_BUNDLE_CLI, Env:OPENCODE_RUNE_BUNDLE_CLI, Env:KODA_SKIP_CAR
 
 | 变量 | 用途 |
 | --- | --- |
-| `KODA_VERSION` | 应用版本，例如 `2.0.1` |
+| `KODA_VERSION` | 应用版本，例如 `2.0.2` |
 | `KODA_BUILD_CHANNEL` | 构建通道，例如 `local`、`dev`、`beta` 或 `stable` |
 | `KODA_CLI_VERSION` | 要下载的 CLI 精确版本 |
 | `KODA_CLI_SOURCE` | 已有 `koda-cli.exe` 的绝对路径，优先用于离线或已验证构建 |
@@ -240,7 +240,7 @@ Office 预览支持未加密的 `.docx`、`.xlsx` 和 `.pptx`，文件上限为 
 ```powershell
 Set-Location F:\opencode-rune-dev
 
-$env:KODA_VERSION = '2.0.1'
+$env:KODA_VERSION = '2.0.2'
 $env:KODA_BUILD_CHANNEL = 'local'
 $env:KODA_CLI_SOURCE = (Resolve-Path 'build\cli\koda-cli.exe').Path
 $env:KODA_BUNDLE_CLI = '1'
@@ -254,7 +254,7 @@ pwsh apps/installer/scripts/package.ps1 `
 没有现成 CLI 文件时，可以固定 npm CLI 版本，让脚本下载并捆绑它。
 
 ```powershell
-$env:KODA_VERSION = '2.0.1'
+$env:KODA_VERSION = '2.0.2'
 $env:KODA_BUILD_CHANNEL = 'local'
 $env:KODA_CLI_VERSION = '2.6.7'
 $env:KODA_BUNDLE_CLI = '1'
@@ -272,7 +272,7 @@ local channel 在启用 CLI 捆绑时必须设置 `KODA_CLI_VERSION` 或 `KODA_C
 已有一次完整的 release 打包输出时，可以复用配套的桌面程序和两个引擎压缩包，只重新生成安装 payload 和安装器。首次接入任一引擎时必须完整打包一次。
 
 ```powershell
-$env:KODA_VERSION = '2.0.1'
+$env:KODA_VERSION = '2.0.2'
 $env:KODA_BUILD_CHANNEL = 'local'
 $env:KODA_CLI_SOURCE = (Resolve-Path 'build\cli\koda-cli.exe').Path
 $env:KODA_BUNDLE_CLI = '1'
@@ -298,7 +298,7 @@ target\koda-office\package-x64\OpenCode-Office-Engine-0.5.1.2-windows-x64.tar.zs
 ### 6.3 ARM64 安装包
 
 ```powershell
-$env:KODA_VERSION = '2.0.1'
+$env:KODA_VERSION = '2.0.2'
 $env:KODA_BUILD_CHANNEL = 'local'
 $env:KODA_CLI_VERSION = '2.6.7'
 $env:KODA_BUNDLE_CLI = '1'
@@ -314,7 +314,7 @@ pwsh apps/installer/scripts/package.ps1 `
 签名流程通常先构建并签名安装目录，再用签名后的 `.tar.zst` 生成 setup。`-Payload` 模式只生成 setup，不重新构建应用。
 
 ```powershell
-$env:KODA_VERSION = '2.0.1'
+$env:KODA_VERSION = '2.0.2'
 $env:KODA_BUILD_CHANNEL = 'local'
 $env:KODA_BUNDLE_CLI = '1'
 
@@ -322,7 +322,7 @@ pwsh apps/installer/scripts/package.ps1 `
   -Out 'build\artifacts-koda-setup-only' `
   -Profile release `
   -Arch x64 `
-  -Payload 'build\signed\Koda-2.0.1-windows-x64.tar.zst'
+  -Payload 'build\signed\Koda-2.0.2-windows-x64.tar.zst'
 ```
 
 脚本默认检查 payload 中是否存在 `koda-cli.exe`。release 模式还会读取 `koda.exe` 同目录下的浏览器和 Office 引擎压缩包，与 `koda.dll`（单文件版为 `koda.exe`）中的记录核对。签名和重新封装时请保持两个压缩包原样。缺少任一引擎的旧版 payload 需要完整重建。
@@ -398,7 +398,7 @@ $env:KODA_BUNDLE_CLI = '1'
 先检查 `.tar.zst`。必须看到 `koda-cli.exe` 和 `koda-cli.version`。
 
 ```powershell
-$tar = (Resolve-Path 'build\artifacts-koda-local\Koda-2.0.1-windows-x64.tar.zst').Path
+$tar = (Resolve-Path 'build\artifacts-koda-local\Koda-2.0.2-windows-x64.tar.zst').Path
 tar.exe -tf $tar
 ```
 
@@ -406,7 +406,7 @@ tar.exe -tf $tar
 
 ```powershell
 Add-Type -AssemblyName System.IO.Compression.FileSystem
-$zip = [IO.Compression.ZipFile]::OpenRead((Resolve-Path 'build\artifacts-koda-local\Koda-2.0.1-windows-x64.zip'))
+$zip = [IO.Compression.ZipFile]::OpenRead((Resolve-Path 'build\artifacts-koda-local\Koda-2.0.2-windows-x64.zip'))
 $zip.Entries | Select-Object -ExpandProperty FullName
 $zip.Dispose()
 ```
@@ -423,7 +423,7 @@ Get-ChildItem 'build\artifacts-koda-local' -File |
 setup 为当前用户安装，不需要管理员权限。请先阅读 `apps/installer/assets/notice.zh-CN.txt`。静默安装仅在已获授权时传入 `--accept-notice 1`。未确认或声明版本不匹配时退出码为 2。`--dir` 只指定文件位置，仍会登记当前用户的快捷方式、协议和卸载信息。请在没有同产品安装的独立账户中验证；升级须使用原安装目录。
 
 ```powershell
-$setup = (Resolve-Path 'build\artifacts-koda-local\Koda-2.0.1-windows-x64-setup.exe').Path
+$setup = (Resolve-Path 'build\artifacts-koda-local\Koda-2.0.2-windows-x64-setup.exe').Path
 $dest = 'F:\opencode-rune-dev\build\install-koda-verify'
 $log = 'F:\opencode-rune-dev\build\install-koda-verify.log'
 
@@ -457,7 +457,7 @@ Get-Content (Join-Path $install 'koda-cli.version')
 预期结果类似以下内容。
 
 ```text
-koda 2.0.1 (local)
+koda 2.0.2 (local)
 2.6.7
 ```
 
@@ -512,16 +512,20 @@ gh workflow run koda-release.yml --repo zh2100/koda-opencode --ref koda-v2.0-wor
 
 工作流为 Windows、macOS、Linux 各构建 x64 和 ARM64 两个版本。Windows ARM64 使用 x64 主机交叉编译，其余使用同架构主机。每个版本都从锁定的源码构建浏览器、Office 引擎，打包时固定 CLI 版本。桌面程序使用 Cargo release 配置、ThinLTO 和 16 个代码生成单元。
 
-六项构建全部成功后，工作流创建草稿、上传 16 个包与 `SHA256SUMS.txt`，核对 GitHub 返回的包摘要，再公开发行版。保留 Electron 的 latest 指向。Windows 安装器未签 Authenticode；macOS 使用 ad-hoc 签名，未公证。Windows 更新清单还需要在保管签名密钥的发布机上按[更新说明](koda-updates.md)单独签署。
+Windows 和 Linux 的四项构建全部成功后，工作流创建草稿、上传 12 个包与 `SHA256SUMS.txt`，核对 GitHub 返回的包摘要，再公开发行版。macOS 各架构构建成功且发行版公开后，分别追加 DMG、ZIP 并更新校验文件。保留 Electron 的 latest 指向。Windows 安装器未签 Authenticode；macOS 使用 ad-hoc 签名，未公证。Windows 更新清单还需要在保管签名密钥的发布机上按[更新说明](koda-updates.md)单独签署。
 
-若 macOS 托管机器未能分配，在 Windows 和 Linux 的四项构建全部成功后即可先发布这两个系统。指定 `publish_from` 和 `source_sha` 两个输入，无需等其他任务结束。请在产物过期前、尚未创建发行版时，审阅构建提交、各任务结果和产物，再执行下方命令。标签指向原构建提交。macOS 包完成后需另行追加。
+若自动创建发行版失败，可通过 `publish_from` 和 `source_sha` 复用已成功的 Windows 和 Linux 构建。请在产物过期前、尚未创建发行版时，审阅构建提交、各任务结果和产物，再执行下方命令。标签指向原构建提交。手动恢复发布后需另行追加 macOS 包。
 
 ```bash
-tag=koda-v2.0.1
+tag=koda-v2.0.2
 git push origin "$reviewed_commit:refs/tags/$tag"
-gh release create "$tag" --verify-tag --draft --latest=false --title 'Koda Rune 2.0.1' --notes 'Koda Rune 2.0.1'
+gh release create "$tag" --verify-tag --draft --latest=false --title 'Koda Rune 2.0.2' --notes 'Koda Rune 2.0.2'
 gh workflow run koda-release.yml --repo zh2100/koda-opencode --ref koda-v2.0-workspace \
   -f publish_from="$run_id" -f source_sha="$reviewed_commit"
+
+# 发行版公开后，每个成功的 macOS 架构单独运行一次，按需将 x64 改为 arm64。
+gh workflow run koda-macos.yml --repo zh2100/koda-opencode --ref koda-v2.0-workspace \
+  -f arch=x64 -f reuse_run="$run_id"
 ```
 
 ### 10.2 本地生成 Linux 和 macOS 双引擎包
@@ -529,7 +533,7 @@ gh workflow run koda-release.yml --repo zh2100/koda-opencode --ref koda-v2.0-wor
 在目标系统和架构的原生环境中执行。依赖见工作流的安装步骤。以下命令在 `dist/` 中生成 Linux AppImage、DEB、RPM 或 macOS DMG、ZIP。
 
 ```bash
-export KODA_VERSION=2.0.1
+export KODA_VERSION=2.0.2
 export KODA_BUILD_CHANNEL=local
 export KODA_CLI_VERSION=2.6.7
 export KODA_BUNDLE_CLI=1

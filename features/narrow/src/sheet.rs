@@ -107,7 +107,11 @@ pub fn layer<H: NarrowHost + 'static>(s: &H, p: &Pal, cx: &Cx<H>) -> Vec<El> {
                 drag_sheet(s, key, d, travel, dismiss_dyn, tx);
             });
         }
-        out.extend(opencode_ui::sheet::draggable_sheet(p, key, leaving, travel, win_h, content(s, p), dismiss_h, dy, handle));
+        let mut body = content(s, p);
+        if key == crate::tabs::SHEET {
+            body = body.h(opencode_ui::sheet::content_height(win_h));
+        }
+        out.extend(opencode_ui::sheet::draggable_sheet(p, key, leaving, travel, win_h, body, dismiss_h, dy, handle));
     }
     out
 }

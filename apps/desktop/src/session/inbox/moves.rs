@@ -85,6 +85,20 @@ impl Moves {
 }
 
 impl App {
+    /// Undo or rollback opens the previously shown session directly, even without a saved tab.
+    pub(crate) fn restore_archived_page(&mut self, server: &ServerKey, id: &str, was: TabWas, tx: &mut Tx) {
+        match was {
+            TabWas::Shown => {
+                crate::servers::runtime::switch(self, server);
+                self.open(id, tx);
+            }
+            TabWas::Behind => {
+                self.put_back_closed(id);
+            }
+            TabWas::Absent => {}
+        }
+    }
+
     /// Runs `event` through the moves in flight and carries out what it asks.
     pub(crate) fn archive_move(&mut self, event: Event<'_>, tx: &mut Tx) {
         let Some(Effect::PutBack { server, session, was }) = self.sidebar_inbox.moves.step(event) else { return };
@@ -93,8 +107,7 @@ impl App {
                 s.unarchive_session_locally(&session);
                 crate::undo::withdraw_archived(s, &server, &session);
             });
-            // Its tab as it was, its close called off if it hasn't run yet.
-            crate::tabs::strip_motion::restore(self, &server, &session, tab, tx);
+            self.restore_archived_page(&server, &session, tab, tx);
             return;
         }
         crate::servers::runtime::with_server(self, &server, |s| match was {

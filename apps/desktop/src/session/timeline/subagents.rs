@@ -345,12 +345,11 @@ mod stories {
         }
     }
 
-    /// Side tabs with the open session's subagent running and two more tabs working, so the
+    /// Inbox with the open session's subagent running and two more sessions working, so the
     /// sidebar's spinners, the subagent capsule's and the card's sit on one screen.
     fn busy_glyphs(s: &mut App) {
         crate::scenes::open_scene(s);
         s.finish_stream();
-        crate::scenes::side_tabs(s);
         s.running.extend([CHILD, crate::fixture_ids::THIRD, crate::fixture_ids::SIXTH].map(String::from));
     }
 

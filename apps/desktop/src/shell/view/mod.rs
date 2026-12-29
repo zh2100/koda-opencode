@@ -10,10 +10,9 @@ use rune::{
 
 use rune_theme_opencode::icons as ic;
 use opencode_ui::focus::FocusExt;
-use opencode_ui::tab::TabExt;
 use opencode_kit::model::{self, SessionInfo, Transcript};
 use crate::palette::{Elevate as _, Pal, pal};
-use crate::{App, Route, TabStatus};
+use crate::{App, Route};
 use crate::pickers::Kind;
 
 mod chrome;
@@ -35,13 +34,10 @@ mod session;
 mod settings_window;
 pub(crate) mod server_unavailable;
 pub(crate) mod sidebar;
-pub(crate) mod tab_strip;
-pub(crate) mod tab_preview;
 mod titlebar;
 
 pub(crate) use chrome::*;
 pub(crate) use settings_window::window_title as settings_window_title;
-pub(crate) use tab_strip::tab_strip;
 pub use composer::*;
 pub(crate) use draft::*;
 pub(crate) use header::*;
@@ -88,12 +84,10 @@ pub fn app(s: &App, cx: &mut Cx<App>) -> El {
             .and_then(|id| s.timeline_fx.ends.recall.place(id).map(|(key, y)| (id.to_owned(), key, y)));
         *s.layout.narrow.reading.borrow_mut() = reading;
     }
-    // A narrow window keeps top tabs' titlebar row in every layout, its tabs in a drawer.
-    let layout = if narrow { crate::layout_state::TabLayout::Horizontal } else { s.tab_layout() };
     // A phone's notch, status bar and home indicator (a browser's safe area; zero natively).
     let safe = cx.safe_area().map(|inset| inset / *s.zoom);
     session_view::style::set_safe_area(safe);
-    set_chrome(cx.chrome_insets(), *s.zoom, cx.env().scale, layout, narrow, s.settings.mobile_titlebar == crate::settings::TitlebarPosition::Bottom, safe[0] > 0.0);
+    set_chrome(cx.chrome_insets(), *s.zoom, cx.env().scale, narrow, s.settings.mobile_titlebar == crate::settings::TitlebarPosition::Bottom, safe[0] > 0.0);
     opencode_ui::keycap::set_scale(cx.env().scale);
     session_view::style::set_narrow(narrow);
     session_view::style::set_pointer(cx.hover_none(), cx.touch_controls());
@@ -105,7 +99,7 @@ pub fn app(s: &App, cx: &mut Cx<App>) -> El {
         cx.set_titlebar(if s.window.is_settings() {
             settings_mac_titlebar()
         } else {
-            mac_titlebar(layout, *s.zoom, chrome().bottom)
+            mac_titlebar(narrow, *s.zoom, chrome().bottom)
         });
     } else {
         cx.titlebar_height(titlebar_height(*s.zoom));
@@ -160,26 +154,20 @@ pub fn app(s: &App, cx: &mut Cx<App>) -> El {
     let root = root.dir(ui_direction());
     root.on_key_preview(|s: &mut App, ev, tx| {
             s.inbox_focus.note_key(ev);
-            crate::shell::navigation::note_key_preview(s, ev, tx);
             tx.live_only();
             false
         })
         .on_any_press(|s: &mut App, _, _, tx| {
             s.inbox_focus.note_pointer();
-            *crate::shell::navigation::state(s).deferred_focus.borrow_mut() = crate::shell::navigation::DeferredFocus::Idle;
             tx.live_only();
         })
         .on_key_up(|s: &mut App, ev, tx| crate::dictation::key_up(s, ev, tx))
         .on_window_focus(|s: &mut App, focused, tx| {
             s.plugins.window_blurred.set(!focused);
             if !focused {
-                *crate::shell::navigation::state(s).deferred_focus.borrow_mut() = crate::shell::navigation::DeferredFocus::Idle;
                 #[cfg(not(target_arch = "wasm32"))]
                 s.workspace_panes.browser.host.close_extension_popup();
                 s.clear_app_link_reviews();
-                s.clear_preview(tx);
-                crate::tab_hints::window_left(s, tx);
-                crate::tabs::sections::window_left(s, tx);
                 crate::panels::release_strip_width_holds(s);
             }
             if focused { crate::launch::network_available(s, tx); }
@@ -213,8 +201,7 @@ pub fn app(s: &App, cx: &mut Cx<App>) -> El {
         .child(crate::knobs::layer(s))
 }
 
-/// Covers the first live frame while the bundled Koda service is starting. The overlay is driven
-/// by the launch state machine, so it cannot disappear before `/api/info` has answered.
+/// Covers the initial connection attempt; offline pages present their own recovery actions.
 fn startup_overlay(s: &App, p: &Pal) -> Option<El> {
     let progress = crate::launch::startup_progress(s)?;
     let bar_w = 300.0;
@@ -268,10 +255,10 @@ fn shell(s: &App, cx: &mut Cx<App>) -> El {
     cx.reduced_motion(*s.appearance_state.reduced_motion);
     cx.time_scale(crate::knobs::time_scale(s));
     let w = *s.sidebar_w;
-    let side_tabs = s.shows_sidebar();
+    let wide = s.shows_sidebar();
     // A narrow window's panel runs edge to edge, 1 pt clear for its outline (`--shell-inline-inset`).
     let inset = if s.narrow() { 1.0 } else { 8.0 };
-    let open = *s.sidebar_open && side_tabs;
+    let open = *s.sidebar_open && wide;
     // The side region's width comes from the row's while it's open or sliding shut (it keeps the
     // last as the far end of a close's travel); shut, nothing reads it, so a resize runs no view.
     // Opening reads it fresh, in the frame it opens.
@@ -297,21 +284,13 @@ fn shell(s: &App, cx: &mut Cx<App>) -> El {
     // With a sidebar, a side region or a bottom pane out, the shell stays inside them.
     let bleed = cfg!(target_arch = "wasm32") && s.sidebar_shown_w() == 0.0 && win_w == 0.0 && dock.is_none();
     let [_, inset_r, inset_b, inset_l] = if bleed { session_view::style::safe_area() } else { [0.0; 4] };
-    // A layout switch moves the panel, the sidebar and every tab on GLIDE, with the panel on top:
-    // the tabs slide under its edges between the titlebar and the sidebar rather than over the
-    // page. The titlebar row comes and goes at once, and below the panel while it does.
-    let switching = s.switching_layout();
-    // The titlebar rebuilds only when what it shows changed: the `Tracked` state it reads (the
-    // tabs, the route, the sessions behind them, menus, the drag), and what isn't tracked, as
-    // inputs: the palette, the chrome, the locale, the zoom and whether a tab can be torn out.
+    // The titlebar reads the route and Inbox from tracked state; pass the other inputs explicitly.
     let bar_inputs = (
         (p.theme, p.generation, p.dark),
         format!("{:?} {:?}", chrome(), cx.chrome_insets()),
         opencode_i18n::locale().id(),
         s.zoom.to_bits(),
         *s.sidebar_open,
-        s.can_tear(),
-        crate::tab_hints::shown(s),
         crate::plugin_host::surfaces_version(s),
         crate::plugin_host::ui::tooltip::slot_version_any(s, &["titlebar:"]),
     );
@@ -322,7 +301,6 @@ fn shell(s: &App, cx: &mut Cx<App>) -> El {
             let band = el().key("titlebar-band").role("banner").h(chrome().row_h).pl(inset_l).pr(inset_r).transition(rune::Transition::none()).child(bar);
             if chrome().bottom { band.pin(Some(0.0), None, Some(0.0), Some(0.0)) } else { band.pin(Some(0.0), Some(0.0), Some(0.0), None) }
         });
-    let (band_below, band) = if switching { (band, None) } else { (None, band) };
     // Desktop's `<main>` has `contain: content` (`shell.tsx`), so Chromium rounds its origin to a
     // device pixel on its own and everything in it against that: at 1.875x, 44 pt is 82.5 px and
     // its content sits on the pixel below where its own position would round. What Desktop puts
@@ -334,7 +312,7 @@ fn shell(s: &App, cx: &mut Cx<App>) -> El {
     let surface = |frame: El| {
         let frame = frame.grow(1.0).shrink().ml(inset).mt(chrome().top()).mr(inset).mb(8.0 + bottom_reserve + chrome().foot())
             .radius(10.0).fill(p.bg_base).elevate(p.raised).clip_soft(0.0);
-        if switching { frame.motion(GLIDE).raise() } else { frame.motion(crate::panels::view::SIDE_SPRING).motion_snaps() }
+        frame.motion(crate::panels::view::SIDE_SPRING).motion_snaps()
     };
     let page = col()
         .key("panel")
@@ -385,7 +363,6 @@ fn shell(s: &App, cx: &mut Cx<App>) -> El {
         // rather than on them, and its menu opens.
         .children(sidebar::peek(s))
         .child(sidebar_region(s, p))
-        .children(band_below)
         // The empty inset above the panels moves the window, as the titlebar does; on Windows
         // it's the titlebar row itself.
         .child(el().key("drag-inset").pin(Some(0.0), Some(0.0), Some(chrome().caption_w), None).h(chrome().top()).window_drag().unmirrored())
@@ -428,7 +405,7 @@ fn shell(s: &App, cx: &mut Cx<App>) -> El {
         root = root.child(handle);
     }
     // Without a titlebar row, the toggle rides the sidebar header's line (`sidebar-toggle.tsx`).
-    if side_tabs && chrome().sidebar_header() {
+    if wide && chrome().sidebar_header() {
         root = root.child(sidebar_toggle(s, p, *s.sidebar_open, w));
     }
     // Plugins' `window.bottom` slot (the debug bar) runs across the window's foot, under the

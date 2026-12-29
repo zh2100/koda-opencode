@@ -137,11 +137,6 @@ pub fn build() -> Kernel<App> {
     b.with_feature(&crate::tips::TipsFeature);
     b.with_feature(&crate::new_worktree::WorkspaceToolsFeature);
     b.with_feature(&crate::workspace::lifecycle::image_editor::ImageEditorFeature);
-    b.with_feature(&crate::tabs::groups::TabGroupsFeature);
-    b.with_feature(&crate::tabs::sections::SidebarSectionsFeature);
-    b.with_feature(&crate::tabs::snooze::SnoozeFeature);
-    b.with_feature(&crate::tabs::strip_motion::StripMotionFeature);
-    b.with_feature(&crate::shell::navigation::NewNavigationFeature);
     b.with_feature(&crate::plugin_host::PluginHostFeature);
     b.register_overlay(
         OverlayRegistration::<App>::new("overlay.pickers")
@@ -169,19 +164,11 @@ pub fn build() -> Kernel<App> {
             .above("overlay.diagram"),
     );
     b.register_overlay(
-        OverlayRegistration::<App>::new("overlay.tab_preview")
-            .with_render(crate::overlays::layer::CHROME_POPUP, |s, cx| {
-                let p = crate::palette::pal(s.dark(cx));
-                crate::view::tab_preview::view(s, p).into_iter().collect()
-            }),
-    );
-    b.register_overlay(
         OverlayRegistration::<App>::new("overlay.popup")
             .with_render(crate::overlays::layer::CHROME_POPUP, |s, cx| {
                 let p = crate::palette::pal(s.dark(cx));
                 crate::popup::view(s, p)
             })
-            .above("overlay.tab_preview")
             // Visually below `plugin.popover` (PLUGIN_TOP), runs first in `key_band::POPUP` so an
             // open context/dropdown menu takes Escape and navigation keys before every other overlay.
             .with_key(crate::popup::key),
@@ -270,7 +257,6 @@ pub fn build() -> Kernel<App> {
         .register_slot(&crate::app::FIXTURE_SENDS)
         .register_slot(&crate::session_catalog::CATALOG)
         .register_slot(&crate::session::meta::flags::FLAGS)
-        .register_slot(&crate::shell::view::sidebar::recent::HOVERED_HEADER)
         .register_slot(&crate::events::TAIL_CHANGE)
         .register_slot(&crate::session::input_forecast::DRAFT)
         .register_slot(&crate::session::request_rules::TERMS)
@@ -302,20 +288,11 @@ pub fn build() -> Kernel<App> {
 fn register_core_systems(b: &mut KernelBuilder<App>) {
     use crate::tick::stage;
 
-    b.register_slot(&crate::tab_hints::TAB_HINTS);
     b.register_slot(&crate::tabs::pins::PINS);
-    b.register_slot(&crate::tabs::auto_groups::AUTO_GROUPS);
     b.register_slot(&crate::session_viewed::VIEWING);
-    b.register_slot(&crate::tabs::navigation_switch::NAV_SWITCH);
-    b.register_slot(&crate::view::sidebar::recent_view::RECENT_VIEW);
     b.register_slot(&crate::view::home::tip::PROVIDER_TIP);
     b.add_visibility("status_toast.visibility", |s, shown, tx| {
         crate::status_toast::visibility(s, shown, tx);
-    });
-    b.add_visibility("tab_hints.visibility", |s, shown, tx| {
-        if !shown {
-            crate::tab_hints::window_left(s, tx);
-        }
     });
 
     // ── Phase 1: Ingest ──────────────────────────────────────────────────────────────────────────
@@ -585,24 +562,11 @@ fn register_core_systems(b: &mut KernelBuilder<App>) {
     b.schedule(stage::REACT_SHELL, "layout_state.poll", |s, now, tx| {
         crate::layout_state::poll(s, now, tx)
     });
-    // Known/precaution: reads `tab_layout()` and `narrow` settled by `layout_state.poll` -> `narrow.poll`.
     b.schedule(stage::REACT_SHELL, "inbox_model.poll", |s, now, tx| {
         crate::inbox_model::poll(s, now, tx)
     })
     .after("narrow.poll")
     .per_server(crate::inbox_model::poll_branches);
-    // Known: reads `narrow()` and `tab_layout()` settled by `layout_state.poll` -> `narrow.poll`.
-    b.schedule(stage::REACT_SHELL, "tab_preview.poll", |s, now, tx| {
-        crate::view::tab_preview::poll(s, now, tx)
-    })
-    .after("narrow.poll");
-    b.schedule(stage::REACT_SHELL, "tab_hints.poll", |s, now, tx| {
-        crate::tab_hints::poll(s, now, tx)
-    });
-    b.schedule(stage::REACT_SHELL, "auto_tab_groups.poll", |s, _, _| {
-        crate::tabs::auto_groups::poll(s)
-    });
-    // Known: reads `tab_layout()` and `settings_open()` settled by `layout_state.poll` -> `narrow.poll`.
     b.schedule(stage::REACT_SHELL, "session_status.poll", |s, now, tx| {
         crate::session_status::poll(s, now, tx)
     })

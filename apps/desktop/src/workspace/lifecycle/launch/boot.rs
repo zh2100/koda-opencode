@@ -672,10 +672,10 @@ pub(super) fn connect(s: &mut App, tx: &mut Tx) {
     missing.dedup();
     // Restored subagent, archived Inbox, or older routed session outside the active-root index:
     // verify via `Lookup` so valid sessions load metadata/ancestors and 404s fall back to Home.
+    let active = crate::servers::runtime::active(s).clone();
     let routed_lookup = match &*s.route {
         Route::Session { id, server }
-            if server == crate::servers::runtime::active(s)
-                && !s.tabs.iter().any(|t| !t.is_draft() && t.server == *server && t.id == *id)
+            if *server == active
                 && !s.sessions.iter().any(|x| x.id == *id) =>
         {
             Some(id.clone())
@@ -689,7 +689,8 @@ pub(super) fn connect(s: &mut App, tx: &mut Tx) {
         let (r, w, inbox) = crate::windows::connect(server, inbox_wake.clone());
         *writes = Some(w);
         // Tabs for sessions past the listed page: their info, so marks and avatars resolve.
-        for t in s.tabs.iter().filter(|t| !t.is_draft() && !s.sessions.iter().any(|x| x.id == t.id)) {
+        for t in s.tabs.iter().filter(|t| !t.is_draft() && t.server == active
+            && routed_lookup.as_ref() != Some(&t.id) && !s.sessions.iter().any(|x| x.id == t.id)) {
             r.send(Request::Info(t.id.clone())).ok();
         }
         if let Some(id) = routed_lookup {

@@ -10,7 +10,7 @@ pub(crate) fn draft_page(s: &App, p: &Pal, width: f32) -> El {
         && let Some(tab) = s.tab(id)
         && let Some(cover) = super::server_unavailable::cover(&tab.server)
     {
-        return col().key("draft").grow(1.0).w_full().child(super::server_unavailable::panel(p, cover, &tab.server, Some(id)));
+        return col().key("draft").grow(1.0).w_full().child(super::server_unavailable::panel(p, cover, &tab.server));
     }
     // The wordmark's top is 25.375% down the panel, under the 48 pt header;
     // before the first layout, flex shares put it near there.

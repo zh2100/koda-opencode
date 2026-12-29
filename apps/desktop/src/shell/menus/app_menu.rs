@@ -84,7 +84,10 @@ pub(crate) fn run(s: &mut App, act: Act, tx: &mut Tx) {
                 crate::windows::new_window(s);
             }
         }
-        Act::CloseTab => s.close_tab_key(tx),
+        Act::CloseTab if s.window.is_settings() => s.close_tab_key(tx),
+        Act::CloseTab => {
+            crate::panels::keys::close_panel_tab(s, tx);
+        }
         Act::CloseWindow => s.close_window(tx),
         Act::CloseAll => s.close_all_windows(tx),
         Act::Edit(key) => {

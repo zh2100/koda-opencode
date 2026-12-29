@@ -48,12 +48,11 @@ pub fn unreachable(server: &ServerKey) -> bool {
     matches!(crate::servers::runtime::health(server), Some(Health::Stopped)) || health::is_failed(crate::servers::runtime::health(server).as_ref()) && !crate::servers::runtime::signed_out(server)
 }
 
-/// The panel for `cover` over a route on `server`; `close` names the tab its Close tab button
-/// closes.
-pub fn panel(p: &Pal, cover: Cover, server: &ServerKey, close: Option<&str>) -> El {
+/// The panel for `cover` over a route on `server`.
+pub fn panel(p: &Pal, cover: Cover, server: &ServerKey) -> El {
     match cover {
         Cover::SignedOut => signed_out(p, server),
-        Cover::Incompatible => unavailable(p, Reason::Incompatible, server, close),
+        Cover::Incompatible => unavailable(p, Reason::Incompatible, server),
     }
 }
 
@@ -71,17 +70,17 @@ fn heading(p: &Pal, title: String, description: String) -> El {
         .child(text(description).font(BODY).color(p.v1_text_weak).max_w(448.0).wrap().align(rune::Align::Center))
 }
 
-fn close_tab(p: &Pal, tab: &str) -> El {
-    let tab = tab.to_owned();
-    crate::widgets::button(opencode_i18n::t!("session.error.notFound.closeTab"), rune_kit::ButtonVariant::Neutral)
-        .icon(&ic::XMARK_SMALL)
-        .on_press_tx(move |s: &mut App, tx: &mut Tx| s.close_tab(&tab, tx))
+// packages/app/src/session/server-unavailable-panel.tsx offers Close Tab. Inbox routes
+// have no tab to close; Home leaves a recoverable draft intact, too.
+fn home(p: &Pal) -> El {
+    crate::widgets::button(opencode_i18n::t!("home.title"), rune_kit::ButtonVariant::Neutral)
+        .on_press_tx(|s: &mut App, tx: &mut Tx| s.go_home(tx))
         .build(crate::palette::kit(p))
-        .key("session-state-close")
+        .key("session-state-home")
 }
 
-/// `ServerUnavailablePanel`: the hexagonal warning in the danger ink, why, and Close tab.
-pub fn unavailable(p: &Pal, reason: Reason, server: &ServerKey, close: Option<&str>) -> El {
+/// `ServerUnavailablePanel`: the hexagonal warning, explanation and return to Home.
+pub fn unavailable(p: &Pal, reason: Reason, server: &ServerKey) -> El {
     let name = crate::servers::runtime::label(server);
     let (key, title, description) = match reason {
         Reason::Unreachable => ("session-unreachable", opencode_i18n::t!("session.error.unreachable"), opencode_i18n::t!("session.error.unreachable.description", server = name).to_owned()),
@@ -90,9 +89,7 @@ pub fn unavailable(p: &Pal, reason: Reason, server: &ServerKey, close: Option<&s
             ("session-incompatible", opencode_i18n::t!("session.error.incompatible"), opencode_i18n::t!("session.error.incompatible.description", server = name, version = version).to_owned())
         }
     };
-    let mut children = vec![icon(&ic::OUTLINE_HEXAGONAL_WARNING, 20.0).color(p.danger), heading(p, title.to_owned(), description)];
-    children.extend(close.map(|tab| close_tab(p, tab)));
-    frame(key, children)
+    frame(key, vec![icon(&ic::OUTLINE_HEXAGONAL_WARNING, 20.0).color(p.danger), heading(p, title.to_owned(), description), home(p)])
 }
 
 /// How the user recovers from a signed-out server in [`signed_out`], [`signed_out_status`], and
@@ -230,8 +227,8 @@ fn saved_url(key: &ServerKey) -> Option<String> {
     crate::servers::list().into_iter().find(|x| opencode_servers::ServerConn::http_server(&x.url).is_some_and(|c| c.key() == *key)).map(|x| x.url)
 }
 
-/// `SessionNotFoundPanel`: the server's name and the session's id, and Close tab.
-pub fn not_found(p: &Pal, server: &ServerKey, id: &str, close: &str) -> El {
+/// `SessionNotFoundPanel`: the server's name, session id and return to Home.
+pub fn not_found(p: &Pal, server: &ServerKey, id: &str) -> El {
     let ident = col()
         .items_center()
         .gap(4.0)
@@ -240,7 +237,7 @@ pub fn not_found(p: &Pal, server: &ServerKey, id: &str, close: &str) -> El {
     frame("session-not-found", vec![
         heading(p, opencode_i18n::t!("session.error.notFound").to_owned(), opencode_i18n::t!("session.error.notFound.description").to_owned()),
         ident,
-        close_tab(p, close),
+        home(p),
     ])
 }
 
