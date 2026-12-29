@@ -5,7 +5,7 @@ on:
   workflow_dispatch:
     inputs:
       publish_from:
-        description: 'Optional completed Rune run ID: publish Windows, Linux and available macOS builds without rebuilding'
+        description: 'Optional Rune run ID: publish completed Windows and Linux builds without waiting for macOS'
         type: string
         required: false
       source_sha:
@@ -16,7 +16,7 @@ on:
 permissions:
   contents: read
 
-concurrency: koda-rune-release
+concurrency: ${{ inputs.publish_from && 'koda-rune-publish' || 'koda-rune-release' }}
 
 env:
   KODA_VERSION: '2.0.1'
@@ -109,7 +109,7 @@ jobs:
           set -euo pipefail
           [[ $SOURCE_RUN =~ ^[0-9]+$ && $SOURCE_SHA =~ ^[0-9a-f]{40}$ ]]
           gh api "repos/$GH_REPO/actions/runs/$SOURCE_RUN" > run.json
-          jq -e '.status == "completed" and .event == "workflow_dispatch" and
+          jq -e '(.status == "completed" or .status == "in_progress") and .event == "workflow_dispatch" and
             .path == ".github/workflows/koda-release.yml" and .head_sha == env.SOURCE_SHA and
             .head_repository.full_name == env.GH_REPO and .head_branch == env.GITHUB_REF_NAME' run.json
           gh api "repos/$GH_REPO/compare/$SOURCE_SHA...$GITHUB_SHA" --jq .merge_base_commit.sha | grep -Fx "$SOURCE_SHA"
@@ -120,7 +120,7 @@ jobs:
           github-token: ${{ github.token }}
           run-id: ${{ env.SOURCE_RUN }}
           digest-mismatch: error
-          pattern: koda-*
+          pattern: ${{ inputs.publish_from && 'koda-{windows,linux}-*' || 'koda-*' }}
           path: dist
       - name: Check packages and publish the release
         working-directory: dist
@@ -148,7 +148,7 @@ jobs:
           for arch in x64 arm64; do
             collect windows "$arch" Koda-"$KODA_VERSION"-windows-"$arch"{-setup.exe,.tar.zst,.zip}
             collect linux "$arch" Koda-"$KODA_VERSION"-linux-"$arch".{AppImage,deb,rpm}
-            if [[ $SOURCE_RUN == "$GITHUB_RUN_ID" || -d koda-macos-$arch ]] || grep -Fq "build (macos, $arch, " ../success.txt; then
+            if [[ $SOURCE_RUN == "$GITHUB_RUN_ID" ]]; then
               collect macos "$arch" Koda-"$KODA_VERSION"-macos-"$arch".{dmg,zip}
               macs+=("$arch")
             fi
