@@ -34,6 +34,8 @@ THIRD_PARTY_NOTICES.md
 
 `koda.exe` 会先从自身所在目录查找 `koda-cli.exe`。发布包缺少该文件时，应用会回退到系统 PATH 或用户安装目录，安装后的机器没有单独安装 CLI 时就无法启动服务。
 
+Ultra 自动委派已经封存，不属于当前构建。历史隔离 Windows x64 调试构建的固定源码版本、构建与回滚记录见 [Ultra 开发预览](koda-ultra-preview.md#构建配套-cli)。常规发布沿用原 CLI。
+
 ## 2. 环境准备
 
 ### 2.1 Windows 必需工具

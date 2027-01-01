@@ -73,11 +73,13 @@ Koda 按**提供商和模型**记录推理偏好。切换模型时，客户端�
 | 模型 | 可选推理强度 |
 | --- | --- |
 | `gpt-6-luna` 及其 `-fast` 版本 | 轻度、中、高 |
-| `gpt-6.1-terra` 及其 `-fast` 版本 | 关闭、轻度、中、高、极高、Max、Ultra |
-| `gpt-6.3-astra`、其余 GPT‑6 系列及更高主版本 | 轻度、中、高、极高、Max、Ultra |
+| `gpt-6.1-terra` 及其 `-fast` 版本 | 关闭、轻度、中、高、极高、Max |
+| `gpt-6.3-astra`、其余 GPT‑6 系列及更高主版本 | 轻度、中、高、极高、Max |
 | 通过兼容接口接入的其他模型 | 按模型系列区分，例如 Grok 4.6/4.7 提供轻度至极高，Gemini Flash 提供轻度。原生提供商沿用各自的协议。 |
 
-「极高」对应 `xhigh`，与 `max`、`ultra` 分开。读取旧模型目录时，Koda 会根据实际请求参数识别曾用 `ultra` 表示 `xhigh` 的记录。**界面档位取决于模型目录，实际支持范围和费用由服务商决定。** 如果中转接口拒绝某个档位，可切回「默认」或选择已确认支持的强度。详见[模型规则](apps/desktop/src/workspace/servers/sidecar/reasoning.js)。
+「极高」对应 `xhigh`，Max 对应 `max`。Ultra 功能已封存，本地服务不再生成会把 `ultra` 发给接口的档位。原有 GPT 会话和偏好中的旧 Ultra 选择会使用该模型的「极高」，没有此档时回到「默认」。有效的同名自定义预设保留原设置。**这次修复不启用自动委派。**
+
+如果模型目录尚未就绪，发送旧选择时会短暂等待；校验超时会保留草稿，可重试或切换档位。若服务报告推理参数冲突，请检查模型和预设的 `settings`、`extraBody` 与 `body`。**实际支持范围和费用由服务商决定。** 详见[模型规则](apps/desktop/src/workspace/servers/sidecar/reasoning.js)。
 
 ### 图片生成与编辑
 
@@ -184,6 +186,8 @@ pwsh apps/installer/scripts/package.ps1 -Out build/artifacts-koda-local -Profile
 提交前请阅读[开发约定](AGENTS.md)，运行 `pwsh scripts/guardrails.ps1` 或 `scripts/guardrails.sh`，并通过实际应用、场景或 fixture 核对改动。
 
 [架构与模块索引](ARCHITECTURE.md) · [加速本地编译](docs/fast-builds.md) · [插件开发](crates/opencode-plugin-spec/docs/writing-a-plugin.md) · [Windows 安装向导](docs/koda-installer-design/README.md)
+
+开发规划：[Ultra 推理与自动任务委派实施方案](docs/koda-ultra-implementation-plan.md) · [P0 能力清单与 P1 请求验证](docs/koda-ultra-p0-p1.md) · [P2–P5 开发预览与验收记录](docs/koda-ultra-preview.md)
 
 ## 反馈与许可
 
