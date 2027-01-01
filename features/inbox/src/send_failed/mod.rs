@@ -160,6 +160,9 @@ pub trait SendFailedHost: opencode_kernel::AppEnv + opencode_kernel::AppFeedback
         (None, None)
     }
 
+    /// Renew a local admission receipt only on an explicit retry in the active session.
+    fn retry_admission(&self, _session: &str, _prompt: &Prompt) -> Option<String> { None }
+
     /// Notified when prompt `id`'s [`SendResult`] changes (e.g. quote comment editor send waiter).
     fn on_send_result(&mut self, id: &str, result: SendResult) {
         let _ = (id, result);

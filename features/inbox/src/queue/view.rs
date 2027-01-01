@@ -105,7 +105,16 @@ pub(crate) fn row_label(item: &InboxItem) -> RowLabel {
         .collect();
     let preview = if text.is_empty() { queue_preview(&quotes) } else { None };
     let extra_quotes = quotes.len().saturating_sub(usize::from(preview.is_some()));
-    let files = model::inbox_payload(&item.id).and_then(|p| p["files"].as_array().map(Vec::len)).unwrap_or(0);
+    let payload = model::inbox_payload(&item.id);
+    let files = payload.as_ref().and_then(|p| p["files"].as_array().map(Vec::len)).unwrap_or(0);
+    // A presentation hint from the service. Execution only consults the
+    // admission associated with the delivered ID, never these labels.
+    let text = match payload.as_ref().and_then(|p| p["metadata"]["kodaQueuedEffort"].as_str()) {
+        Some("max") => format!("Max · {text}"),
+        Some("default") => format!("{} · {text}", opencode_i18n::t!("common.default")),
+        Some(v) if v.len() <= 32 && v.chars().all(|c| c.is_ascii_alphanumeric() || c == '-') => format!("{v} · {text}"),
+        _ => text,
+    };
     let files = files.max(model::user_files(&item.id).len()).max(item.files.len())
         + opencode_kit::mention::user_path_attachments(&item.id).len();
     RowLabel { text, preview, quotes: extra_quotes, files }

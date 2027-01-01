@@ -9,8 +9,9 @@ mod typeahead;
 use std::collections::{HashMap, HashSet};
 
 use opencode_kit::client::{Prompt, Request, Write};
-use opencode_kit::model::{Project, project_git, project_sandboxes, set_project_sandboxes};
+use opencode_kit::model::{Project, project_is_git, set_project_sandboxes_at};
 use opencode_kit::path;
+use opencode_kit::servers::ServerKey;
 use opencode_search::query::{Highlight, HighlightEvent};
 use opencode_ui::focus::FocusExt as _;
 use opencode_ui::keymap::Bind;
@@ -48,6 +49,9 @@ pub trait NewWorktreeHost {
     fn project_at(&self, dir: &str) -> Option<&Project>;
     fn touch_project(&mut self, id: &str);
 
+    /// The server whose project/worktree state is checked out in this host.
+    fn active_server(&self) -> ServerKey { ServerKey::sidecar() }
+
     fn checkout_branch(&self, _dir: &str) -> Option<&str> { None }
     fn settings_open(&self) -> bool { false }
     fn project_switcher_open(&self) -> bool { false }
@@ -84,8 +88,8 @@ pub struct NewWorktree {
 }
 
 impl NewWorktree {
-    pub fn is_listed(&self, project: &str) -> bool {
-        self.listed.contains_key(project)
+    pub fn is_listed(&self, key: &str) -> bool {
+        self.listed.contains_key(key)
     }
 
     pub fn mark_refreshed(&mut self, key: String) -> bool {
@@ -95,6 +99,16 @@ impl NewWorktree {
     pub fn forget_refreshed(&mut self, server_prefix: &str) {
         self.refreshed.retain(|k| !k.starts_with(server_prefix));
     }
+}
+
+/// A project ID is only unique inside one server. Keep the in-memory worktree inventory and the
+/// last-used location separate when two listed servers happen to issue the same ID.
+pub fn scoped_project_key(server: &ServerKey, project: &str) -> String {
+    format!("{}\0{project}", server.as_str())
+}
+
+fn project_key(host: &dyn NewWorktreeHost, project: &str) -> String {
+    scoped_project_key(&host.active_server(), project)
 }
 
 /// Where the open draft's session starts, as `cycleNewSessionWorktree` steps through it.
@@ -196,7 +210,7 @@ pub fn draft_location_key(host: &mut dyn NewWorktreeHost, ev: &KeyEvent, tx: &mu
     if host.draft_id().is_none() || host.settings_open() || host.project_switcher_open() {
         return false;
     }
-    let Some(project) = host.draft_project().filter(|p| project_git(&p.id)).map(|p| (p.id.clone(), p.directory.clone())) else {
+    let Some(project) = host.draft_project().filter(|p| project_is_git(p)).map(|p| (p.id.clone(), p.directory.clone())) else {
         return false;
     };
     let base = Bind::BranchChoose.matches_tx(ev, tx);
@@ -222,7 +236,7 @@ fn cycle_location(host: &mut dyn NewWorktreeHost, project: &str, root: String) {
     let existing = host
         .new_worktree()
         .existing
-        .get(project)
+        .get(&project_key(host, project))
         .filter(|d| project_worktrees(host, project, &root).iter().any(|w| path::trim(w) == path::trim(d)))
         .cloned();
     // A new target closes the picker (`retarget`).
@@ -252,7 +266,8 @@ fn draft_place(host: &dyn NewWorktreeHost, project: &str, root: &str) -> Place {
 /// A draft of `project` runs in its existing worktree `dir`: Cycle session location comes
 /// back to it after New worktree.
 pub fn note_existing_worktree(host: &mut dyn NewWorktreeHost, project: &str, dir: String) {
-    host.new_worktree_mut().existing.insert(project.to_owned(), dir);
+    let key = project_key(host, project);
+    host.new_worktree_mut().existing.insert(key, dir);
 }
 
 /// Remembers where a session of the project at `dir` last started (`workspaces.lastUsed`).
@@ -301,15 +316,20 @@ pub fn start_write(host: &dyn NewWorktreeHost, session: String, prompt: Prompt) 
     }
 }
 
-/// Every folder other than its checkout that a session of `project` can run in: the
-/// server's inventory, then the project's sandboxes (`workspaceSelectionDirectories`).
+/// Every folder other than its checkout that a session of `project` can run in: this server's
+/// worktree inventory (`workspaceSelectionDirectories`).
 pub fn project_worktrees(host: &dyn NewWorktreeHost, project: &str, root: &str) -> Vec<String> {
-    let listed = host.new_worktree().listed.get(project).map(|dirs| dirs.as_slice()).unwrap_or_default();
+    let key = project_key(host, project);
+    let inventory = host.new_worktree().listed.get(&key);
+    let listed = inventory.map(|dirs| dirs.as_slice()).unwrap_or_default();
     let mut out: Vec<String> = Vec::new();
     // Keep first occurrence/order and `path::same` semantics, including Unix case, without
     // comparing each worktree with the whole prefix. The header asks for this union too.
     let mut seen: HashMap<Vec<u8>, Vec<usize>> = HashMap::new();
-    for dir in listed.iter().cloned().chain(project_sandboxes(project)) {
+    // Do not consult the legacy process-global sandbox cache here. It has no server identity, so
+    // a same-named project on another server could add that server's directories to this picker
+    // while this server's inventory is still loading.
+    for dir in listed.iter().cloned() {
         let trimmed = path::trim(&dir);
         if path::same(trimmed, path::trim(root)) { continue; }
         let key: Vec<u8> = trimmed.bytes().map(|b| if b == b'\\' { b'/' } else { b.to_ascii_lowercase() }).collect();
@@ -323,13 +343,15 @@ pub fn project_worktrees(host: &dyn NewWorktreeHost, project: &str, root: &str) 
 
 /// The worktrees OpenCode made for `project`, as last listed.
 pub fn managed_worktrees(host: &dyn NewWorktreeHost, project: &str) -> Vec<String> {
-    host.new_worktree().managed.get(project).cloned().unwrap_or_default()
+    let key = project_key(host, project);
+    host.new_worktree().managed.get(&key).cloned().unwrap_or_default()
 }
 
 /// An exact worktree in inventory order and server spelling, without building the picker.
 pub fn worktree_at(host: &dyn NewWorktreeHost, project: &str, dir: &str) -> Option<String> {
-    host.new_worktree().listed.get(project).and_then(|dirs| dirs.get(dir)).map(str::to_owned)
-        .or_else(|| opencode_kit::project::project_sandbox_at(project, dir))
+    let key = project_key(host, project);
+    let inventory = host.new_worktree().listed.get(&key);
+    inventory.and_then(|dirs| dirs.get(dir)).map(str::to_owned)
 }
 
 /// Membership doesn't need the picker's owned, deduplicated list.
@@ -339,8 +361,9 @@ pub fn has_worktree_at(host: &dyn NewWorktreeHost, project: &Project, dir: &str)
     // Membership follows the same inventory union as `workspaceSelectionDirectories`
     // (packages/app/src/workspaces/paths.ts), without cloning it for every session watcher.
     if path::same(dir, root) { return false; }
-    host.new_worktree().listed.get(&project.id).is_some_and(|dirs| dirs.contains(dir))
-        || opencode_kit::project::project_has_sandbox(&project.id, dir)
+    let key = project_key(host, &project.id);
+    let inventory = host.new_worktree().listed.get(&key);
+    inventory.is_some_and(|dirs| dirs.contains(dir))
 }
 
 /// Asks the server for `project`'s worktrees (the worktree step opening, or one changing).
@@ -352,7 +375,7 @@ pub fn list_worktrees(host: &dyn NewWorktreeHost, project: &str) {
 /// Asks for the worktrees of each Git project not listed yet, so a folder in one resolves
 /// to its project (`project_at`), as Desktop's location lookup does.
 pub fn list_unlisted_worktrees(host: &dyn NewWorktreeHost) {
-    for p in host.projects().iter().filter(|p| project_git(&p.id) && !host.new_worktree().listed.contains_key(&p.id)) {
+    for p in host.projects().iter().filter(|p| project_is_git(p) && !host.new_worktree().listed.contains_key(&project_key(host, &p.id))) {
         list_worktrees(host, &p.id);
     }
 }
@@ -360,10 +383,14 @@ pub fn list_unlisted_worktrees(host: &dyn NewWorktreeHost) {
 pub fn worktrees_listed(host: &mut dyn NewWorktreeHost, project: String, directories: Vec<String>, managed: Vec<String>) {
     // Match official `withWorktreeInventory` (`packages/app/src/workspaces/inventory.ts:17-27`):
     // project metadata arrives without worktrees, so the loaded `/api/worktree` inventory supplies
-    // `project_sandboxes` for the session header, location card, and saved boot list.
-    set_project_sandboxes(&project, directories.clone());
-    host.new_worktree_mut().managed.insert(project.clone(), managed);
-    host.new_worktree_mut().listed.insert(project, directories.into());
+    // the directory-bound snapshot used by the saved boot list. Key it by the checkout instead of
+    // the server-local project ID, which can repeat across listed servers.
+    if let Some(root) = host.project(&project).map(|p| p.directory.clone()) {
+        set_project_sandboxes_at(&root, directories.clone());
+    }
+    let key = project_key(host, &project);
+    host.new_worktree_mut().managed.insert(key.clone(), managed);
+    host.new_worktree_mut().listed.insert(key, directories.into());
     host.invalidate_session_search();
 }
 

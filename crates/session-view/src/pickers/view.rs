@@ -248,6 +248,9 @@ pub fn triggers<S: PickerHost>(s: &S, p: &Pal) -> Vec<El> {
     let selected = s.selection();
     let model = selected.model;
     let mut out = Vec::new();
+    if s.picker_show_agent() {
+        out.push(agent_trigger(s, p, true));
+    }
     let name = s.pickers().composer_model_name(&model);
     let badge = model_trigger_badge(s, &model.key());
     out.push(
@@ -268,6 +271,19 @@ pub fn triggers<S: PickerHost>(s: &S, p: &Pal) -> Vec<El> {
         out.push(speed_trigger(s, p, true));
     }
     out
+}
+
+/// The agent button sits before the model button in Desktop's composer (`prompt-input.tsx`:
+/// `ComposerAgentControl` followed by `ComposerModelControl`).
+pub fn agent_trigger<S: PickerHost>(s: &S, p: &Pal, chevron: bool) -> El {
+    trigger(
+        s,
+        p,
+        Kind::Agent,
+        &super::agent_label(&s.picker_current(Kind::Agent), super::AgentLabel::Trigger),
+        p.muted,
+        chevron,
+    )
 }
 
 /// The speed's button, after the effort's (`editor.tsx`): shown only away from the standard
@@ -291,6 +307,8 @@ pub fn effort_trigger<S: PickerHost>(s: &S, p: &Pal, variant: &str, chevron: boo
     let selected = s.selection();
     let label = if default {
         opencode_i18n::t!("common.default").to_owned()
+    } else if variant == "koda-ultra" && s.picker_ultra(&selected.agent, &selected.model) {
+        "Ultra".to_owned()
     } else {
         s.pickers().effort_label(&selected.model.key(), variant)
     };
@@ -326,7 +344,9 @@ pub fn picker<S: PickerHost>(s: &S, p: &Pal) -> El {
             .fold(0.0, f32::max);
         label + gap + pop::SLOT + MENU.pad_l + MENU.pad_r + 2.0 * MENU.inset
     };
+    let notice = (kind == Kind::Effort).then(|| s.effort_notice()).flatten();
     let width = match kind {
+        Kind::Effort if notice.is_some() => hug(MENU.gap).max(276.0),
         Kind::Project => 240.0,
         // `fitMenuToOptions` (`packages/app/src/composer/editor/editor.tsx`, opencode#60026): the
         // agent menu is as wide as its longest option, with 24 pt before the check.
@@ -411,6 +431,10 @@ pub fn picker<S: PickerHost>(s: &S, p: &Pal) -> El {
     let listed = !list.is_empty();
     if listed {
         menu = menu.child(list.build("picker-scroll", 240.0));
+    }
+    if let Some(note) = notice {
+        menu = menu.child(pop::divider(p, "effort-divider"))
+            .child(col().w_full().padding(10.0).child(text(note).label(note).font(UI).color(p.muted).wrap()));
     }
     if let Some(add_row) = footer {
         if listed {

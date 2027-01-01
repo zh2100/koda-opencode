@@ -3,7 +3,7 @@
 //! its rows under a new search. Picking a branch changes the proposal on the worktrees step;
 //! only picking New worktree copies it to the draft.
 
-use opencode_kit::model::project_git;
+use opencode_kit::model::project_is_git;
 use opencode_kit::servers::ServerKey;
 use rune::Tx;
 use rune::machine::{Attempt, Seq};
@@ -91,7 +91,7 @@ pub fn open_git_location(host: &mut dyn ProjectSwitcherHost, base: bool, tx: &mu
         host.open_branch_picker(tx);
         return;
     }
-    let Some((id, directory)) = host.draft_project().filter(|p| project_git(&p.id)).map(|p| (p.id.clone(), p.directory.clone())) else {
+    let Some((id, directory)) = host.draft_project().filter(|p| project_is_git(p)).map(|p| (p.id.clone(), p.directory.clone())) else {
         return;
     };
     host.close_branch_picker(tx);

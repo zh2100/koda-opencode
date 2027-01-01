@@ -4,7 +4,7 @@
 
 本补充文档用于收敛 Koda V2.0.0 的 UI 整合范围、实施顺序和验收口径。当前审查基线来自以下页面和素材。
 
-品牌图标统一取自 `D:\opencode\packages\desktop\icons\dev`。预览目录中的 `koda-brand-icon.png` 是从该目录复制的页面依赖，便于 SVG 和 HTML 在仓库内稳定预览。
+品牌图标统一取自 OpenCode 1.0 参考源码的 `packages/desktop/icons/dev`。预览目录中的 `koda-brand-icon.png` 是从该目录复制的页面依赖，便于 SVG 和 HTML 在仓库内稳定预览。
 
 | 素材 | 用途 | 结论 |
 | --- | --- | --- |
@@ -163,7 +163,7 @@ ImageEditRequest
 - 失败路径不会清空源图、选区或说明文字。
 - 1024 宽度下编辑侧栏可以收起，画布仍保持可操作。
 - SVG 作为视觉参考时不承担业务状态和点击行为。
-- 图标、应用标识和品牌相关素材必须优先复用 `D:\opencode\packages\desktop\icons\dev`，禁止在页面中继续使用字母或临时图形替代。
+- 图标、应用标识和品牌相关素材必须优先复用 OpenCode 1.0 参考源码的 `packages/desktop/icons/dev`，禁止在页面中继续使用字母或临时图形替代。
 - 不把侧边窗口图加入本次发布包和验收报告。
 
 ## 交付顺序和回滚

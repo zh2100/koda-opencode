@@ -2,7 +2,7 @@
 //! Run with `--profile-tabs --snap unused.png --fixture FILE` in a frame-profile build.
 
 use rune::{Env, Key, KeyEvent, Mods, Runtime};
-use std::time::Instant;
+use rune::time::Instant;
 
 use crate::App;
 
@@ -44,7 +44,7 @@ pub(crate) fn run() {
     }
     println!("{}", serde_json::json!({ "phase": "workload", "sessions": rt.state.sessions.len(),
         "projects": rt.state.projects.len(), "plugins": rt.state.plugins.list.len(),
-        "worktrees": rt.state.projects.iter().map(|p| opencode_kit::model::project_sandboxes(&p.id).len()).sum::<usize>(),
+        "worktrees": rt.state.projects.iter().map(|p| opencode_kit::model::project_sandboxes_at(&p.directory).len()).sum::<usize>(),
         "usage_events": crate::flag("--profile-events") }));
     // Exercise begin_open/poll_open with an in-process page lane. All three transcripts
     // are hydrated by the fixture; no real server, filesystem writes or network reads.

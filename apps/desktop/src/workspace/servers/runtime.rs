@@ -331,6 +331,7 @@ pub struct Half {
     pages: crate::session_pages::State,
     opening: Option<crate::session_pages::Opening>,
     store: peer::Link,
+    queue: crate::shell::app_state::QueueState,
     jobs: crate::jobs::Jobs,
     request_reads: crate::session_status::RequestReads,
     used: Vec<String>,
@@ -353,6 +354,7 @@ impl Half {
         swap(&mut self.pages, &mut s.pages);
         swap(&mut self.opening, &mut s.opening);
         swap(&mut self.store, &mut s.store);
+        swap(&mut self.queue, &mut s.queue);
         self.jobs.swap_server(&mut s.jobs);
         swap(&mut self.request_reads, &mut s.request_reads);
         swap(&mut self.used, &mut s.project_state.used);

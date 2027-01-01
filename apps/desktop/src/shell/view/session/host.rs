@@ -333,6 +333,11 @@ impl session_view::TimelineHost for App {
         App::focus_composer(self, tx);
     }
     fn model_effort_label(&self, model: &opencode_kit::model::ModelRef) -> String {
+        // The managed item is deliberately absent from the ordinary preset
+        // list. A switch to it still needs the same name as the composer.
+        if model.variant == "koda-ultra" && self.picker_ultra("build", model) {
+            return "Ultra".into();
+        }
         self.composer_ext.pickers.effort_label(&model.key(), &model.variant)
     }
     fn model_name(&self, model: &opencode_kit::model::ModelRef) -> String {

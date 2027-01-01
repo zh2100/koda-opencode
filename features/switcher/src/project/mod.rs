@@ -12,7 +12,7 @@ pub mod servers;
 pub mod view;
 
 use opencode_i18n::t;
-use opencode_kit::model::{Project, project_git};
+use opencode_kit::model::{Project, project_is_git};
 use opencode_kit::servers::ServerKey;
 use opencode_search::query::{Highlight, HighlightEvent};
 use opencode_ui::keymap::Bind;
@@ -765,14 +765,14 @@ fn project_row_item(p: &Project, used: bool) -> SwitcherRow {
         title: p.name.clone(),
         subtitle: p.directory.clone(),
         section: if used { "Projects" } else { "Other projects" },
-        kind: RowKind::Project { id: p.id.clone(), directory: p.directory.clone(), used, drillable: project_git(&p.id), server: None },
+        kind: RowKind::Project { id: p.id.clone(), directory: p.directory.clone(), used, drillable: project_is_git(p), server: None },
     }
 }
 
 /// A Git project steps into its worktrees (`dialog.tsx:185`), as does one the server already
 /// knows worktrees of.
 fn drillable(host: &dyn ProjectSwitcherHost, project_id: &str) -> bool {
-    project_git(project_id) || host.project(project_id).is_some_and(|p| !host.project_worktrees(project_id, &p.directory).is_empty())
+    host.project(project_id).is_some_and(|p| project_is_git(p) || !host.project_worktrees(project_id, &p.directory).is_empty())
 }
 
 // --- Thin non-generic callback helpers invoked by `project/view.rs` ---

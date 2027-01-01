@@ -15,6 +15,7 @@ use super::run::{QueueJob, QueueReply};
 /// A prompt taken out of the queue, kept for as long as its toast offers it back.
 #[derive(Clone, Debug)]
 pub struct Removed {
+    pub original: String,
     pub text: String,
     pub files: Vec<Attachment>,
     pub delivery: Delivery,
@@ -70,7 +71,7 @@ pub fn execute_restore(srv: &Server, task: RestoreTask) -> QueueReply {
             body
         }
     };
-    let result = srv.restore_queued(&session, &id, &body, removed.at);
+    let result = srv.restore_queued(&session, &removed.original, &id, &body, removed.at);
     let listed = srv.inbox_items(&session).ok();
     QueueReply::Restored { session, id, result: result.map_err(Some), listed, removed }
 }

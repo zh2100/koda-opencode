@@ -549,6 +549,10 @@ pub fn outbox_action(host: &mut dyn SendFailedHost, id: &str, action: &str) {
     };
     if action == "outbox-retry" {
         if s.state() == State::Failed {
+            let receipt = s.prompt.as_ref().and_then(|p| host.retry_admission(&s.session, p));
+            if let Some(p) = host.unsent_mut().sent.iter_mut().find(|sent| sent.id == id).and_then(|sent| sent.prompt.as_mut()) {
+                p.admission = receipt;
+            }
             super::step_send(host, id, Event::Retry);
             if matches!(s.phase, Phase::Failed { restored: true, .. }) && matches_restored(host, &s) {
                 host.composer_mut().clear();

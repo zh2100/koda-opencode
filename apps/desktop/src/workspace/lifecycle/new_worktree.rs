@@ -58,6 +58,10 @@ impl NewWorktreeHost for App {
         App::touch_project(self, id);
     }
 
+    fn active_server(&self) -> opencode_kit::servers::ServerKey {
+        crate::servers::runtime::active(self).clone()
+    }
+
     fn checkout_branch(&self, dir: &str) -> Option<&str> {
         self.sidebar_inbox.branches.get(crate::servers::runtime::active(self), dir)
     }
@@ -201,17 +205,18 @@ impl App {
         let Some(info) = self.session(session_id) else { return };
         let dir = self.queue.starts.directory(&info.id).unwrap_or(&info.directory);
         let Some(project) = self.project_for_session_in(info, dir) else { return };
-        if project.id == "global" || !opencode_kit::model::project_git(&project.id) {
+        if project.id == "global" || !opencode_kit::model::project_is_git(project) {
             return;
         }
         let pid = project.id.clone();
         let root = project.directory.clone();
         let in_root = opencode_kit::path::same(opencode_kit::path::trim(&root), opencode_kit::path::trim(dir));
         let known = in_root || crate::view::location::worktree_name(self, Some(project), dir).is_some();
-        if !self.new_worktree().is_listed(&pid) {
+        let active_server = crate::servers::runtime::active(self).clone();
+        if !self.new_worktree().is_listed(&opencode_feature_workspace_tools::new_worktree::scoped_project_key(&active_server, &pid)) {
             self.list_worktrees(&pid);
         }
-        let key = crate::servers::runtime::active(self).clone();
+        let key = active_server;
         let refresh_key = format!("{}:{pid}", key.as_str());
         let first = self.new_worktree_mut().mark_refreshed(refresh_key);
         if !first && !(force && !known) {
@@ -280,7 +285,7 @@ rune_register::register!(crate::scenes::SCENE_LIST: crate::scenes::Scene = [
 ]);
 
 fn git_draft(s: &App) -> bool {
-    matches!(*s.route, Route::Draft(_)) && s.draft_project().is_some_and(|p| opencode_kit::model::project_git(&p.id))
+    matches!(*s.route, Route::Draft(_)) && s.draft_project().is_some_and(opencode_kit::model::project_is_git)
 }
 
 /// Kernel feature registration for new-worktree branch picker, client MCP, and Home session search.

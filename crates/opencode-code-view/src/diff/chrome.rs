@@ -12,7 +12,7 @@ use super::state::DiffDocState;
 use super::view::{CellData, Inner, gutter_w, tints, view_w};
 use crate::fold::{FoldEffect, Reveal};
 use crate::notes::hand_off;
-use crate::{BAR_W, CodeLook, GAP_H, HEADER_H, LINE_H, NOTE_H, expand_tabs};
+use crate::{BAR_W, CodeLook, GAP_H, LINE_H, NOTE_H, expand_tabs};
 
 // Pierre's separator glyphs (`diffs-icon-expand`, `diffs-icon-expand-all`). Its "up" button
 // shows the chevron as drawn, pointing down into the lines it opens; its "down" button flips it

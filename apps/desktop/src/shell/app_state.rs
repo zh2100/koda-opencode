@@ -4,7 +4,7 @@
 //! [`rune::Tracked`] cells, preserving exact per-field reactive tracking granularity while
 //! keeping `struct App` compact and navigable.
 
-use std::collections::VecDeque;
+use std::collections::{HashMap, VecDeque};
 
 use serde_json::Value;
 
@@ -115,13 +115,23 @@ pub struct ComposerExt {
     pub undos: rune::Tracked<undo::Undos>,
 }
 
-/// Held sends and optimistic session starts.
+/// Per-server held sends, queue operations and optimistic session starts.
+///
+/// This cluster is swapped with the active server half in `workspace::servers::runtime`, just
+/// like the server's request and picker state. Keeping it per server prevents a queued operation
+/// or a pending new session from being interpreted against another server after a switch.
 #[derive(Default)]
 pub struct QueueState {
     /// A send held while a session opens (`submit.rs`).
     pub submit: rune::Tracked<submit::Submit>,
     /// Sessions shown before the server has them (`new_session.rs`).
     pub starts: rune::Tracked<new_session::Starts>,
+    /// Queue operation state machines, keyed by session ID.
+    pub ops: rune::Tracked<HashMap<String, crate::queue::machine::Queue>>,
+    /// Pointer/keyboard drag state for queue row reordering.
+    pub drag: rune::Tracked<crate::queue::drag::Drag>,
+    /// In-flight queue rewrite chains.
+    pub runs: rune::Tracked<crate::queue::run::Runs>,
 }
 
 /// Connectivity and deep-link services: deep links, reconnect links, and session availability.

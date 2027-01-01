@@ -3255,6 +3255,7 @@ dependencies = [
  "opencode-ui",
  "procwatch",
  "project-icon",
+ "ring",
  "rune",
  "rune-drive",
  "rune-kit",
@@ -8120,8 +8121,3 @@ dependencies = [
  "syn 3.0.10",
  "winnow",
 ]
-
-[[patch.unused]]
-name = "accesskit_atspi_common"
-version = "0.21.1"
-source = "git+https://github.com/anomalyco/rune?rev=4f71f794681774c7887a323f9800516368c8e451#4f71f794681774c7887a323f9800516368c8e451"

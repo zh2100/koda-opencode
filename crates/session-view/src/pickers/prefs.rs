@@ -25,6 +25,7 @@ pub struct ModelPrefs {
     /// The effort last chosen for each model, by `provider:id`: one of its efforts, or
     /// `default` for none (`ModelState.variant`, keyed `provider/model` there).
     variants: BTreeMap<String, String>,
+    ultra_v1: std::collections::BTreeSet<String>,
     write: Option<Write>,
 }
 
@@ -93,6 +94,7 @@ impl ModelPrefs {
             user,
             speeds,
             variants,
+            ultra_v1: serde_json::from_value(v["ultraChoiceV1"].clone()).unwrap_or_default(),
             write,
         }
     }
@@ -159,12 +161,25 @@ impl ModelPrefs {
 
     /// Remembers the model `key`'s effort; "" is its default (`models.tsx` `setVariant`).
     pub fn set_variant(&mut self, key: &str, variant: &str) {
+        self.save_effort(key, variant, false);
+    }
+
+    pub(super) fn saved_ultra(&self, key: &str) -> bool {
+        self.variant(key) == Some("koda-ultra") && self.ultra_v1.contains(key)
+    }
+
+    pub(super) fn save_effort(&mut self, key: &str, variant: &str, managed: bool) {
+        let changed = if managed && variant == "koda-ultra" {
+            self.ultra_v1.insert(key.to_owned())
+        } else {
+            self.ultra_v1.remove(key)
+        };
         let variant = if variant.is_empty() {
             "default"
         } else {
             variant
         };
-        if self.variants.get(key).is_some_and(|v| v == variant) {
+        if !changed && self.variants.get(key).is_some_and(|v| v == variant) {
             return;
         }
         self.variants.insert(key.to_owned(), variant.to_owned());
@@ -197,7 +212,7 @@ impl ModelPrefs {
                 ))
             })
             .collect();
-        let body = json!({ "favorite": refs(&self.favorites), "recent": refs(&self.recent), "user": user, "speed": speed, "variant": variant }).to_string();
+        let body = json!({ "favorite": refs(&self.favorites), "recent": refs(&self.recent), "user": user, "speed": speed, "variant": variant, "ultraChoiceV1": self.ultra_v1 }).to_string();
         write(body);
     }
 }

@@ -53,7 +53,7 @@ pub(crate) fn panel(s: &App, p: &Pal) -> El {
         );
     let body = col().key("location-body").w_full().padding(8.0).radius(10.0).fill(p.bg_base).elevate(p.raised).child(status);
 
-    let git = subject.project.as_deref().is_some_and(opencode_kit::model::project_git);
+    let git = subject.project.as_deref().and_then(|id| s.project(id)).is_some_and(opencode_kit::model::project_is_git);
     let live = !card.disabled();
     let worktree = git.then(|| match card.pending() {
         Some(Source::Worktree) => moving(p, WORKTREE),

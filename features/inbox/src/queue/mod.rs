@@ -428,7 +428,7 @@ pub fn queue_settled(host: &mut dyn QueueHost, session: &str, attempt: u32, resu
                         let files = model::user_files(&item.id);
                         let files = if files.is_empty() { item.files } else { files.to_vec() };
                         let payload = model::inbox_payload(&item.id);
-                        removed_for_undo = Some(Removed { text: item.text, files, delivery: item.delivery, payload, at });
+                        removed_for_undo = Some(Removed { original: item.id, text: item.text, files, delivery: item.delivery, payload, at });
                     }
                 }
                 Operation::Edit(_) | Operation::First { .. } | Operation::Reorder { .. } => {}

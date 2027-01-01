@@ -44,7 +44,7 @@ pub use plugin::{PluginFeatures, PluginInfo, PluginSource, PluginState, SkillInf
 pub use tool::{shell_message, tool_error, tool_error_metadata, tool_output, tool_ran};
 use tool::{keep_tool_error, keep_tool_output, keep_tool_ran, replace_tool_metadata};
 pub use transcript::{Transcript, UNSEEN};
-pub use crate::project::{LocationInfo, ProjectMeta, add_project_sandbox, parse_location, parse_managed_worktrees, parse_project, parse_worktrees, project_git, project_meta, project_sandboxes, project_sandboxes_version, set_project_sandboxes};
+pub use crate::project::{LocationInfo, ProjectMeta, add_project_sandbox, parse_location, parse_managed_worktrees, parse_project, parse_worktrees, project_git, project_is_git, project_meta, project_meta_at, project_sandboxes, project_sandboxes_at, project_sandboxes_version, set_project_sandboxes, set_project_sandboxes_at};
 pub use crate::quote::{CommentOrigin, FileComment, NoteComment, PromptComment, Quote, set_user_comments, user_comments};
 
 #[derive(Clone, Debug)]
@@ -154,6 +154,17 @@ impl ModelRef {
         }
     }
 
+    /// The variant that may cross the request boundary. Ultra selector IDs are
+    /// retained in stored sessions for migration, but the archived feature must
+    /// never send one to a server that does not advertise its contract.
+    pub fn request_variant(&self) -> Option<&str> {
+        let variant = self.variant.trim();
+        (!variant.is_empty()
+            && variant != "default"
+            && !matches!(variant, "ultra" | "native-ultra" | "koda-ultra"))
+            .then_some(variant)
+    }
+
     /// The catalog's key for it: `provider:id` ([`Model::key`]).
     pub fn key(&self) -> String {
         format!("{}:{}", self.provider, self.id)
@@ -194,6 +205,9 @@ pub fn capitalize(s: &str) -> String {
 pub struct SessionInfo {
     pub id: String,
     pub parent: Option<String>,
+    /// A fork is a top-level row with separate provenance (packages/schema/src/session.ts).
+    pub fork_from: Option<String>,
+    pub workspace_id: Option<String>,
     pub project: String,
     pub title: String,
     pub directory: String,

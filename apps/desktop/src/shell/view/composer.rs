@@ -393,6 +393,8 @@ fn toolbar_items(s: &App, p: &Pal, scope: &str, queues: bool) -> Vec<El> {
     let model = selected.model;
     let effort = if model.variant.is_empty() {
         t!("common.default").into()
+    } else if model.variant == "koda-ultra" && s.picker_ultra(&selected.agent, &model) {
+        "Ultra".into()
     } else {
         s.composer_ext.pickers.effort_label(&model.key(), &model.variant)
     };
@@ -414,7 +416,11 @@ fn toolbar_items(s: &App, p: &Pal, scope: &str, queues: bool) -> Vec<El> {
     let fold = fold_with(s.has_effort().then_some(effort.as_str()).filter(|_| !default_effort));
     let effort_shows = s.has_effort() && fold.effort && (!default_effort || fold_with(Some(effort.as_str())) == fold);
     let hidden = |el: El| crate::add_menu::shell_hidden(s, el);
-    let mut out = vec![hidden(session_view::pickers::view::model_trigger(s, p, &model_name, badge.as_ref().map(|(l, d)| (l.as_str(), *d)), fold.chevrons).shrink().min_w(0.0))];
+    let mut out = Vec::new();
+    if s.picker_show_agent() {
+        out.push(hidden(session_view::pickers::view::agent_trigger(s, p, fold.chevrons)));
+    }
+    out.push(hidden(session_view::pickers::view::model_trigger(s, p, &model_name, badge.as_ref().map(|(l, d)| (l.as_str(), *d)), fold.chevrons).shrink().min_w(0.0)));
     if effort_shows {
         out.push(hidden(session_view::pickers::view::effort_trigger(s, p, &model.variant, fold.chevrons)));
     }

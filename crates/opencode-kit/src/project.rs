@@ -36,6 +36,11 @@ fn sandbox_store() -> &'static Mutex<HashMap<String, crate::path::Directories>> 
     STORE.get_or_init(Default::default)
 }
 
+fn sandbox_directory_store() -> &'static Mutex<HashMap<String, crate::path::Directories>> {
+    static STORE: OnceLock<Mutex<HashMap<String, crate::path::Directories>>> = OnceLock::new();
+    STORE.get_or_init(Default::default)
+}
+
 /// Monotonic version bumped whenever [`set_project_sandboxes`] changes a project's worktree list.
 pub fn project_sandboxes_version() -> u64 {
     SANDBOX_VERSION.load(Ordering::Acquire)
@@ -44,6 +49,12 @@ pub fn project_sandboxes_version() -> u64 {
 /// Non-canonical worktree directories the server reported on project `id` (`sandboxes`).
 pub fn project_sandboxes(id: &str) -> Vec<String> {
     sandbox_store().lock().unwrap_or_else(PoisonError::into_inner).get(id).map(|dirs| dirs.as_slice().to_vec()).unwrap_or_default()
+}
+
+/// Worktree directories keyed by a project's checkout. The directory key avoids a project ID from
+/// one server replacing the saved worktree list of another server.
+pub fn project_sandboxes_at(directory: &str) -> Vec<String> {
+    sandbox_directory_store().lock().unwrap_or_else(PoisonError::into_inner).get(crate::path::trim(directory)).map(|dirs| dirs.as_slice().to_vec()).unwrap_or_default()
 }
 
 /// Membership for project resolution, without copying or scanning the picker inventory.
@@ -75,11 +86,35 @@ pub fn set_project_sandboxes(id: &str, sandboxes: Vec<String>) {
     };
     if !dirs_for_vcs.is_empty() {
         let has_vcs = project_vcs(id).unwrap_or(true);
+        let is_git = git_store().lock().unwrap_or_else(PoisonError::into_inner).get(id).copied().unwrap_or(false);
         let mut vcs = vcs_store().lock().unwrap_or_else(PoisonError::into_inner);
         for dir in dirs_for_vcs {
-            vcs.insert(dir, has_vcs);
+            vcs.insert(dir.clone(), has_vcs);
+            record_directory_git(&dir, is_git);
         }
     }
+    if changed {
+        SANDBOX_VERSION.fetch_add(1, Ordering::Release);
+    }
+}
+
+/// Records worktree directories for a project's checkout directory.
+pub fn set_project_sandboxes_at(directory: &str, sandboxes: Vec<String>) {
+    let directory = crate::path::trim(directory);
+    if directory.is_empty() {
+        return;
+    }
+    let changed = {
+        let mut store = sandbox_directory_store().lock().unwrap_or_else(PoisonError::into_inner);
+        if sandboxes.is_empty() {
+            store.remove(directory).is_some()
+        } else if store.get(directory).is_some_and(|old| old.as_slice() == sandboxes) {
+            false
+        } else {
+            store.insert(directory.to_owned(), sandboxes.into());
+            true
+        }
+    };
     if changed {
         SANDBOX_VERSION.fetch_add(1, Ordering::Release);
     }
@@ -108,6 +143,8 @@ pub fn add_project_sandbox(id: &str, sandbox: String) {
     };
     let has_vcs = project_vcs(id).unwrap_or(true);
     record_directory_vcs(&sandbox, has_vcs);
+    let is_git = git_store().lock().unwrap_or_else(PoisonError::into_inner).get(id).copied().unwrap_or(false);
+    record_directory_git(&sandbox, is_git);
     if added {
         SANDBOX_VERSION.fetch_add(1, Ordering::Release);
     }
@@ -122,6 +159,13 @@ fn git_store() -> &'static Mutex<HashMap<String, bool>> {
 /// worktrees, and a new one can be made.
 pub fn project_git(id: &str) -> bool {
     git_store().lock().unwrap_or_else(PoisonError::into_inner).get(id).copied().unwrap_or(false)
+}
+
+/// Whether this project's own checkout is Git-backed. Prefer the directory-bound record over the
+/// legacy ID cache because project IDs are only unique on one server and can repeat across listed
+/// servers in one desktop process.
+pub fn project_is_git(project: &Project) -> bool {
+    directory_git(&project.directory) == Some(true)
 }
 
 /// The directories of `GET /api/worktree?projectID=`, other than the project's own `root`.
@@ -188,12 +232,28 @@ fn meta_store() -> &'static Mutex<HashMap<String, ProjectMeta>> {
     STORE.get_or_init(Default::default)
 }
 
+fn meta_directory_store() -> &'static Mutex<HashMap<String, ProjectMeta>> {
+    static STORE: OnceLock<Mutex<HashMap<String, ProjectMeta>>> = OnceLock::new();
+    STORE.get_or_init(Default::default)
+}
+
 /// Project `id`'s name as given and startup script, as the server last reported them.
 pub fn project_meta(id: &str) -> ProjectMeta {
     meta_store().lock().unwrap_or_else(PoisonError::into_inner).get(id).cloned().unwrap_or_default()
 }
 
+/// Project metadata bound to its checkout directory. This avoids showing another server's
+/// startup command when two servers reuse a project ID.
+pub fn project_meta_at(directory: &str) -> ProjectMeta {
+    meta_directory_store().lock().unwrap_or_else(PoisonError::into_inner).get(crate::path::trim(directory)).cloned().unwrap_or_default()
+}
+
 fn vcs_store() -> &'static Mutex<HashMap<String, bool>> {
+    static STORE: OnceLock<Mutex<HashMap<String, bool>>> = OnceLock::new();
+    STORE.get_or_init(Default::default)
+}
+
+fn git_directory_store() -> &'static Mutex<HashMap<String, bool>> {
     static STORE: OnceLock<Mutex<HashMap<String, bool>>> = OnceLock::new();
     STORE.get_or_init(Default::default)
 }
@@ -213,6 +273,25 @@ pub fn record_directory_vcs(directory: &str, has_vcs: bool) {
         return;
     }
     vcs_store().lock().unwrap_or_else(PoisonError::into_inner).insert(directory.to_owned(), has_vcs);
+}
+
+/// Records whether `directory` belongs to a Git project. This is separate from
+/// [`record_directory_vcs`], which also tracks Mercurial and other VCS roots.
+pub fn record_directory_git(directory: &str, is_git: bool) {
+    if directory.is_empty() {
+        return;
+    }
+    git_directory_store().lock().unwrap_or_else(PoisonError::into_inner).insert(directory.to_owned(), is_git);
+}
+
+fn directory_git(directory: &str) -> Option<bool> {
+    git_directory_store()
+        .lock()
+        .unwrap_or_else(PoisonError::into_inner)
+        .iter()
+        .filter(|(root, is_git)| **is_git && crate::path::contains(root, directory) || !**is_git && crate::path::same(crate::path::trim(root), crate::path::trim(directory)))
+        .max_by_key(|(root, _)| crate::path::trim(root).len())
+        .map(|(_, is_git)| *is_git)
 }
 
 /// Whether the project or worktree the server lists at `directory`, or the nearest one holding it,
@@ -260,12 +339,14 @@ pub fn parse_project(p: &Value) -> Option<Project> {
     }
     let has_vcs = p["vcs"].as_str().is_some_and(|v| !v.is_empty());
     record_directory_vcs(&dir, has_vcs);
+    record_directory_git(&dir, p["vcs"].as_str() == Some("git"));
     let id = str_of(&p["id"]);
     if !id.is_empty() {
         project_vcs_store().lock().unwrap_or_else(PoisonError::into_inner).insert(id.clone(), has_vcs);
         git_store().lock().unwrap_or_else(PoisonError::into_inner).insert(id.clone(), p["vcs"].as_str() == Some("git"));
         let meta = ProjectMeta { name: p["name"].as_str().map(str::trim).unwrap_or("").to_owned(), start: p["commands"]["start"].as_str().unwrap_or("").to_owned() };
-        meta_store().lock().unwrap_or_else(PoisonError::into_inner).insert(id.clone(), meta);
+        meta_store().lock().unwrap_or_else(PoisonError::into_inner).insert(id.clone(), meta.clone());
+        meta_directory_store().lock().unwrap_or_else(PoisonError::into_inner).insert(crate::path::trim(&dir).to_owned(), meta);
     }
     let fallback = Some(crate::path::basename(&dir)).filter(|n| !n.is_empty()).unwrap_or(&dir);
     let name = p["name"].as_str().map(str::trim).filter(|n| !n.is_empty()).unwrap_or(fallback).to_owned();
@@ -280,6 +361,7 @@ pub fn parse_project(p: &Value) -> Option<Project> {
         // Official `sync.tsx:130-134`: wire project payloads carry empty `sandboxes: []` and
         // supply worktrees via `/api/worktree`, so an empty array must not erase a loaded list.
         if !sandboxes.is_empty() {
+            set_project_sandboxes_at(&dir, sandboxes.clone());
             set_project_sandboxes(&id, sandboxes);
         }
     }

@@ -18,6 +18,8 @@ pub fn parse_session(p: &Value) -> SessionInfo {
     SessionInfo {
         id: s(&p["id"]),
         parent: p["parentID"].as_str().map(str::to_owned),
+        fork_from: p["fork"]["sessionID"].as_str().map(str::to_owned),
+        workspace_id: p["location"]["workspaceID"].as_str().map(str::to_owned),
         project: s(&p["projectID"]),
         title: s(&p["title"]),
         directory: s(&p["location"]["directory"]),

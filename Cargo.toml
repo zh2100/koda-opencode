@@ -128,10 +128,6 @@ parley_engine = { git = "https://github.com/anomalyco/rune", rev = "4f71f7946817
 # Rune's naga (30.0.1 as published plus `vendor/naga.patch`: constant-folding an expression to an earlier
 # handle neither stretches nor inverts an `Emit` range, gfx-rs/wgpu#7793; rune#1815). Keep the rev equal to the `rune` rev.
 naga = { git = "https://github.com/anomalyco/rune", rev = "4f71f794681774c7887a323f9800516368c8e451" }
-# Rune's accesskit_atspi_common (0.21.1 as published plus `vendor/accesskit_atspi_common.patch`: item roles read their
-# own `size_of_set`; rune#1819). Keep the rev equal to the `rune` rev.
-accesskit_atspi_common = { git = "https://github.com/anomalyco/rune", rev = "4f71f794681774c7887a323f9800516368c8e451" }
-
 # Keep dependencies lean in dev (opt-level = 1 cuts cold build time, RAM, and target/ size
 # across Windows/macOS/Linux), while keeping full -O3 on the small set of CPU-hot crates
 # that draw glyphs, shade icons, or decode images/streams every frame.

@@ -27,25 +27,15 @@ pub(crate) enum Act {
     ZoomIn,
     ZoomOut,
     FullScreen,
-    Back,
-    Forward,
     PreviousSession,
     NextSession,
-    Minimize,
-    Maximize,
     ExportLogs,
     Open(&'static str),
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub(crate) enum EditKey {
-    Undo,
-    Redo,
-    Cut,
-    Copy,
-    Paste,
     Delete,
-    SelectAll,
 }
 
 static BRAND_PIXELS: OnceLock<rune::Pixels> = OnceLock::new();
@@ -113,16 +103,8 @@ pub(crate) fn run(s: &mut App, act: Act, tx: &mut Tx) {
         Act::ZoomIn => s.zoom_by(1, tx),
         Act::ZoomOut => s.zoom_by(-1, tx),
         Act::FullScreen => tx.toggle_full_screen(),
-        Act::Back => {
-            s.navigate(false, tx);
-        }
-        Act::Forward => {
-            s.navigate(true, tx);
-        }
         Act::PreviousSession => s.select_adjacent(-1, tx),
         Act::NextSession => s.select_adjacent(1, tx),
-        Act::Minimize => tx.minimize(),
-        Act::Maximize => tx.toggle_maximized(),
         Act::ExportLogs => s.export_logs(),
         Act::Open(url) => {
             crate::open_in::open_external(tx, url);
@@ -133,15 +115,8 @@ pub(crate) fn run(s: &mut App, act: Act, tx: &mut Tx) {
 /// The key an Edit item sends, as Electron's `webContents` edit commands act on the focused
 /// field: Rune's text fields take the primary modifier's letters, and Delete.
 fn edit_key(key: EditKey) -> KeyEvent {
-    let primary = Mods { cmd: true, ctrl: !cfg!(target_os = "macos"), ..Mods::default() };
     let (key, mods) = match key {
-        EditKey::Undo => (Key::Command('z'), primary),
-        EditKey::Redo => (Key::Command('z'), Mods { shift: true, ..primary }),
-        EditKey::Cut => (Key::Command('x'), primary),
-        EditKey::Copy => (Key::Command('c'), primary),
-        EditKey::Paste => (Key::Command('v'), primary),
         EditKey::Delete => (Key::Delete, Mods::default()),
-        EditKey::SelectAll => (Key::Command('a'), primary),
     };
     KeyEvent { key, mods }
 }

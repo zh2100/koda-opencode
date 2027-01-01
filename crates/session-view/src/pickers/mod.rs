@@ -105,6 +105,27 @@ pub fn normalized_variant(variant: &str) -> &str {
     if variant == "default" { "" } else { variant }
 }
 
+enum AgentLabel {
+    Trigger,
+    Menu,
+}
+
+/// Keep the agent ID as the selection key, as in packages/desktop/crates/opencode-pickers/src/{host,view}.rs.
+/// Koda uses shorter Chinese names on the composer button than in the menu.
+fn agent_label(agent: &str, placement: AgentLabel) -> String {
+    let (short, full) = match (opencode_i18n::locale().id(), agent) {
+        ("zh", "build") => ("执行", "执行模式"),
+        ("zh", "plan") => ("规划", "规划模式"),
+        ("zht", "build") => ("執行", "執行模式"),
+        ("zht", "plan") => ("規劃", "規劃模式"),
+        _ => return capitalize(agent),
+    };
+    match placement {
+        AgentLabel::Trigger => short.to_owned(),
+        AgentLabel::Menu => full.to_owned(),
+    }
+}
+
 /// Koda's effort names (packages/app/src/context/model-variant.ts). A custom
 /// provider's ID says nothing about the reasoning tiers of its models.
 pub fn variant_label(provider: &str, variant: &str) -> String {
@@ -121,7 +142,7 @@ pub fn variant_label(provider: &str, variant: &str) -> String {
         "low" if provider == "openai" => "Light",
         "xhigh" => "Extra High",
         "max" => "Max",
-        "ultra" | "native-ultra" => "Ultra",
+        "ultra" | "native-ultra" | "koda-ultra" => "Extra High",
         _ => return capitalize(variant),
     }
     .to_owned()
@@ -237,6 +258,11 @@ pub struct Pickers {
     pub models: Vec<Model>,
     /// Provider/model keys whose wire ID `ultra` actually selects `xhigh`.
     legacy_xhigh: HashSet<String>,
+    /// Upstream GPT names for which retired Koda Ultra IDs fall back to Extra High.
+    ultra_compat: HashMap<String, String>,
+    /// Explicit choices made in the effort menu, keyed by draft/session. A
+    /// server model ref alone cannot establish how the person chose it.
+    ultra_choices: HashMap<String, String>,
     /// Provider names by id from the server's `/api/provider` (`console-openai-test` is
     /// "Anomaly / RITB"): what a model's group header says, and what a search matches.
     pub providers: HashMap<String, String>,
@@ -305,6 +331,7 @@ impl Pickers {
         use std::mem::swap;
         swap(&mut self.models, &mut other.models);
         swap(&mut self.legacy_xhigh, &mut other.legacy_xhigh);
+        swap(&mut self.ultra_compat, &mut other.ultra_compat);
         swap(&mut self.providers, &mut other.providers);
         swap(&mut self.provider_order, &mut other.provider_order);
         swap(
@@ -379,6 +406,7 @@ impl Pickers {
 
     pub fn load(&mut self, fixture: &Value) {
         self.legacy_xhigh.clear();
+        self.ultra_compat.clear();
         self.models = fixture["models"]
             .as_array()
             .into_iter()
@@ -494,6 +522,7 @@ impl Pickers {
         let shown = shown_models(&listed, now);
         let names = self.providers.clone();
         self.legacy_xhigh.clear();
+        self.ultra_compat.clear();
         self.models = listed
             .iter()
             .map(|v| {

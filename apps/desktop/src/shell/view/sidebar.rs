@@ -103,7 +103,7 @@ pub(super) fn action_row(p: &Pal, key: &str, glyph: &'static Icon, label: &str, 
 
 /// The compact project rail used by the current OpenCode desktop shell.  Projects stay in the
 /// rail while session actions remain in the adjacent panel, matching `SidebarContent` in
-/// `D:\opencode\packages\app\src\pages\layout\sidebar-shell.tsx`.
+/// OpenCode 1.0 reference source `packages/app/src/pages/layout/sidebar-shell.tsx`.
 fn project_rail(s: &App, p: &Pal) -> El {
     let button = |key: &str, label: String, glyph: &'static Icon, active: bool| {
         let ink = if active { p.icon } else { p.icon_muted };

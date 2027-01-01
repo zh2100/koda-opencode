@@ -420,7 +420,7 @@ pub fn markdown_style(p: &Pal, color: Color, width: f32) -> MarkdownStyle {
     let k = crate::palette::kit(p);
     let readable = p.readable;
     let [h1, h2, h3, h4] = md_headings();
-    let mut md = MarkdownStyle::from_kit(k)
+    let md = MarkdownStyle::from_kit(k)
         .text(color)
         .muted(p.muted)
         .link(p.accent)

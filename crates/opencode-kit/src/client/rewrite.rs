@@ -13,6 +13,9 @@ use serde_json::{Map, Value, json};
 use super::{Prompt, Server, list, message_id};
 use crate::wire_error::WireError;
 
+/// Host-specific proof for a copy made by queue.ts's rewrite, bound to both IDs.
+pub type Metadata = fn(&Server, &str, &str, &str, &mut Value);
+
 /// How far a rewrite got (`MutationProgress` and the `mutation.*` events).
 #[derive(Clone, Debug, PartialEq)]
 pub enum Progress {
@@ -36,6 +39,11 @@ pub struct Replace {
 }
 
 impl Server {
+    pub fn with_rewrite_metadata(mut self, attach: Metadata) -> Self {
+        self.rewrite_metadata = Some(attach);
+        self
+    }
+
     /// The session's inbox as the server lists it now, raw.
     pub fn inbox_items(&self, session: &str) -> Result<Vec<Value>, WireError> {
         self.read_media_refs(&format!("/api/session/{session}/inbox")).map(|v| list(&v))
@@ -50,6 +58,7 @@ impl Server {
     /// Admits `body` under `id` (`data.session.prompt`).
     fn admit(&self, session: &str, id: &str, body: &Value) -> Result<(), WireError> {
         let mut body = body.clone();
+        strip_archived_koda_metadata(&mut body);
         body["id"] = id.into();
         self.write("POST", &format!("/api/session/{session}/prompt"), Some(body)).map(|_| ())
     }
@@ -97,8 +106,12 @@ impl Server {
     /// `id`, then, if it was queued, moved back to index `at` among the queued prompts by
     /// re-admitting the suffix behind it, as a reorder does. Once it's in, a failed move leaves
     /// it last rather than out.
-    pub fn restore_queued(&self, session: &str, id: &str, body: &Value, at: usize) -> Result<(), WireError> {
-        if let Err(e) = self.admit(session, id, body)
+    pub fn restore_queued(&self, session: &str, original: &str, id: &str, body: &Value, at: usize) -> Result<(), WireError> {
+        let mut body = body.clone();
+        if let Some(attach) = self.rewrite_metadata {
+            attach(self, session, original, id, &mut body);
+        }
+        if let Err(e) = self.admit(session, id, &body)
             && !self.holds_prompt(session, id)
         {
             return Err(e);
@@ -189,10 +202,13 @@ impl Server {
             }
         };
         for (item, (old, id)) in ordered[changed..].iter().zip(&moved) {
-            let admission = match replace.filter(|r| r.original == *old) {
+            let mut admission = match replace.filter(|r| r.original == *old) {
                 Some(r) => with_delivery(&r.admission, "queue"),
                 None => copy(&item["payload"]),
             };
+            if let Some(attach) = self.rewrite_metadata {
+                attach(self, session, old, id, &mut admission);
+            }
             // A rewrite stopped by its bound withdraws what it sent, as a failed one does.
             if aborted() {
                 withdraw(&replacements, progress);
@@ -246,7 +262,11 @@ impl Server {
         progress(Progress::Committed);
         // An answer can be lost after the server admitted the steer: its receipt decides, so the
         // edit never both goes out and comes back to the composer.
-        if let Err(e) = self.admit(session, id, &with_delivery(admission, "steer"))
+        let mut body = with_delivery(admission, "steer");
+        if let Some(attach) = self.rewrite_metadata {
+            attach(self, session, original, id, &mut body);
+        }
+        if let Err(e) = self.admit(session, id, &body)
             && !self.holds_prompt(session, id)
         {
             return Err(e);
@@ -266,6 +286,7 @@ fn id_of(item: &Value) -> String {
 /// `"steer"` omits `resume`.
 fn with_delivery(admission: &Value, delivery: &str) -> Value {
     let mut body = admission.clone();
+    strip_archived_koda_metadata(&mut body);
     body["delivery"] = delivery.into();
     if delivery == "queue" {
         body["resume"] = false.into();
@@ -273,6 +294,20 @@ fn with_delivery(admission: &Value, delivery: &str) -> Value {
         obj.remove("resume");
     }
     body
+}
+
+/// Old queued rows can still carry Koda's archived Ultra receipt and selector
+/// metadata. Re-admitting such a row must not resurrect that contract on the
+/// wire, even when the current picker has already migrated its local choice.
+fn strip_archived_koda_metadata(body: &mut Value) {
+    let Some(metadata) = body.get_mut("metadata").and_then(Value::as_object_mut) else { return };
+    for key in ["kodaAdmission", "kodaQueuedEffort", "kodaMove"] {
+        metadata.remove(key);
+    }
+    let Some(model) = metadata.get_mut("model").and_then(Value::as_object_mut) else { return };
+    if model["variant"].as_str().is_some_and(|v| matches!(v, "ultra" | "native-ultra" | "koda-ultra")) {
+        model.remove("variant");
+    }
 }
 
 /// The admission that puts back a queued prompt the server held as `payload`, as it was, with

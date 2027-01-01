@@ -129,15 +129,11 @@ pub fn working_since(s: &SessionInfo) -> Option<i64> {
 
 impl App {
     /// The inbox's rows across every listed server, newest first (`createSessionInbox().entries`).
-    /// A server that refused our credentials lists nothing until it signs in again.
+    /// A server that refused our credentials lists nothing until it signs in again. Project
+    /// filtering is applied later by `inbox_sections_with`: Working and Needs stay global on the
+    /// active server so a project selection cannot hide a task that needs attention.
     pub fn inbox_entries(&self) -> Vec<Entry<'_>> {
         let here = crate::servers::runtime::active(self);
-        let scoped_project = self.home_selected().map(|p| opencode_servers::home::same_directory_key(&p.directory));
-        let matches_scope = |server: &ServerKey, session: &SessionInfo| {
-            let Some(project_dir) = scoped_project.as_deref() else { return true };
-            server == here
-                && self.project_for_session(session).is_some_and(|project| opencode_servers::home::same_directory_key(&project.directory) == project_dir)
-        };
         let mut list: Vec<Entry<'_>> = if crate::servers::registry::is_hidden(self, here) {
             Vec::new()
         } else {
@@ -145,19 +141,19 @@ impl App {
             let mut l: Vec<_> = self
                 .sessions
                 .iter()
-                .filter(|s| s.parent.is_none() && matches_scope(here, s))
+                .filter(|s| s.parent.is_none())
                 .map(|s| self.inbox_entry_with(here, s, resolver.resolve(self, s)))
                 .collect();
             l.extend(
                 self.inbox_archived()
                     .iter()
-                    .filter(|a| self.session(&a.id).is_none() && matches_scope(here, a))
+                    .filter(|a| self.session(&a.id).is_none())
                     .map(|a| self.inbox_entry_with(here, a, resolver.resolve(self, a))),
             );
             l
         };
         let listed = crate::servers::runtime::listed();
-        let shown = |key: &ServerKey| scoped_project.is_none() && key != here && !crate::servers::registry::is_hidden(self, key) && listed.iter().any(|l| l.key == *key && !l.signed_out);
+        let shown = |key: &ServerKey| self.home_selected().is_none() && key != here && !crate::servers::registry::is_hidden(self, key) && listed.iter().any(|l| l.key == *key && !l.signed_out);
         list.extend(self.sidebar_inbox.servers.iter().filter(|(key, _)| shown(key)).flat_map(|(server, rows)| {
             rows.iter().map(move |r| Entry { server, session: &r.session, active_ms: r.session.updated, status: r.status, since: r.since, project: r.project.as_ref(), worktree: r.worktree, branch: r.branch.as_deref() })
         }));
@@ -174,7 +170,6 @@ impl App {
             return self
                 .session(&shown.id)
                 .or_else(|| self.inbox_archived().iter().find(|a| a.id == shown.id))
-                .filter(|s| self.home_selected().is_none_or(|project| self.project_for_session(s).is_some_and(|owner| opencode_servers::home::same_directory_key(&owner.directory) == opencode_servers::home::same_directory_key(&project.directory))))
                 .map(|s| self.inbox_entry(here, s));
         }
         if self.home_selected().is_some() {
@@ -258,10 +253,20 @@ impl App {
     /// whatever the window's toggles say.
     pub fn inbox_sections_with(&self, expanded: bool, archived: bool) -> Sections<'_> {
         let list = self.inbox_entries();
+        let scoped_project = self.home_selected().map(|p| opencode_servers::home::same_directory_key(&p.directory));
+        let in_selected_project = |e: &Entry<'_>| {
+            scoped_project.as_deref().is_none_or(|project_dir| {
+                e.project.is_some_and(|project| opencode_servers::home::same_directory_key(&project.directory) == project_dir)
+            })
+        };
         // Pins lead Recent in their own order,
         // whatever the session's state (`inbox.tsx` `sections`).
         let pins = &crate::tabs::pins::state(self).doc;
-        let rank = |e: &Entry<'_>| pins.refs().position(|r| r.server == *e.server && r.session_id == e.session.id);
+        let rank = |e: &Entry<'_>| {
+            in_selected_project(e)
+                .then(|| pins.refs().position(|r| r.server == *e.server && r.session_id == e.session.id))
+                .flatten()
+        };
         let mut top: Vec<(usize, Entry<'_>)> = list.iter().filter_map(|e| rank(e).map(|at| (at, *e))).collect();
         top.sort_by_key(|(at, _)| *at);
         // An automation's sessions (Flow's) stay out of it; the open one still shows, as `current`.
@@ -269,9 +274,18 @@ impl App {
         let active = || rest.iter().filter(|e| e.session.archived.is_none()).copied();
         // An archived session that asks for something joins Needs attention until it's answered,
         // then goes back to Archived (`inbox.tsx` `sections`, opencode#66327).
+        // Needs attention and Working deliberately remain global for the active server. Selecting
+        // a project changes browsing scope, but must not hide a permission, question, or running
+        // session belonging to another project.
         let mut needs: Vec<_> = rest.iter().filter(|e| e.waiting()).copied().collect();
         needs.sort_by_key(|e| e.since.unwrap_or(i64::MAX));
-        let mut settled: Vec<_> = active().filter(|e| matches!(e.status, InboxStatus::Done | InboxStatus::Failed | InboxStatus::Ready) && super::cutoff::passes(e.session, e.since, super::cutoff::for_server(self, e.server))).collect();
+        let mut settled: Vec<_> = active()
+            .filter(|e| {
+                in_selected_project(e)
+                    && matches!(e.status, InboxStatus::Done | InboxStatus::Failed | InboxStatus::Ready)
+                    && super::cutoff::passes(e.session, e.since, super::cutoff::for_server(self, e.server))
+            })
+            .collect();
         settled.sort_by_key(|e| std::cmp::Reverse(e.since.unwrap_or(0)));
         let more = settled.len() > RECENT_LIMIT;
         if !expanded {
@@ -285,7 +299,16 @@ impl App {
             let start = |e: &Entry<'_>| working_since(e.session).unwrap_or(i64::MAX);
             start(a).cmp(&start(b)).then_with(|| a.session.id.cmp(&b.session.id))
         });
-        let mut filed: Vec<_> = rest.iter().filter(|e| e.session.archived.is_some() && !e.waiting() && (self.inbox_selected(e) || super::cutoff::archived_passes(e.session, super::cutoff::for_server(self, e.server)))).copied().collect();
+        let mut filed: Vec<_> = rest
+            .iter()
+            .filter(|e| {
+                in_selected_project(e)
+                    && e.session.archived.is_some()
+                    && !e.waiting()
+                    && (self.inbox_selected(e) || super::cutoff::archived_passes(e.session, super::cutoff::for_server(self, e.server)))
+            })
+            .copied()
+            .collect();
         filed.sort_by_key(|e| std::cmp::Reverse(e.session.archived.unwrap_or(0)));
         let selected_archived = filed.iter().position(|e| self.inbox_selected(e));
         let listed = peek_slice(&filed, archived, selected_archived);

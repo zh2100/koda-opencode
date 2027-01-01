@@ -30,9 +30,11 @@ pub(super) struct ResolvedCli {
     /// Set only when we staged a bundled binary into <data>/cli/<stage>/, so clean_stages
     /// never touches external/official-Desktop directories.
     pub(super) staged_binary: Option<PathBuf>,
-    /// True when resolved from a bundled binary or OPENCODE_DESKTOP_CLI_DEV.
-    pub(super) bundled: bool,
+    pub(super) source: Source,
 }
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(super) enum Source { Development, Bundled, System }
 
 /// Explicit state machine mirroring packages/desktop/src/main/service/desktop-cli-state.ts:
 /// concurrent callers share one lookup, successes are cached, and failures return to Idle.
@@ -250,7 +252,7 @@ fn resolve_uncached(env: &BTreeMap<String, String>, isolated: bool) -> Result<Re
                 "src/index.ts".into(),
             ],
             staged_binary: None,
-            bundled: true,
+            source: Source::Development,
         });
     }
 
@@ -267,13 +269,13 @@ fn resolve_uncached(env: &BTreeMap<String, String>, isolated: bool) -> Result<Re
             version: Some(version),
             command: vec![binary.to_string_lossy().into_owned()],
             staged_binary: staged,
-            bundled: true,
+            source: Source::Bundled,
         });
     }
 
     // 3. System-installed opencode CLI or official OpenCode Desktop's CLI.
     if let Some(command) = find_system_or_official_cli(env) {
-        return Ok(ResolvedCli { version: None, command, staged_binary: None, bundled: false });
+        return Ok(ResolvedCli { version: None, command, staged_binary: None, source: Source::System });
     }
 
     Err("Koda service runtime not found. Install Koda's CLI or place koda-cli beside the app.".into())

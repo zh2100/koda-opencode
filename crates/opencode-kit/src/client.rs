@@ -150,6 +150,7 @@ pub enum Prepared {
 #[derive(Clone)]
 pub struct Server {
     pub base: String,
+    rewrite_metadata: Option<rewrite::Metadata>,
     pub(crate) auth: Option<String>,
     pub(crate) media_refs: bool,
     /// Its files aren't this machine's even on a loopback address (a WSL distro's server, an SSH
@@ -194,13 +195,13 @@ impl Server {
             .map(|p| p.trim().to_owned())
             .filter(|p| !p.is_empty())
             .map(|p| format!("Basic {}", base64(format!("opencode:{p}").as_bytes())));
-        Server { agent: std::sync::OnceLock::new(), base: clean, auth, media_refs: false, remote_files: false }
+        Server { agent: std::sync::OnceLock::new(), base: clean, auth, media_refs: false, remote_files: false, rewrite_metadata: None }
     }
 
     /// `base` with no password (not even the environment's), for a caller that brings its own.
     pub fn anonymous(base: &str) -> Server {
         let clean = base.trim_end_matches('/').to_owned();
-        Server { agent: std::sync::OnceLock::new(), base: clean, auth: None, media_refs: false, remote_files: false }
+        Server { agent: std::sync::OnceLock::new(), base: clean, auth: None, media_refs: false, remote_files: false, rewrite_metadata: None }
     }
 
     /// Uses `password` (a token from a connect link, say) in place of the one `new` found.
@@ -274,6 +275,21 @@ impl Server {
         self.ready(|| self.get_json(path, None, Duration::from_secs(15)).map(|(v, _)| v))
     }
 
+    /// `get_ready` scoped to a workspace location. Official Desktop sends the active directory in
+    /// `x-opencode-directory`; the query parameter is not equivalent for catalog endpoints.
+    pub fn get_ready_with_location(&self, path: &str, directory: &str) -> Result<Value, WireError> {
+        let encoded = encode_component(directory);
+        self.ready(|| {
+            self.get_json_with_headers(
+                path,
+                None,
+                Duration::from_secs(15),
+                &[("x-opencode-directory", &encoded)],
+            )
+            .map(|(v, _)| v)
+        })
+    }
+
     /// `f`, again while it's refused with 503.
     fn ready<T>(&self, f: impl Fn() -> Result<T, WireError>) -> Result<T, WireError> {
         let mut wait = Duration::from_millis(250);
@@ -320,15 +336,28 @@ impl Server {
 
     /// A GET of OpenCode's JSON within `timeout`.
     pub(crate) fn get_json(&self, path: &str, capabilities: Option<&str>, timeout: Duration) -> Result<(Value, ReadTiming), WireError> {
+        self.get_json_with_headers(path, capabilities, timeout, &[])
+    }
+
+    fn get_json_with_headers(
+        &self,
+        path: &str,
+        capabilities: Option<&str>,
+        timeout: Duration,
+        extra: &[(&str, &str)],
+    ) -> Result<(Value, ReadTiming), WireError> {
         let caps;
-        let headers: &[(&str, &str)] = match capabilities {
+        let capability_headers: &[(&str, &str)] = match capabilities {
             Some(c) => {
                 caps = [("X-OpenCode-Capabilities", c)];
                 &caps
             }
             None => &[],
         };
-        let answer = self.exchange("GET", path, None, Some(timeout), headers)?;
+        let mut headers = Vec::with_capacity(capability_headers.len() + extra.len());
+        headers.extend_from_slice(capability_headers);
+        headers.extend_from_slice(extra);
+        let answer = self.exchange("GET", path, None, Some(timeout), &headers)?;
         let first_byte = answer.first_byte;
         let (value, bytes, parsing) = answer.json("GET", path)?;
         Ok((value, ReadTiming { first_byte, bytes, parsing }))
@@ -449,8 +478,8 @@ impl Server {
     /// default.
     pub fn switch_model(&self, session: &str, m: &model::ModelRef) -> Result<(), WireError> {
         let mut v = serde_json::json!({ "id": m.id, "providerID": m.provider });
-        if !m.variant.is_empty() && m.variant != "default" {
-            v["variant"] = m.variant.clone().into();
+        if let Some(variant) = m.request_variant() {
+            v["variant"] = variant.into();
         }
         self.write("POST", &format!("/api/session/{session}/model"), Some(serde_json::json!({ "model": v }))).map(|_| ())
     }
@@ -509,8 +538,8 @@ impl Server {
         }
         if let Some(m) = model {
             body["model"] = serde_json::json!({ "id": m.id, "providerID": m.provider });
-            if !m.variant.is_empty() && m.variant != "default" {
-                body["model"]["variant"] = m.variant.clone().into();
+            if let Some(variant) = m.request_variant() {
+                body["model"]["variant"] = variant.into();
             }
         }
         self.create(body)

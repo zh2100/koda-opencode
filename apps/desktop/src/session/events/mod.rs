@@ -18,7 +18,6 @@ mod edits;
 pub mod incoming;
 mod invalidate;
 pub mod stream;
-mod text_block;
 
 pub(crate) use edits::TranscriptEdits;
 
@@ -166,6 +165,18 @@ impl App {
 
     pub(crate) fn react_live(&mut self, e: &StreamEvent, tx: &mut Tx) -> bool {
         let ty = e.ty.as_str();
+        // packages/app/src/session/handoff.ts clears the queue item at delivery.
+        // Koda reports a lost selection separately, only to the open session.
+        if ty == "session.ultra.unavailable" && e.data["sessionID"].as_str().is_some_and(|id| self.showing_here(id)) {
+            // packages/ui/src/feedback/toast/toast.tsx: keep the reason in the wrapping description.
+            let reason = if e.data["reason"] == "tool" {
+                opencode_i18n::t!("rune.effort.ultraTool")
+            } else {
+                opencode_i18n::t!("rune.effort.ultraDelivery")
+            };
+            crate::status_toast::say(self, opencode_i18n::t!("rune.effort.noDelegation"), reason);
+            return true;
+        }
         if ty == "session.deleted" {
             for sid in e.data["sessionID"].as_str().into_iter().chain(e.done.deleted.iter().map(String::as_str)) {
                 crate::session::request_rules::forget(self, sid);

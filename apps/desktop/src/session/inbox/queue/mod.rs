@@ -7,17 +7,13 @@ mod story;
 use std::collections::HashMap;
 
 use opencode_feature_inbox::send_failed::SendFailedHost;
-use opencode_kernel::{EscapeLayer, Feature, KernelBuilder, Slot};
+use opencode_kernel::{EscapeLayer, Feature, KernelBuilder};
 use opencode_kit::client::{PathAttachment, Prompt, Write};
 use opencode_kit::model::{Attachment, Delivery, Inbox, InboxItem, PromptComment, Transcript};
 use opencode_kit::wire_error::WireError;
 use rune::{KeyEvent, TextEdit, Tx};
 
 use crate::{App, Route, Source};
-
-pub(crate) static QUEUE_OPS: Slot<HashMap<String, machine::Queue>> = Slot::new();
-static QUEUE_DRAG: Slot<drag::Drag> = Slot::new();
-static QUEUE_RUNS: Slot<run::Runs> = Slot::new();
 
 impl QueueHost for App {
     fn inboxes(&self) -> &HashMap<String, Inbox> {
@@ -37,27 +33,27 @@ impl QueueHost for App {
     }
 
     fn queue_ops(&self) -> &HashMap<String, machine::Queue> {
-        self.kernel.slots.get(&QUEUE_OPS)
+        &self.queue.ops
     }
 
     fn queue_ops_mut(&mut self) -> &mut HashMap<String, machine::Queue> {
-        self.kernel.slots.get_mut(&QUEUE_OPS)
+        &mut self.queue.ops
     }
 
     fn queue_drag(&self) -> &drag::Drag {
-        self.kernel.slots.get(&QUEUE_DRAG)
+        &self.queue.drag
     }
 
     fn queue_drag_mut(&mut self) -> &mut drag::Drag {
-        self.kernel.slots.get_mut(&QUEUE_DRAG)
+        &mut self.queue.drag
     }
 
     fn queue_runs(&self) -> &run::Runs {
-        self.kernel.slots.get(&QUEUE_RUNS)
+        &self.queue.runs
     }
 
     fn queue_runs_mut(&mut self) -> &mut run::Runs {
-        self.kernel.slots.get_mut(&QUEUE_RUNS)
+        &mut self.queue.runs
     }
 
     fn is_fixture(&self) -> bool {
@@ -210,14 +206,17 @@ impl QueueHost for App {
     fn spawn_queue_job(&mut self, job: QueueJob) {
         match job {
             QueueJob::DeferFailed { session, attempt, now } => {
+                let key = crate::servers::runtime::active(self).clone();
                 self.later(Box::new(move |app: &mut App, _| {
-                    apply_reply(app, QueueReply::DeferredFailed { session, attempt, now });
+                    crate::servers::runtime::with_server(app, &key, |app| {
+                        apply_reply(app, QueueReply::DeferredFailed { session, attempt, now });
+                    });
                 }));
             }
             QueueJob::Restore(task) => {
                 let key = crate::servers::runtime::active(self).clone();
                 self.job(move |srv| {
-                    let reply = execute_restore(srv, task);
+                    let reply = execute_restore(&crate::pickers::queue_server(srv), task);
                     Box::new(move |app: &mut App, _| {
                         crate::servers::runtime::with_server(app, &key, |app| apply_reply(app, reply));
                     })
@@ -228,7 +227,7 @@ impl QueueHost for App {
                 let deliver = self.deliverer();
                 self.job(move |srv| {
                     let progress_key = key.clone();
-                    let reply = execute_rewrite(srv, task, move |update| {
+                    let reply = execute_rewrite(&crate::pickers::queue_server(srv), task, move |update| {
                         let k = progress_key.clone();
                         deliver(Box::new(move |app: &mut App, _| {
                             crate::servers::runtime::with_server(app, &k, |app| apply_reply(app, update));
@@ -355,10 +354,6 @@ impl Feature<App> for InboxFeature {
     }
 
     fn register(&self, builder: &mut KernelBuilder<App>) {
-        builder
-            .register_slot(&QUEUE_OPS)
-            .register_slot(&QUEUE_DRAG)
-            .register_slot(&QUEUE_RUNS);
         builder.register_escape_layer(
             EscapeLayer::new(
                 "escape.run",

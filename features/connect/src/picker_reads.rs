@@ -605,6 +605,16 @@ pub fn ensure_active_agents(host: &mut dyn ConnectHost, force_retry: bool, tx: &
     ensure_active(host, &[PickerList::Agents], force_retry, tx)
 }
 
+/// A cached or server-default list can paint the picker, but cannot validate a
+/// location-specific preset for submission. Require the projected live revision.
+pub fn active_models(host: &dyn ConnectHost) -> Option<&[Value]> {
+    let dir = host.agent_directory().unwrap_or_default();
+    let cat = host.picker_reads().catalog(PickerList::Models);
+    if !host.server_connected() || cat.needs_project(&dir) { return None; }
+    let CatalogSlot::Loaded { list, .. } = cat.slots.get(&dir)? else { return None };
+    list.as_array().map(Vec::as_slice)
+}
+
 /// Ensures each catalog in `lists` is loaded and projected for the active composer directory,
 /// optionally retrying `Failed` slots when `force_retry` is true.
 pub fn ensure_active(host: &mut dyn ConnectHost, lists: &[PickerList], force_retry: bool, tx: &mut Tx) -> bool {

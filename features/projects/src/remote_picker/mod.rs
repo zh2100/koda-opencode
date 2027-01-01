@@ -14,7 +14,7 @@ use std::collections::{BTreeMap, BTreeSet};
 use std::rc::Rc;
 
 use opencode_kit::client::Server;
-use opencode_kit::model::{Project, parse_project, project_git};
+use opencode_kit::model::{Project, parse_project, project_is_git};
 use opencode_kit::servers::ServerKey;
 use opencode_kit::servers::fs::{absolute_path, canonical};
 use opencode_search::query::percent_encode;
@@ -199,7 +199,7 @@ pub fn pick_settling(host: &mut dyn ProjectsHost, server: &ServerKey, title: Str
             .take(10)
             .cloned()
             .collect();
-        let git = h.projects().iter().filter(|p| project_git(&p.id)).map(|p| canonical(&p.directory)).collect();
+        let git = h.projects().iter().filter(|p| project_is_git(p)).map(|p| canonical(&p.directory)).collect();
         (recent, git)
     })
     .unwrap_or_default();

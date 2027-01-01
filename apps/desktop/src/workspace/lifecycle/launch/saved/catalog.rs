@@ -28,7 +28,9 @@ use crate::App;
 /// Desktop's global storage name: what every window shares, all of it in the boot record.
 const GLOBAL: &str = "opencode.global.dat";
 const KEY: &str = "rune.launch.catalog";
-const VERSION: u64 = 1;
+// v1 retained invalid generated Ultra IDs without their original meaning.
+// Only the launch catalog expires; model preferences live independently.
+const VERSION: u64 = 2;
 /// More models than a window's tabs run with.
 const MODELS: usize = 16;
 
@@ -89,6 +91,9 @@ pub(crate) fn save(s: &App) {
                 // whether its input does all that makes one of OpenCode's models free.
                 "cost": [{ "input": if paid(m) && !m.free { 1.0 } else { 0.0 }, "output": if paid(m) { 1.0 } else { 0.0 } }],
             });
+            if let Some(id) = pickers.cached_effort_model_id(m) {
+                v["modelID"] = json!(id);
+            }
             if let Some(context) = pickers.limits.get(&m.key) {
                 v["limit"] = json!({ "context": context });
             }

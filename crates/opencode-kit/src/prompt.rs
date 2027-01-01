@@ -9,6 +9,9 @@ use crate::model::{self, Delivery};
 /// so a local copy shown before the server's arrives is replaced rather than doubled.
 #[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
 pub struct Prompt {
+    /// A local host's admission receipt. Never restored from the outbox or history.
+    #[serde(skip)]
+    pub admission: Option<String>,
     pub id: Option<String>,
     pub text: String,
     pub files: Vec<FileInput>,
@@ -161,6 +164,9 @@ impl Prompt {
         }
         let display = self.display_text.as_ref().filter(|d| **d != self.text);
         let mut metadata = serde_json::Map::new();
+        if let Some(receipt) = &self.admission {
+            metadata.insert("kodaAdmission".into(), receipt.clone().into());
+        }
         if display.is_some() || !self.attachments.is_empty() || !self.comments.is_empty() {
             // Desktop reads `displayText` only beside a `comments` list.
             let attachments: Vec<Value> =
@@ -181,8 +187,8 @@ impl Prompt {
         }
         if let Some(m) = &self.model {
             let mut v = serde_json::json!({ "providerID": m.provider, "modelID": m.id });
-            if !m.variant.is_empty() && m.variant != "default" {
-                v["variant"] = m.variant.clone().into();
+            if let Some(variant) = m.request_variant() {
+                v["variant"] = variant.into();
             }
             metadata.insert("model".into(), v);
         }

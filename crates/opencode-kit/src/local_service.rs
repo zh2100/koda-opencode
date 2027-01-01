@@ -26,6 +26,9 @@ pub fn koda_profile_dir() -> Option<PathBuf> {
     if let Some(root) = std::env::var_os("KODA_ROOT").filter(|value| !value.is_empty()) {
         return Some(PathBuf::from(root));
     }
+    if let Some(root) = std::env::var_os("RUNE_DIRS_ROOT").filter(|value| !value.is_empty()) {
+        return Some(PathBuf::from(root).join("data").join("koda"));
+    }
     let appdata = std::env::var_os("APPDATA").filter(|value| !value.is_empty())?;
     let profile = if cfg!(debug_assertions) {
         "koda.debug"

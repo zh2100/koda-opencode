@@ -15,8 +15,16 @@ use crate::{App, Route};
 use opencode_kit::model::ModelRef;
 
 pub use session_view::pickers::*;
+mod ultra;
+pub(crate) use ultra::queue_server;
 
 impl PickerHost for App {
+    fn picker_ultra(&self, agent: &str, model: &ModelRef) -> bool {
+        // Ultra remains archived. The module is retained for ledger and data
+        // migration, while no new selection or admission can use it.
+        let _ = (agent, model);
+        false
+    }
     fn pickers(&self) -> &Pickers {
         &self.composer_ext.pickers
     }
@@ -233,7 +241,11 @@ impl App {
         let pickers = &self.composer_ext.pickers;
         let agent = pickers.effective_agent(&confirmed.agent, show_agent);
         let landed = pickers.selections.get(sid).is_some_and(|held| {
-            let resolved = pickers.resolve_selection(held.clone(), false);
+            let resolved = if self.picker_scope() == sid {
+                self.with_inherited(held.clone())
+            } else {
+                pickers.resolve_selection(held.clone(), false)
+            };
             resolved.agent == agent && same_model(&resolved.model, &confirmed.model)
         });
         if landed {

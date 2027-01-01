@@ -5,7 +5,7 @@
 
 use std::cell::Cell;
 
-use opencode_kit::model::project_git;
+use opencode_kit::model::project_is_git;
 use opencode_kit::path;
 
 use super::*;
@@ -47,7 +47,7 @@ pub(in crate::shell::view) fn location(s: &App, p: &Pal, width: f32) -> El {
     let settled = !s.live() || s.sidebar_inbox.branches.settled(server, dir);
     // `workspace/selector.tsx`: the checkout branch opens the location dialog. Local is a
     // destination in the dialog, not a second button next to the branch.
-    let branch = project.filter(|p| project_git(&p.id) || branch.is_some()).map(|project| {
+    let branch = project.filter(|p| project_is_git(p) || branch.is_some()).map(|project| {
         if s.draft_creates() {
             return crate::new_worktree::trigger(s, p, branch.unwrap_or_else(|| t!("session.location.noBranch")));
         }

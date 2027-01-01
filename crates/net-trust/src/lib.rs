@@ -98,7 +98,10 @@ pub fn rustls_client_config() -> Option<Arc<rustls::ClientConfig>> {
         .get_or_init(|| {
             let mut store = rustls::RootCertStore::empty();
             store.add_parsable_certificates(roots().iter().map(|c| rustls::pki_types::CertificateDer::from(c.der()).into_owned()));
-            Some(Arc::new(rustls::ClientConfig::builder().with_root_certificates(store).with_no_client_auth()))
+            let builder = rustls::ClientConfig::builder_with_provider(rustls::crypto::aws_lc_rs::default_provider().into())
+                .with_safe_default_protocol_versions()
+                .ok()?;
+            Some(Arc::new(builder.with_root_certificates(store).with_no_client_auth()))
         })
         .clone()
 }

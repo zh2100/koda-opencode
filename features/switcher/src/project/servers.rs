@@ -7,7 +7,7 @@
 use std::collections::HashMap;
 
 use opencode_i18n::t;
-use opencode_kit::model::{Project, project_git};
+use opencode_kit::model::{Project, project_is_git};
 use opencode_kit::servers::ServerKey;
 use rune::{El, Icon, TextStyle, icon, row, text};
 use rune_theme_opencode::icons as ic;
@@ -114,7 +114,7 @@ pub fn project_rows(host: &dyn ProjectSwitcherHost, q: &str, others: bool) -> Ve
                 id: p.id.clone(),
                 directory: p.directory.clone(),
                 used,
-                drillable: project_git(&p.id) || l.worktrees.get(&p.id).is_some_and(|w| !w.is_empty()),
+                drillable: project_is_git(p) || l.worktrees.get(&p.id).is_some_and(|w| !w.is_empty()),
                 server: Some(l.key.clone()),
             },
         })

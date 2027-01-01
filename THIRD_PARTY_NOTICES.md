@@ -1092,7 +1092,6 @@ The icon designs are originally by [Lukas Bischoff](http://www.twitter.com/artil
 * Code licensed under [MIT License](http://opensource.org/licenses/mit-license.html)
 * Documentation licensed under [CC BY 3.0](http://creativecommons.org/licenses/by/3.0)
 
-[showing lines 195-1237 of 1237; full output saved to C:\Users\Lukem\.local\share\opencode\shell\d5439d74c0af00e3dde76e2f14f9cf0590a309ef\sh_2199c851c0014f3keYfjlabpl5.out]
 ```
 
 ---

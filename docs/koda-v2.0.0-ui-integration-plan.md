@@ -13,14 +13,14 @@
 - OpenAI 等官方账号接入能力继续保留
 - 原版权声明和必要的第三方来源说明完整保留
 - 不加入协作角色模型配置
-- 不修改 `D:\opencode` 原始工作树
+- 不修改 OpenCode 1.0 参考工作区
 - 不增加自动化测试文件，使用构建、运行、故事页面和手工验收
 
 ### 1.1 审查结论和当前基线
 
 本方案按当前仓库实现收敛，主界面和图片编辑态的预览基线位于 `build/ui-preview/`。本次 V2.0.0 UI 整合只纳入主界面和图片编辑态，侧边窗口预览图不纳入交付范围。
 
-品牌图标以 `D:\opencode\packages\desktop\icons\dev` 为来源。预览页面使用仓库内的 `build/ui-preview/koda-brand-icon.png`，该文件由来源目录复制而来。生产包仍需在打包阶段把同一品牌资源映射到桌面图标和托盘图标，不能继续使用字母占位图标。
+品牌图标以 OpenCode 1.0 参考源码的 `packages/desktop/icons/dev` 为来源。预览页面使用仓库内的 `build/ui-preview/koda-brand-icon.png`，该文件由来源目录复制而来。生产包仍需在打包阶段把同一品牌资源映射到桌面图标和托盘图标，不能继续使用字母占位图标。
 
 当前实现的主要落点如下。
 
@@ -143,7 +143,7 @@
 - 统一悬停、按下、禁用和焦点状态
 - 统一弹窗阴影和遮罩
 - 支持高对比度和减少动画模式
-- 品牌图标统一取自 `D:\opencode\packages\desktop\icons\dev`，预览和生产包不得另绘临时图标
+- 品牌图标统一取自 OpenCode 1.0 参考源码的 `packages/desktop/icons/dev`，预览和生产包不得另绘临时图标
 - 页面预览中的 SVG 只引用仓库内的品牌资源副本，不直接写入个人机器绝对路径
 
 视觉修改必须集中使用主题和调色板，避免在页面中散落硬编码颜色。
@@ -205,7 +205,7 @@
 - 记录当前 Koda 首页、会话页、设置页和托盘截图
 - 记录当前服务进程和启动时间
 - 记录窗口标题、托盘提示、安装包名称和版本信息
-- 从 `D:\opencode` Git HEAD 提取参考 UI 信息
+- 从 OpenCode 1.0 参考源码的 Git HEAD 提取参考 UI 信息
 - 建立品牌残留清单
 - 建立版权和第三方来源清单
 - 确认 Koda V2.0.0 版本基线
@@ -213,7 +213,7 @@
 验收边界：
 
 - 只读取和记录
-- 不修改 `D:\opencode`
+- 不修改 OpenCode 1.0 参考工作区
 - 不修改 Koda 源码
 - 输出首页、会话页、设置页、托盘和发行物的基线记录，并标注采集时间、版本和运行参数
 - 没有 Git 元数据时记录为“无法从 Git HEAD 提取”，改用工作区文件和现有构建产物作为参考，不得把缺失信息标记为已验证
@@ -234,7 +234,7 @@
 - Windows 的可执行文件、安装包和图标统一，其他平台只验收各自适用的应用标识
 - 原版权声明保留
 - 不影响程序启动和服务连接
-- 品牌图标来源可追溯到 `D:\opencode\packages\desktop\icons\dev`
+- 品牌图标来源可追溯到 OpenCode 1.0 参考源码的 `packages/desktop/icons/dev`
 
 ### 阶段 2  主题令牌和基础控件统一
 
@@ -382,7 +382,7 @@ Idle
 - 保留当前全部官方和第三方提供商
 - 增加自定义提供商入口
 - 支持填写提供商名称、API 地址和 API Key
-- 参考 `D:\opencode` 的功能获取模型列表
+- 参考 OpenCode 1.0 的功能获取模型列表
 - 支持获取和刷新模型列表
 - 支持手动勾选要使用的模型
 - 使用安全存储保存 API Key
@@ -437,7 +437,7 @@ ProviderConnectionState
 
 ### 阶段 4  作图模型设置
 
-本阶段参考 `D:\opencode\packages\app\src\components\settings-image-generation.tsx` 和 `settings-image-generation-state.ts`。模型设置页必须包含独立的“作图设置”卡片，使用模型目录中的能力字段和全局 `image_generation` 配置。能力标识必须来自服务端或提供商响应，不能根据模型名称猜测。
+本阶段参考 OpenCode 1.0 的 `packages/app/src/components/settings-image-generation.tsx` 和 `settings-image-generation-state.ts`。模型设置页必须包含独立的“作图设置”卡片，使用模型目录中的能力字段和全局 `image_generation` 配置。能力标识必须来自服务端或提供商响应，不能根据模型名称猜测。
 
 工作内容：
 
@@ -816,7 +816,7 @@ EditResult
 
 ### 品牌素材
 
-- `build/ui-preview/koda-brand-icon.png` 与 `D:\opencode\packages\desktop\icons\dev\icon.png` 内容一致
+- `build/ui-preview/koda-brand-icon.png` 与 OpenCode 1.0 参考源码的 `packages/desktop/icons/dev/icon.png` 内容一致
 - 主界面、会话输入区、托盘和安装包使用同一品牌图标来源
 - 页面中不出现字母 K 或临时绘制图形作为品牌标识
 - 浅色和深色背景下图标边缘清晰，缩放后不变形
@@ -918,7 +918,7 @@ EditResult
 
 本次方案复核已修正以下边界。
 
-- 参考 UI 和自定义提供商表单统一引用 `D:\opencode`，不再混用目标工作树路径
+- 参考 UI 和自定义提供商表单统一引用 OpenCode 1.0 参考源码，不再混用目标工作树路径
 - 阶段 3 把本地 `koda-cli v2.6.6` 的配置文件、凭据、服务重载、目录验证、重启恢复和会话模型可见性列为完整通过条件
 - 保存失败时区分新增 provider 和已有 provider，已有配置必须恢复原条目
 - V2.0.1 之后的内部技术命名迁移只需登记清单，不再阻塞 V2.0.0 UI 交付
@@ -961,7 +961,7 @@ EditResult
 - 表单只保留提供商名称、API 地址和 API Key，Provider ID 由名称自动生成
 - 点击“获取模型”请求提供商的 OpenAI 兼容 `/models` 接口，兼容 `data` 数组和直接数组响应
 - 返回模型逐项显示，用户手动勾选要启用的模型，保存时只写入已勾选模型
-- 参考 `D:\opencode\packages\app\src\components\dialog-custom-provider-form.ts` 保留防重复、HTTP(S) 地址和模型选择校验
+- 参考 OpenCode 1.0 的 `packages/app/src/components/dialog-custom-provider-form.ts` 保留防重复、HTTP(S) 地址和模型选择校验
 - 按服务能力选择配置 API 或本地配置文件写入；`koda-cli v2.6.6` 使用全局 `opencode.json/jsonc` 的 `providers` 配置
 - 普通 API Key 通过 `/api/credential` 保存，`{env:NAME}` 仅写入环境变量引用，API Key 不写入日志
 - 保存后执行服务重载、目录同步、模型可见性设置和 provider/model 双重验证
@@ -1250,11 +1250,11 @@ V2.0.1 第一批结果：版本升级、Koda 发行环境变量迁移、旧环�
 
 ### 阶段 12  UI 一致性收口（当前批次）
 
-原规划中的界面工作分布在阶段 2、阶段 5、阶段 6、阶段 7 和阶段 8。本阶段不重新实现这些阶段已经完成的功能，而是针对真实桌面 shell 做一次视觉收口，使运行中的 Koda 主界面继续沿用已完成的服务、提供商、模型和设置能力，同时更接近 `D:\opencode` 的布局。
+原规划中的界面工作分布在阶段 2、阶段 5、阶段 6、阶段 7 和阶段 8。本阶段不重新实现这些阶段已经完成的功能，而是针对真实桌面 shell 做一次视觉收口，使运行中的 Koda 主界面继续沿用已完成的服务、提供商、模型和设置能力，同时更接近 OpenCode 1.0 的布局。
 
 当前批次工作内容：
 
-- 在桌面侧栏加入独立的项目导航栏，按 `D:\opencode` 的 `SidebarContent` 结构显示项目、添加项目、设置和帮助，并保留会话列表和现有导航数据。
+- 在桌面侧栏加入独立的项目导航栏，按 OpenCode 1.0 的 `SidebarContent` 结构显示项目、添加项目、设置和帮助，并保留会话列表和现有导航数据。
 - 将侧栏默认宽度调整为 304，最小宽度调整为 240，项目导航栏宽度为 64。
 - 将主页、搜索会话、自动化和新建会话留在相邻的会话面板，项目按钮使用真实项目图标和项目目录切换行为。
 - 设置页继续使用两栏导航、搜索框、分类标签和卡片化内容，设置入口从项目导航栏直接打开。
@@ -1330,7 +1330,7 @@ V2.0.1 第一批结果：版本升级、Koda 发行环境变量迁移、旧环�
 
 ### 阶段 15 V2.0 Git 基线与 guardrails 复核（2026-12-24）
 
-- 从 `D:\opencode\.git` 迁移 Git 元数据到当前 V2.0 工作区。远端保留 `https://github.com/zh2100/koda-opencode.git`，V1.0 的 `dev` 历史仍可追溯。
+- 从 OpenCode 1.0 的 Git 历史迁移元数据到当前 V2.0 工作区。远端保留 `https://github.com/zh2100/koda-opencode.git`，V1.0 的 `dev` 历史仍可追溯。
 - 当前工作区建立本地分支 `koda-v2.0-workspace`，基线提交为 `b2426bc574`。V1.0 的 `dev` 分支已恢复指向原始 `origin/dev`，没有切换或覆盖 V2.0 文件。
 - `pwsh scripts/guardrails.ps1` 已能针对 V2.0 文件树运行。通过项目包括 tables-check、plugin-props、external-open、net-trust、engine-revision、office-engine-revision 和 cursor-allow，共 8/11 项通过。
 - arch-check 有 11 个既有硬上限错误，涉及 `crates/session-view/src/pickers/host.rs` 和 `features/settings` 下的多个大文件。file-size 报告同一批文件，并指出 `features/settings/src/pages/providers.rs` 为 1650 行。folder-shape 只剩 `features/settings/src/pages/models_*` 需要归入 `models/`。

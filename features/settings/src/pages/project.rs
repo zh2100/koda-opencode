@@ -6,7 +6,7 @@
 //! startup script; a save that fails says so under its field with Retry.
 
 use opencode_i18n::t;
-use opencode_kit::model::{Project, project_meta};
+use opencode_kit::model::{Project, project_meta_at};
 use opencode_ui::focus::FocusExt;
 use opencode_ui::palette::{Elevate as _, Pal, kit};
 use opencode_ui::popup::{self, Item, Menu, MenuButton as _, PopupHost};
@@ -97,7 +97,7 @@ pub fn project<'a>(s: &'a dyn SettingsHost, dir: &str) -> Option<&'a Project> {
 pub fn load(s: &mut dyn SettingsHost, dir: &str, tab: Tab) {
     if s.settings_pages().project.dir != dir {
         let meta = project(s, dir)
-            .map(|p| project_meta(&p.id))
+            .map(|p| project_meta_at(&p.directory))
             .unwrap_or_default();
         let shown = if meta.name.is_empty() {
             super::projects::folder_name(dir)

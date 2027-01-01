@@ -73,10 +73,14 @@ impl Pickers {
             .flatten()
             .map(|(agent, c)| (agent.clone(), c.to_json()))
             .collect();
-        if pick.is_none() && choices.is_empty() {
+        let ultra = self.ultra_choices.get(scope);
+        if pick.is_none() && choices.is_empty() && ultra.is_none() {
             return None;
         }
         let mut entry = Map::new();
+        if let Some(key) = ultra {
+            entry.insert("ultraChoiceV1".into(), json!(key));
+        }
         if let Some(pick) = pick {
             entry.insert("agent".into(), json!(pick.agent));
             entry.insert(
@@ -94,6 +98,10 @@ impl Pickers {
 
     /// Takes what [`Self::stored`] kept for the session `scope` (`selection.tsx` `readStored`).
     pub fn restore(&mut self, scope: &str, entry: &Value) {
+        self.ultra_choices.remove(scope);
+        if let Some(key) = entry["ultraChoiceV1"].as_str() {
+            self.ultra_choices.insert(scope.to_owned(), key.to_owned());
+        }
         let choices: std::collections::HashMap<String, Choice> = entry["choices"]
             .as_object()
             .into_iter()
@@ -119,6 +127,7 @@ impl Pickers {
 
     /// The session `scope` is deleted: its picks go (`selection-machine.ts` `session.deleted`).
     pub fn forget_session(&mut self, scope: &str) {
+        self.ultra_choices.remove(scope);
         self.selections.remove(scope);
         self.choices.remove(scope);
         self.last_switched.remove(scope);
@@ -143,6 +152,7 @@ impl Pickers {
     /// A pick made outside the pickers (a model connected or offered in a dialog) for `scope`,
     /// a `draft`'s or a session's.
     pub fn pick(&mut self, scope: String, pick: Selection, draft: bool) {
+        self.ultra_choices.remove(&scope);
         if draft {
             self.remember_draft_pick(&scope, &pick);
         }
@@ -153,13 +163,28 @@ impl Pickers {
     /// session (`selection.tsx` `promote`; official's test "new-session drafts remember each
     /// agent's model and hand off inactive choices").
     pub fn promote_draft(&mut self, draft: &str, id: &str) {
+        if let Some(key) = self.ultra_choices.remove(draft) {
+            self.ultra_choices.insert(id.to_owned(), key);
+        }
         if let Some(choices) = self.choices.remove(draft).filter(|c| !c.is_empty()) {
             self.choices.insert(id.to_owned(), choices);
         }
     }
 
+    /// A new draft can use a saved choice without ever opening the picker.
+    /// Keep that origin on the new session only when it was actually submitted.
+    pub fn promote_ultra(&mut self, id: &str, model: &opencode_kit::model::ModelRef) {
+        let key = self.standard_key(&model.key());
+        if model.variant == "koda-ultra" && self.prefs.saved_ultra(&key) {
+            self.ultra_choices.insert(id.to_owned(), key);
+        }
+    }
+
     /// The session `id` could not start and its draft `draft` is back: its agents' models with it.
     pub fn demote_session(&mut self, id: &str, draft: &str) {
+        if let Some(key) = self.ultra_choices.remove(id) {
+            self.ultra_choices.insert(draft.to_owned(), key);
+        }
         if let Some(choices) = self.choices.remove(id) {
             self.choices.insert(draft.to_owned(), choices);
         }

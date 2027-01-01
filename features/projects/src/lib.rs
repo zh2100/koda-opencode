@@ -375,9 +375,16 @@ fn project_exactly_at<'a>(host: &'a dyn ProjectsHost, dir: &str, id: &str) -> Op
     if dir.is_empty() {
         return None;
     }
-    // Its checkout, or one of its worktrees: a sandbox, or one the server's inventory lists.
-    let at = |p: &&Project| path::same(path::trim(&p.directory), dir) || host.has_worktree_at(p, dir);
-    host.project(id).filter(at).or_else(|| host.projects().iter().find(at))
+    // Prefer a project's own checkout over a worktree membership. A worktree inventory arrives
+    // asynchronously, so checking it first would make the same directory switch projects once
+    // `/api/worktree` lands (the session inbox would then move rows between project filters).
+    let root = |p: &&Project| path::same(path::trim(&p.directory), dir);
+    host.project(id).filter(root)
+        .or_else(|| host.projects().iter().find(root))
+        // Its checkout was not at `dir`, so it may still be one of its worktrees: a sandbox, or one
+        // the server's inventory lists. Keep the explicit session id preferred among worktrees.
+        .or_else(|| host.project(id).filter(|p| host.has_worktree_at(p, dir)))
+        .or_else(|| host.projects().iter().find(|p| host.has_worktree_at(p, dir)))
 }
 
 fn project_containing<'a>(host: &'a dyn ProjectsHost, dir: &str) -> Option<&'a Project> {

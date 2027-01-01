@@ -167,12 +167,17 @@ impl SendFailedHost for App {
         crate::pickers::PickerHost::picked_choice(self)
     }
 
+    fn retry_admission(&self, session: &str, prompt: &Prompt) -> Option<String> {
+        if !self.is_session_here(session) { return None; }
+        self.sign_choice(session, prompt)
+    }
+
     fn on_send_result(&mut self, id: &str, result: SendResult) {
         crate::quote::send_result(self, id, result);
     }
 
     fn is_queue_busy(&self, session: &str) -> bool {
-        self.kernel.slots.get(&crate::queue::QUEUE_OPS).get(session).is_some_and(crate::queue::machine::Queue::busy)
+        self.queue.ops.get(session).is_some_and(crate::queue::machine::Queue::busy)
     }
 
     fn on_admitted_first(&mut self, session: &str, id: &str, after: Vec<String>, force: bool) {

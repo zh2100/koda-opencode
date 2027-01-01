@@ -268,7 +268,7 @@ fn action<S: PickerHost>(p: &Pal, a: ModelAction) -> El {
 /// The agent's or effort's choices as a drawer's card (`session-mobile-view-options`' look).
 fn menu<S: PickerHost>(s: &S, p: &Pal, kind: Kind) -> El {
     let selected = s.picker_current(kind);
-    s.picker_items().into_iter().fold(
+    let card = s.picker_items().into_iter().fold(
         col()
             .key("picker-drawer-menu")
             .w_full()
@@ -317,5 +317,9 @@ fn menu<S: PickerHost>(s: &S, p: &Pal, kind: Kind) -> El {
                     .children(on.then(|| icon(&ic::CHECK, 16.0).color(p.icon_muted).ml(4.0))),
             )
         },
-    )
+    );
+    if kind == Kind::Effort && let Some(note) = s.effort_notice() {
+        return card.child(col().w_full().padding(10.0).child(text(note).label(note).font(ROW).color(p.muted).wrap()));
+    }
+    card
 }

@@ -24,6 +24,7 @@ use std::collections::{BTreeMap, HashMap};
 use std::path::PathBuf;
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Mutex, Once, OnceLock, mpsc};
+use std::time::Duration;
 
 use opencode_kit::client::Server;
 use opencode_kit::servers::HttpBase;
@@ -36,6 +37,7 @@ struct Inner {
     next_reply: ReplyId,
     waiters: HashMap<ReplyId, mpsc::Sender<Result<HttpBase, String>>>,
     published: Option<HttpBase>,
+    verified_preview: Option<HttpBase>,
     published_version: u64,
     retry_notice: Option<String>,
     wakers: Vec<rune::Waker>,
@@ -48,6 +50,10 @@ struct Manager {
 
 static MANAGER: OnceLock<Manager> = OnceLock::new();
 static STARTED: Once = Once::new();
+
+// Koda Ultra is archived after repeated upstream blocking. Keep its ledger and
+// migration code on disk, but never activate its managed service contract.
+const ULTRA_ARCHIVED: bool = true;
 
 /// Whether this process manages its own local Koda background service (windowed runs with no
 /// explicit --server, OPENCODE_SERVER_URL, --fixture, or --demo).
@@ -210,6 +216,7 @@ fn manager() -> &'static Manager {
                 next_reply: 0,
                 waiters: HashMap::new(),
                 published: None,
+                verified_preview: None,
                 published_version: 0,
                 retry_notice: None,
                 wakers: Vec::new(),
@@ -305,10 +312,17 @@ fn spawn_connect(attempt: Attempt, mode: ConnectMode) {
     let _ = std::thread::Builder::new().name("koda-sidecar".into()).spawn(move || {
         let Some(m) = MANAGER.get() else { return };
         let (reuse, _) = server_flags();
-        if !reuse && let Err(error) = reasoning::sync() {
-            eprintln!("koda: could not update the reasoning plugin: {error}");
-        }
-        if mode == ConnectMode::Initial
+        let reasoning_ready = reuse || match reasoning::sync() {
+            Ok(()) => true,
+            Err(error) => {
+                eprintln!("koda: could not update the reasoning plugin: {error}");
+                false
+            }
+        };
+        // The fast registration probe cannot establish the managed Ultra contract. In preview
+        // mode it would adopt an already-running ordinary service before ensure_service had a
+        // chance to load the Koda plugin, validate the catalog, and set verified_preview.
+        if mode == ConnectMode::Initial && reasoning_ready && !preview_requested()
             && let Some(data) = probe_initial()
         {
             dispatch(m, Event::ProbeSucceeded { attempt, data });
@@ -363,6 +377,119 @@ fn server_flags() -> (bool, bool) {
     (reuse, isolated)
 }
 
+fn preview_requested() -> bool {
+    let (reuse, _) = server_flags();
+    !ULTRA_ARCHIVED && cfg!(debug_assertions)
+        && !reuse
+        && std::env::var_os("KODA_ULTRA_PREVIEW").is_some_and(|v| v == "1")
+}
+
+fn managed_catalog_ready(endpoint: &service::Endpoint, registration: &std::path::Path) -> bool {
+    let Some(origin) = service::normalize_origin(&endpoint.url) else { return false };
+    let mut server = Server::anonymous(&origin);
+    if let Some(password) = endpoint.password.as_deref() {
+        server = server.with_password(password);
+    }
+
+    let Some(config_dir) = registration
+        .parent()
+        .and_then(std::path::Path::parent)
+        .and_then(std::path::Path::parent)
+        .map(|service_root| service_root.join("config"))
+    else {
+        return false;
+    };
+    let directory = crate::arg("--directory").filter(|dir| !dir.trim().is_empty());
+    let location = match directory.as_deref() {
+        Some(directory) => server.get_ready_with_location("/api/location", directory).ok(),
+        None => server.get_ready("/api/location").ok(),
+    };
+    let Some(location) = location else { return false };
+    let Some(location) = opencode_kit::project::parse_location(&location) else { return false };
+    let mut config = None;
+    let mut providers = None;
+    let mut models = None;
+    // The listener becomes ready before the location's plugin supervisor finishes its first
+    // activation. A cold location therefore reports empty catalogs for a short period.
+    for attempt in 0..12 {
+        config = server.get_ready_with_location("/api/config", &location.directory).ok();
+        let plugins = server.get_ready_with_location("/api/plugin", &location.directory).ok();
+        providers = server.get_ready_with_location("/api/provider", &location.directory).ok();
+        models = server.get_ready_with_location("/api/model", &location.directory).ok();
+        if config.as_ref().and_then(response_items).is_some_and(|items| !items.is_empty())
+            && plugins.as_ref().and_then(response_items).is_some_and(|items| !items.is_empty())
+            && providers.as_ref().and_then(response_items).is_some_and(|items| !items.is_empty())
+            && models.as_ref().and_then(response_items).is_some_and(|items| !items.is_empty())
+            && providers.as_ref().is_some_and(|value| models.as_ref().is_some_and(|models| managed_model_ready(value, models)))
+        {
+            break;
+        }
+        if attempt + 1 < 12 {
+            std::thread::sleep(Duration::from_millis(500));
+        }
+    }
+    let Some(config) = config else { return false };
+    let Some(documents) = response_items(&config) else { return false };
+    if documents.iter().any(|entry| {
+        entry["type"].as_str() == Some("document")
+            && entry["path"].as_str().is_some_and(|path| !path.trim().is_empty() && {
+                !same_path(std::path::Path::new(path).parent().unwrap_or_else(|| std::path::Path::new(path)), &config_dir)
+            })
+    }) {
+        return false;
+    }
+
+    let Some(providers) = providers else { return false };
+    let Some(models) = models else { return false };
+    managed_model_ready(&providers, &models)
+}
+
+fn managed_model_ready(providers: &Value, models: &Value) -> bool {
+    let Some(providers) = response_items(providers) else { return false };
+    let Some(models) = response_items(models) else { return false };
+    models.iter().any(|model| {
+        let provider_id = model["providerID"].as_str();
+        let provider_present = provider_id.is_some_and(|id| providers.iter().any(|provider| provider["id"].as_str() == Some(id)));
+        let capability = model["experimental"]["kodaUltra"].as_str();
+        let valid_capability = capability.is_some_and(|value| {
+            let Some(token) = value.strip_prefix("koda.ultra.v1:") else { return false };
+            token.len() == 64 && token.bytes().all(|byte| byte.is_ascii_hexdigit())
+        });
+        let Some(variants) = model["variants"].as_array() else { return false };
+        let has_xhigh = variants.iter().any(|variant| variant["id"].as_str() == Some("xhigh"));
+        let has_ultra = variants.iter().any(|variant| variant["id"].as_str() == Some("koda-ultra"));
+        provider_present
+            && valid_capability
+            && has_xhigh
+            && has_ultra
+    })
+}
+
+fn response_items(value: &Value) -> Option<&Vec<Value>> {
+    value.as_array().or_else(|| value.get("data").and_then(Value::as_array))
+}
+
+fn same_path(left: &std::path::Path, right: &std::path::Path) -> bool {
+    let left = std::fs::canonicalize(left).unwrap_or_else(|_| left.to_path_buf());
+    let right = std::fs::canonicalize(right).unwrap_or_else(|_| right.to_path_buf());
+    if cfg!(windows) {
+        left.to_string_lossy().eq_ignore_ascii_case(&right.to_string_lossy())
+    } else {
+        left == right
+    }
+}
+
+/// The preview requires both the managed launch and the live sidecar credentials.
+pub(crate) fn ultra_preview(server: &Server) -> bool {
+    if ULTRA_ARCHIVED || !cfg!(debug_assertions) || !server.is_local() || server.auth_header().is_none() { return false; }
+    let Some(manager) = MANAGER.get() else { return false };
+    let inner = manager.inner.lock().unwrap_or_else(std::sync::PoisonError::into_inner);
+    inner.verified_preview.as_ref().is_some_and(|http| {
+        inner.published.as_ref() == Some(http) && http.url == server.base
+            && service::auth_header(http.password.as_deref()).as_deref() == server.auth_header()
+    })
+}
+
 fn lookup_env(env: Option<&BTreeMap<String, String>>, key: &str) -> Option<std::ffi::OsString> {
     let Some(map) = env else {
         return std::env::var_os(key);
@@ -387,7 +514,7 @@ fn registration_candidates(reuse: bool, isolated: bool, env: Option<&BTreeMap<St
         return service::state_dir_with(var).map(|d| vec![d.join("koda").join("service.json"), d.join("opencode").join("service.json")]);
     }
     let state = if isolated {
-        crate::dirs::data()?
+        crate::dirs::data()?.join("service").join("state")
     } else if env.is_none() {
         // The initial probe runs before the service environment is assembled. Resolve the same
         // Koda-owned state folder that `service_env` will inject for the eventual spawn.
@@ -425,23 +552,38 @@ fn mirror_registration(file: &PathBuf) {
 /// BackgroundService.ensure (packages/desktop/src/main/service/background-service.ts:52-156).
 fn ensure_service(mode: ConnectMode, disposed: &AtomicBool) -> Result<HttpBase, String> {
     let (reuse, isolated) = server_flags();
-    let env = shell_env::service_env(isolated);
+    let mut env = shell_env::service_env(isolated);
     let resolved = cli::resolve(&env, isolated)?;
+    env.remove("KODA_ULTRA_MANAGED");
+    let reasoning_ready = reuse || match reasoning::sync() {
+        Ok(()) => true,
+        Err(error) => {
+            eprintln!("koda: could not update the reasoning plugin: {error}");
+            false
+        }
+    };
+    let preview = !ULTRA_ARCHIVED && cfg!(debug_assertions) && !reuse && resolved.source == cli::Source::Bundled
+        && resolved.version.as_deref() == Some("2.6.7-koda.13")
+        && std::env::var_os("KODA_ULTRA_PREVIEW").is_some_and(|v| v == "1")
+        && reasoning_ready;
+    if preview {
+        env.insert("KODA_ULTRA_MANAGED".into(), "koda.ultra.v1".into());
+    }
     let file =
         registration_file(reuse, isolated, Some(&env)).ok_or_else(|| "Could not resolve service registration path".to_owned())?;
 
-    let version = if reuse || !resolved.bundled {
+    let version = if reuse || resolved.source == cli::Source::System {
         None
     } else {
         resolved.version.as_deref().and_then(|v| cli::service_version(isolated, mode, v))
     };
 
     for candidate in registration_candidates(reuse, isolated, Some(&env)).into_iter().flatten() {
-        if let Some(endpoint) = service::discover(&candidate, None)
-            && !legacy_image_generation_disabled(&endpoint)
-        {
-            eprintln!("koda: stopping a background service that still exposes generate_image");
-            service::stop(&candidate, service::PtyMode::Clear, service::DEFAULT_TIMING)?;
+        if let Some(endpoint) = service::discover(&candidate, None) {
+            if !legacy_image_generation_disabled(&endpoint) {
+                eprintln!("koda: stopping a background service that still exposes generate_image");
+                service::stop(&candidate, service::PtyMode::Clear, service::DEFAULT_TIMING)?;
+            }
         }
     }
 
@@ -452,7 +594,9 @@ fn ensure_service(mode: ConnectMode, disposed: &AtomicBool) -> Result<HttpBase, 
         // 0x0c0c = 3084 (background-service.ts:67): fixed port prevents two isolated servers
         // from booting against the same database.
         command.push("--hostname".into());
-        command.push("0.0.0.0".into());
+        // Keep the isolated desktop service private. Ultra activation is archived and remains
+        // disabled even when an isolated service is requested for ordinary debugging.
+        command.push("127.0.0.1".into());
         command.push("--port".into());
         command.push(0x0c0c_u16.to_string());
     }
@@ -474,7 +618,7 @@ fn ensure_service(mode: ConnectMode, disposed: &AtomicBool) -> Result<HttpBase, 
     let endpoint = match run(version.as_deref()) {
         Ok(ep) => ep,
         Err(err)
-            if resolved.bundled
+            if resolved.source != cli::Source::System
                 && cli::should_retry_ensure(version.as_deref(), &err)
                 && resolved.version.is_some() =>
         {
@@ -487,12 +631,28 @@ fn ensure_service(mode: ConnectMode, disposed: &AtomicBool) -> Result<HttpBase, 
 
     let password = endpoint
         .password
+        .clone()
         .filter(|p| !p.is_empty())
         .ok_or_else(|| "V2 CLI background service did not provide authentication".to_owned())?;
     let origin = service::normalize_origin(&endpoint.url)
         .ok_or_else(|| format!("Invalid background service URL: {}", endpoint.url))?;
 
-    let running_version = service::read_info(&file).and_then(|i| i.version);
+    let info = service::read_info(&file);
+    let http = HttpBase { url: origin, password: Some(password) };
+    if let Some(manager) = MANAGER.get() {
+        let catalog_ready = preview && managed_catalog_ready(&endpoint, &file);
+        let identity_ready = info.as_ref().is_some_and(|i| {
+            i.version == resolved.version
+                && service::normalize_origin(&i.url).as_ref() == Some(&http.url)
+                && i.password == http.password
+        });
+        let verified = catalog_ready && identity_ready;
+        if preview && !verified {
+            eprintln!("koda: managed Ultra catalog verification failed; keeping ordinary model mode");
+        }
+        manager.inner.lock().unwrap_or_else(std::sync::PoisonError::into_inner).verified_preview = verified.then(|| http.clone());
+    }
+    let running_version = info.and_then(|i| i.version);
     if mode == ConnectMode::Initial
         && let (Some(staged), Some(bundled_ver)) = (resolved.staged_binary.clone(), resolved.version.clone())
         && let Some(running_ver) = running_version
@@ -503,7 +663,7 @@ fn ensure_service(mode: ConnectMode, disposed: &AtomicBool) -> Result<HttpBase, 
             .spawn(move || cli::clean_stages(&staged, &keep));
     }
 
-    Ok(HttpBase { url: origin, password: Some(password) })
+    Ok(http)
 }
 
 /// Returns whether the running service has the legacy image tool disabled. The bundled CLI loads

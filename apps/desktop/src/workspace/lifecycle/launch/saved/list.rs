@@ -30,7 +30,7 @@ use crate::App;
 /// Desktop's global storage name: what every window shares, all of it in the boot record.
 const GLOBAL: &str = "opencode.global.dat";
 const KEY: &str = "rune.launch.list";
-const VERSION: u64 = 1;
+const VERSION: u64 = 2;
 /// Matches Home's visible root session cap (`HOME_SESSION_LIMIT = 64`, `packages/app/src/home/sessions/index.ts`).
 const SESSIONS: usize = crate::home_search::HOME_SESSION_LIMIT;
 /// A project's icon is kept when it is this small (a data URL of a favicon): a larger one comes
@@ -123,6 +123,12 @@ fn session_json(x: &SessionInfo) -> Value {
     if let Some(parent) = &x.parent {
         v["parentID"] = parent.as_str().into();
     }
+    if let Some(source) = &x.fork_from {
+        v["fork"] = json!({ "sessionID": source });
+    }
+    if let Some(workspace) = &x.workspace_id {
+        v["location"]["workspaceID"] = workspace.as_str().into();
+    }
     if let Some(outcome) = &x.outcome {
         v["outcome"] = outcome.as_str().into();
     }
@@ -138,21 +144,21 @@ fn session_json(x: &SessionInfo) -> Value {
 /// A project as the server lists it (`opencode_kit::project::parse_project` reads it back, with
 /// what it keeps beside the list: its version control, sandboxes, name and start command).
 fn project_json(p: &Project) -> Value {
-    let meta = opencode_kit::model::project_meta(&p.id);
+    let meta = opencode_kit::model::project_meta_at(&p.directory);
     let small = |url: &str| if url.len() <= ICON_MAX { url } else { "" }.to_owned();
     let mut v = json!({
         "id": p.id,
         "worktree": p.directory,
         "time": { "active": p.active },
         "icon": { "url": small(&p.icon.url), "override": small(&p.icon.override_url), "color": p.icon.color },
-        "sandboxes": opencode_kit::model::project_sandboxes(&p.id),
+        "sandboxes": opencode_kit::model::project_sandboxes_at(&p.directory),
         "commands": { "start": meta.start },
     });
     if !meta.name.is_empty() {
         v["name"] = meta.name.into();
     }
     // `git`, or any other the server named: the list says only whether there is one.
-    if opencode_kit::model::project_git(&p.id) {
+    if opencode_kit::model::project_is_git(p) {
         v["vcs"] = "git".into();
     } else if opencode_kit::project::directory_vcs(&p.directory) == Some(true) {
         v["vcs"] = "other".into();

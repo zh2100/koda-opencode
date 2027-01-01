@@ -40,7 +40,7 @@ impl App {
         // back to the queue (Return / Alt+Return) or steers (Mod+Return) instead of a new send
         // (`composer/model.ts:540-560`).
         if let Route::Session { id, .. } = &*self.route
-            && let Some(q) = self.kernel.slots.get(&crate::queue::QUEUE_OPS).get(id)
+            && let Some(q) = self.queue.ops.get(id)
         {
             if q.undoing() {
                 return;
@@ -73,7 +73,7 @@ impl App {
                     && self.timeline_fx.ends.at_end(&id)
                     && let Some(first) = crate::queue::first_steerable(self, &id)
                 {
-                    let from = crate::queue::row_key(self.kernel.slots.get(&crate::queue::QUEUE_OPS).get(&id), &first);
+                    let from = crate::queue::row_key(self.queue.ops.get(&id), &first);
                     tx.motion(opencode_ui::roll::SLIDE);
                     tx.follow_edge();
                     tx.unclipped_flights();
@@ -118,6 +118,10 @@ impl App {
             return;
         }
         let command = self.slash_command(&wire.text);
+        // Local and server slash commands do not use the model effort selection. Resolve the
+        // selection only for ordinary prompts, so a stale Ultra choice cannot delay a command
+        // while its model catalog is being refreshed.
+        if command.is_none() && self.hold_effort(mode, tx) { return; }
         // Commands take no path attachments or quotes; they wait in the composer for the next prompt.
         let refs = if command.is_none() { std::mem::take(&mut self.composer_ext.attach.paths) } else { Vec::new() };
         let quotes = if command.is_none() { self.kernel.slots.get(&crate::quote::QUOTE).quotes() } else { Vec::new() };
@@ -139,7 +143,8 @@ impl App {
         };
         let (agent, model) = self.picked_choice();
         // The server's user message takes this id, so it replaces the local copy below.
-        let prompt = Prompt {
+        let mut prompt = Prompt {
+            admission: None,
             id: Some(opencode_kit::client::message_id()),
             text: text.clone(),
             files: wire.files.into_iter().chain(context).chain(attachments::inputs(&self.composer_ext.attach.files)).collect(),
@@ -168,6 +173,7 @@ impl App {
             && (self.busy(&id) || self.steers_waiting(&id))
         {
             let local = prompt.id.clone().unwrap_or_default();
+            prompt.admission = self.sign_choice(&id, &prompt);
             // Alt+Enter always queues first while busy (`#63109`); Enter does what Settings ›
             // Follow-up behavior says and ⌘⏎ the other; with no run to queue behind, both send
             // as a steer does.
@@ -207,6 +213,7 @@ impl App {
         let refs = prompt.attachments.clone();
         let local = match &*self.source {
             Source::Live { .. } => {
+                prompt.admission = self.sign_choice(&id, &prompt);
                 let local = prompt.id.clone().unwrap_or_default();
                 // It runs now, so the server applies its switch before it has the prompt.
                 self.note_pick(&local, &prompt);

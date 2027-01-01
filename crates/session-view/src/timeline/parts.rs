@@ -97,6 +97,18 @@ const PROMPT_META: TextStyle = TextStyle::new(12.0, 440.0).lh(18.0).tracking(0.0
 /// line has over the 20 pt button (`message-part.css:507-511`).
 const MENU_INSET: f32 = 8.0 + (21.0 - 20.0) / 2.0;
 
+// packages/session-ui/src/message/message-content.tsx:100-109 capitalizes the
+// stored ID. Let the host distinguish Koda's mode, aliases and named presets.
+fn meta_variant(s: &impl TimelineHost, model: &model::ModelRef) -> String {
+    if matches!(model.variant.as_str(), "ultra" | "native-ultra" | "koda-ultra") {
+        let mut migrated = model.clone();
+        migrated.variant = "xhigh".into();
+        return s.model_effort_label(&migrated);
+    }
+    let mut chars = model.variant.chars();
+    chars.next().map(|c| c.to_uppercase().chain(chars).collect()).unwrap_or_default()
+}
+
 /// The model a prompt ran with, for its meta line: the last its turn's replies named, else the
 /// last one named before it (`projection.ts`'s `indexUserContext`), and a variant other than
 /// default after it.
@@ -129,13 +141,7 @@ pub fn prompt_meta<S: TimelineHost>(
     };
     let mut items = vec![(s.model_name(&m), false)];
     if !m.variant.is_empty() && m.variant != "default" {
-        let mut v = m.variant.chars();
-        items.push((
-            v.next()
-                .map(|c| c.to_uppercase().chain(v).collect())
-                .unwrap_or_default(),
-            true,
-        ));
+        items.push((meta_variant(s, &m), true));
     }
     items
 }
@@ -572,14 +578,7 @@ pub(super) fn reply_meta<S: TimelineHost>(
     {
         items.push((s.model_name(&m), false, None));
         if !m.variant.is_empty() && m.variant != "default" {
-            let mut v = m.variant.chars();
-            items.push((
-                v.next()
-                    .map(|c| c.to_uppercase().chain(v).collect())
-                    .unwrap_or_default(),
-                true,
-                None,
-            ));
+            items.push((meta_variant(s, &m), true, None));
         }
     }
     let prompt = t.messages[..message]

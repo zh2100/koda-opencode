@@ -71,6 +71,19 @@ pub trait PickerHost: ComposerHost {
     /// The picks kept for `scope` changed: a host that keeps them across a relaunch writes
     /// them (`selection-machine.ts` `persist.write`).
     fn picker_changed(&mut self, _scope: &str) {}
+    /// Only a host with a live, verified local service offers this menu entry.
+    fn picker_ultra(&self, _agent: &str, _model: &ModelRef) -> bool { false }
+
+    fn effort_notice(&self) -> Option<&'static str> {
+        let pick = self.selection();
+        if self.picker_ultra(&pick.agent, &pick.model) {
+            return Some(opencode_i18n::t!("rune.effort.ultra"));
+        }
+        // Ultra is archived. Keep `ultra_compat` for silent migration of old
+        // selections, but do not advertise an unavailable Ultra entry in the
+        // ordinary effort menu.
+        None
+    }
     /// Whether the toolbar shows the agent's picker.
     fn picker_show_agent(&self) -> bool {
         true
@@ -114,6 +127,10 @@ pub trait PickerHost: ComposerHost {
     /// session the first agent with its configured model. A model the server did not name
     /// runs with the effort it inherits (`selection-machine.ts` `selectVariant`).
     fn durable(&self) -> Selection {
+        self.with_inherited(self.durable_selection())
+    }
+    /// The server's selection before matching its variant against the local catalog.
+    fn durable_selection(&self) -> Selection {
         let pk = self.pickers();
         let info = self.picker_running();
         let agent = pk
@@ -123,11 +140,11 @@ pub trait PickerHost: ComposerHost {
             )
             .to_owned();
         if let Some(model) = info.map(|i| i.model).filter(|m| !m.id.is_empty()) {
-            return self.with_inherited(Selection {
+            return Selection {
                 model,
                 agent,
                 effort: Effort::Chosen,
-            });
+            };
         }
         let model = pk
             .agent_models
@@ -135,11 +152,24 @@ pub trait PickerHost: ComposerHost {
             .cloned()
             .or_else(|| self.picker_fallback_model())
             .unwrap_or_default();
-        self.with_inherited(Selection {
+        Selection {
             model,
             agent,
             effort: Effort::Inherited,
-        })
+        }
+    }
+    /// A legacy effort must be resolved against the current server before submission.
+    fn pending_effort_model(&self) -> Option<ModelRef> {
+        let pk = self.pickers();
+        let pick = match self.picker_subagent() {
+            Some((id, info)) => pk.selections.get(&id).cloned().unwrap_or(info),
+            None => pk.selections.get(&self.picker_scope()).cloned().unwrap_or_else(|| self.durable_selection()),
+        };
+        let mut model = pick.model;
+        if pick.effort == Effort::Inherited {
+            model.variant = pk.preferred_effort(&pick.agent, &model.key(), self.picker_draft()).to_owned();
+        }
+        pk.needs_effort_catalog(&model).then_some(model)
     }
     fn selection(&self) -> Selection {
         match self.pickers().selections.get(&self.picker_scope()) {
@@ -151,7 +181,23 @@ pub trait PickerHost: ComposerHost {
     /// and the configured one may have changed since it was kept (`composer/selection.ts`
     /// `variant.current`).
     fn with_inherited(&self, pick: Selection) -> Selection {
-        self.pickers().resolve_selection(pick, self.picker_draft())
+        let pk = self.pickers();
+        let draft = self.picker_draft();
+        let key = pick.model.key();
+        let standard = pk.standard_key(&key);
+        let inherited = pick.effort == Effort::Inherited;
+        let chosen = pk.ultra_choices.get(&self.picker_scope()) == Some(&standard);
+        let requested = if inherited { pk.preferred_effort(&pick.agent, &key, draft) } else { &pick.model.variant };
+        let managed = requested == "koda-ultra" && (chosen || (draft && inherited && pk.prefs.saved_ultra(&standard)));
+        let mut result = pk.resolve_selection(pick, draft);
+        if managed {
+            result.model.variant = if self.picker_ultra(&result.agent, &result.model) {
+                "koda-ultra".into()
+            } else {
+                pk.models.iter().find(|m| m.key == key).map(|m| pk.available_effort(m, "xhigh")).unwrap_or_default()
+            };
+        }
+        result
     }
     /// What the next prompt switches the session to (`packages/app/src/composer/submit.ts`
     /// `applySelection`): compares the composer's displayed selection against what the server
@@ -205,7 +251,7 @@ pub trait PickerHost: ComposerHost {
             .last_switched
             .get(&scope)
             .is_some_and(|last| !super::same_model(last, &picked.model));
-        let model = (agent.is_some() || self.picker_reverted() || !model_matches || lag)
+        let model = (agent.is_some() || self.picker_reverted() || !model_matches || lag || self.picker_ultra(&picked.agent, &picked.model))
             .then(|| picked.model.clone())
             .filter(|m| !m.id.is_empty());
         (agent, model)
@@ -218,7 +264,7 @@ pub trait PickerHost: ComposerHost {
             Kind::Agent => pk
                 .agents
                 .iter()
-                .map(|a| Item::new(a.clone(), capitalize(a)))
+                .map(|a| Item::new(a.clone(), super::agent_label(a, super::AgentLabel::Menu)))
                 .collect(),
             Kind::Effort => {
                 let variants = pk
@@ -231,6 +277,7 @@ pub trait PickerHost: ComposerHost {
                             m.variants.iter().map(move |v| Item::new(v.clone(), pk.effort_label(&m.key, v)))
                         }),
                     )
+                    .chain(self.picker_ultra(&selection.agent, &selection.model).then(|| Item::new("koda-ultra", "Ultra")))
                     .collect()
             }
             // Its speeds by name, as the efforts are (`composer/model.ts` `speed.options`).
@@ -475,6 +522,7 @@ pub trait PickerHost: ComposerHost {
     }
     fn apply_selection_for(&mut self, kind: Kind, key: &str) -> bool {
         let mut selected = self.selection();
+        let ultra = kind == Kind::Effort && key == "koda-ultra" && self.picker_ultra(&selected.agent, &selected.model);
         let session = self.picker_scope();
         let draft = self.picker_draft();
         // An open session's selection owns the effort it shows, whatever is saved or
@@ -503,6 +551,9 @@ pub trait PickerHost: ComposerHost {
                 selected.model.id = m.id.clone();
                 selected.model.provider = m.provider.clone();
                 let staged = pk.staged.get(key).cloned();
+                if !same || staged.is_some() {
+                    pk.ultra_choices.remove(&session);
+                }
                 match staged {
                     Some(staged) => {
                         pk.prefs.set_variant(key, &staged);
@@ -519,6 +570,7 @@ pub trait PickerHost: ComposerHost {
                 if selected.agent == key {
                     return true;
                 }
+                pk.ultra_choices.remove(&session);
                 // In an open session the agent it leaves keeps the model and effort it showed,
                 // for when it is picked again (`selection-machine.ts` `editSelection`). A draft
                 // keeps only a model that was picked for the agent, which the pick remembered
@@ -562,7 +614,12 @@ pub trait PickerHost: ComposerHost {
                 };
                 selected.effort = Effort::Chosen;
                 let standard = pk.standard_key(&selected.model.key());
-                pk.prefs.set_variant(&standard, &selected.model.variant);
+                pk.prefs.save_effort(&standard, &selected.model.variant, ultra);
+                if ultra {
+                    pk.ultra_choices.insert(session.clone(), standard);
+                } else {
+                    pk.ultra_choices.remove(&session);
+                }
             }
             // The same model at another speed, remembered for when it is picked again
             // (`composer/selection.ts` `speed.set`). A chosen effort goes with it; an inherited
@@ -584,13 +641,13 @@ pub trait PickerHost: ComposerHost {
             }
             Kind::Project => return false,
         }
-        selected = pk.resolve_selection(selected, draft);
+        selected = self.with_inherited(selected);
         // An open session keeps what that came to (`selection.tsx` `set`).
         if !draft {
             selected.effort = Effort::Chosen;
         }
         if draft && kind != Kind::Agent {
-            pk.remember_draft_pick(&session, &selected);
+            self.pickers_mut().remember_draft_pick(&session, &selected);
         }
         let live = !self.picker_draft();
         let running = self.picker_running();
