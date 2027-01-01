@@ -16,7 +16,7 @@
 
 Koda 是基于 [OpenCode](https://github.com/anomalyco/opencode) 和 [Rune](https://github.com/anomalyco/rune) 开发的原生 AI 编程工作区。你可以打开本地项目，让智能体追踪一段代码、解释错误、修改文件，再逐项查看它运行了哪些命令、改动了哪些行，以及结果在浏览器里是什么样子。
 
-**Koda 2.0.2** 统一使用收件箱管理会话。宽窗口左侧列出各项目的会话，窄窗口可从标题栏打开同一份列表。升级后，原先使用顶部或侧边标签页的用户也会进入收件箱，已有草稿、固定会话和其他偏好设置会保留。
+**[Koda 2.0.3](https://github.com/zh2100/koda-opencode/releases/tag/koda-v2.0.3)** 修复了切换项目时的会话归属问题，图片生成和编辑统一通过 Koda 本地服务调用图片接口。旧 GPT 会话的内置 Ultra 档位会切换到「极高」，模型不支持时使用「默认」。
 
 桌面端使用 Rust 与 Rune 绘制界面，配套的 CLI 服务管理会话和工具。正式安装包同时携带浏览器与 Office 预览引擎，方便在受限网络下查看本地内容。在线模型、外部网页和部分可选资源仍需要网络。
 
@@ -28,7 +28,7 @@ Koda 是基于 [OpenCode](https://github.com/anomalyco/opencode) 和 [Rune](http
 
 ### 安装与连接模型
 
-1. **安装桌面端。** 从[发行页面](https://github.com/zh2100/koda-opencode/releases)选择对应系统和架构的 Koda Rune 安装包。以 Windows x64 为例，运行 `Koda-2.0.2-windows-x64-setup.exe`，阅读[软件使用声明](apps/installer/assets/notice.zh-CN.txt)，按向导完成当前用户安装。升级前保存工作、退出 Koda，并沿用原安装目录。只有源码时，请看[从源码运行](#从源码运行)。
+1. **安装桌面端。** 从[发行页面](https://github.com/zh2100/koda-opencode/releases)选择对应系统和架构的 Koda Rune 安装包。以 Windows x64 为例，运行 `Koda-2.0.3-windows-x64-setup.exe`，阅读[软件使用声明](apps/installer/assets/notice.zh-CN.txt)，按向导完成当前用户安装。升级前保存工作、退出 Koda，并沿用原安装目录。只有源码时，请看[从源码运行](#从源码运行)。
 2. **打开项目。** 选择可信的项目目录，创建会话。建议先确认 Git 工作区状态，方便区分已有修改与本轮生成的内容。
 3. **连接提供商。** 在「设置 → 提供商」连接已有服务，或选择「添加第三方提供商」。使用兼容 OpenAI 的接口时，填写名称、服务地址和所需凭据，点击「获取模型」，勾选模型并保存。
 4. **选择模型。** 在输入框附近选择智能体、模型和推理强度。第一次使用可以保留「默认」，先让模型分析项目，再决定是否授权修改文件和运行命令。
@@ -93,7 +93,7 @@ Koda 按**提供商和模型**记录推理偏好。切换模型时，客户端�
 
 Windows Release 将两个引擎与桌面程序一起分发。浏览器使用独立的 CEF 进程；Office 预览通过独立进程读取文档，可在侧栏翻阅 Word 页面、切换 Excel 工作表和查看 PowerPoint 幻灯片。
 
-| 组件 | 2.0.2 随包版本 | 使用说明 |
+| 组件 | 2.0.3 随包版本 | 使用说明 |
 | --- | --- | --- |
 | CLI 服务 | `2.6.7` | 安装包自带可执行文件和版本记录。 |
 | 浏览器引擎 | `156.0.26.36` | 桌面端可在后台或首次打开时从本地归档准备运行库。 |
@@ -163,7 +163,7 @@ cargo run -p opencode-desktop -- --live
 ### 构建 Windows x64 安装包
 
 ```powershell
-$env:KODA_VERSION = '2.0.2'
+$env:KODA_VERSION = '2.0.3'
 $env:KODA_BUILD_CHANNEL = 'local'
 $env:KODA_CLI_VERSION = '2.6.7'
 $env:KODA_BUNDLE_CLI = '1'

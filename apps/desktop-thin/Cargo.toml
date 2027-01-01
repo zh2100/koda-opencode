@@ -1,6 +1,6 @@
 [package]
 name = "opencode-desktop-thin"
-version = "2.0.2"
+version = "2.0.3"
 description = "The executable of a packaged Koda Windows build"
 edition.workspace = true
 license.workspace = true

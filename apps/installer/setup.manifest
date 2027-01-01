@@ -3,7 +3,7 @@
      administrator (it installs for the user), Windows 10 and 11, per-monitor DPI awareness so its text is
      sharp, and common controls 6 for its task dialogs. -->
 <assembly xmlns="urn:schemas-microsoft-com:asm.v1" manifestVersion="1.0">
-  <assemblyIdentity type="win32" name="Koda.Setup" version="2.0.2.0"/>
+  <assemblyIdentity type="win32" name="Koda.Setup" version="2.0.3.0"/>
   <trustInfo xmlns="urn:schemas-microsoft-com:asm.v3">
     <security>
       <requestedPrivileges>

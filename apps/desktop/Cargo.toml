@@ -1,6 +1,6 @@
 [package]
 name = "opencode-desktop"
-version = "2.0.2"
+version = "2.0.3"
 description = "Koda, the native Rune desktop client"
 edition.workspace = true
 license.workspace = true

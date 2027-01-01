@@ -1,6 +1,6 @@
 [package]
 name = "opencode-desktop-library"
-version = "2.0.2"
+version = "2.0.3"
 description = "Koda as a library for the packaged Windows executable"
 edition.workspace = true
 license.workspace = true

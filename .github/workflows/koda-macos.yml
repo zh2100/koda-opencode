@@ -33,7 +33,7 @@ permissions:
   actions: read
 
 env:
-  KODA_VERSION: '2.0.2'
+  KODA_VERSION: '2.0.3'
   KODA_CLI_VERSION: '2.6.7'
   KODA_BUILD_CHANNEL: local
   KODA_BUNDLE_CLI: '1'

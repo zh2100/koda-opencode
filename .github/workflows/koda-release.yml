@@ -19,7 +19,7 @@ permissions:
 concurrency: ${{ inputs.publish_from && 'koda-rune-publish' || 'koda-rune-release' }}
 
 env:
-  KODA_VERSION: '2.0.2'
+  KODA_VERSION: '2.0.3'
   KODA_CLI_VERSION: '2.6.7'
   KODA_BUILD_CHANNEL: local
   KODA_BUNDLE_CLI: '1'
@@ -173,7 +173,13 @@ jobs:
           cat > notes.md <<'NOTES'
           Koda Rune 桌面正式版，内含 CLI、浏览器和 Office 预览引擎。请根据处理器选择 x64 或 ARM64。
 
-          **2.0.2 更新**：会话统一采用收件箱布局。宽窗口在左侧列出会话，窄窗口可从标题栏打开同一份列表。旧的顶部和侧边标签页布局自动切换到收件箱，保留草稿、固定会话和其他偏好设置。
+          **2.0.3 更新**
+
+          - 修复切换项目时的会话归属问题，按服务器区分发送队列和失败消息。
+          - 图片生成和编辑统一通过 Koda 本地服务调用已配置的图片接口。
+          - 停用内置 Ultra 档位。旧 GPT 会话的 Ultra 选择会切换到「极高」，模型不支持时使用「默认」。保留有效的同名自定义预设。
+
+          **下载说明**
 
           - Windows：下载安装 `-setup.exe`。ZIP 为便携版，`.tar.zst` 用于更新。安装器未签署 Authenticode。安装版可从 Koda 2 分支检查签名更新。
           - Linux：可选择 AppImage、DEB 或 RPM，AppImage 需赋予执行权限。建议使用 Ubuntu 24.04 或同等版本系统。

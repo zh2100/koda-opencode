@@ -3197,7 +3197,7 @@ dependencies = [
 
 [[package]]
 name = "opencode-desktop"
-version = "2.0.2"
+version = "2.0.3"
 dependencies = [
  "base64 0.22.1",
  "browser-extensions",
@@ -3284,7 +3284,7 @@ dependencies = [
 
 [[package]]
 name = "opencode-desktop-library"
-version = "2.0.2"
+version = "2.0.3"
 dependencies = [
  "mimalloc",
  "opencode-desktop",
@@ -3294,7 +3294,7 @@ dependencies = [
 
 [[package]]
 name = "opencode-desktop-thin"
-version = "2.0.2"
+version = "2.0.3"
 dependencies = [
  "win-install",
 ]
@@ -3864,7 +3864,7 @@ dependencies = [
 
 [[package]]
 name = "opencode-rune-setup"
-version = "2.0.2"
+version = "2.0.3"
 dependencies = [
  "png 0.18.1",
  "tar-zst",
@@ -7244,7 +7244,7 @@ dependencies = [
 
 [[package]]
 name = "win-install"
-version = "2.0.2"
+version = "2.0.3"
 dependencies = [
  "serde_json",
  "windows",
