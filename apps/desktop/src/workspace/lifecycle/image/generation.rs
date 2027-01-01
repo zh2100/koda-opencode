@@ -1,4 +1,4 @@
-//! Desktop-side image generation for the legacy `generate_image` Code Mode tool.
+//! Desktop-side image generation for Koda's client MCP tool.
 //!
 //! The bundled service predates OpenCode's independent `image_generation` tool and routes
 //! `generate_image` to a fixed provider.  Koda owns the image settings, so the client MCP
@@ -11,7 +11,6 @@
 mod native {
     use std::time::Duration;
 
-    use base64::Engine as _;
     use opencode_kit::client::Server;
     use opencode_kit::client_mcp::{McpCall, McpResult, McpTool};
     use serde_json::{Value, json};
@@ -104,20 +103,25 @@ mod native {
             .body_mut()
             .read_to_string()
             .map_err(|error| format!("Image response could not be read: {error}"))?;
-        let value: Value = serde_json::from_str(&text)
-            .map_err(|error| format!("Image provider returned invalid JSON: {error}"))?;
         if !(200..300).contains(&status) {
-            let detail = value["error"]["message"]
-                .as_str()
-                .or_else(|| value["message"].as_str())
-                .map(str::trim)
-                .filter(|message| !message.is_empty())
+            let detail = serde_json::from_str::<Value>(&text)
+                .ok()
+                .and_then(|value| {
+                    value["error"]["message"]
+                        .as_str()
+                        .or_else(|| value["message"].as_str())
+                        .map(str::trim)
+                        .filter(|message| !message.is_empty())
+                        .map(str::to_owned)
+                })
                 .map(|message| format!(" {message}"))
                 .unwrap_or_default();
             return Err(format!(
                 "Image generation failed for {api} (HTTP {status}). Check the configured provider.{detail} No retry was attempted."
             ));
         }
+        let value: Value = serde_json::from_str(&text)
+            .map_err(|error| format!("Image provider returned invalid JSON (HTTP {status}): {error}"))?;
         let data = value["data"]
             .as_array()
             .and_then(|items| items.first())
@@ -133,6 +137,9 @@ mod native {
     pub(crate) fn resolve_target(
         server: &Server,
     ) -> Result<(String, String, String, String), String> {
+        if !server.is_local() {
+            return Err("Image generation requires the local Koda service.".to_owned());
+        }
         let config = load_config(server)?;
         let selected = config["image_generation"].as_object().ok_or_else(|| {
             "No image model configured. Choose an independent image model in Settings > Models."
@@ -153,6 +160,9 @@ mod native {
             "The configured image model is invalid. Choose it again in Settings > Models."
                 .to_owned()
         })?;
+        if provider_id.trim().is_empty() || model.trim().is_empty() {
+            return Err("The configured image model is invalid. Choose it again in Settings > Models.".to_owned());
+        }
         let provider = config.get("provider").and_then(|v| v.get(provider_id)).or_else(|| config.get("providers").and_then(|v| v.get(provider_id))).ok_or_else(|| "The configured image provider is unavailable. Reconnect it in Settings > Providers.".to_owned())?;
         let base_url = provider["options"]["baseURL"]
             .as_str()
@@ -164,14 +174,8 @@ mod native {
             .get("api")
             .and_then(Value::as_str)
             .filter(|value| !value.trim().is_empty())
-            .unwrap_or_else(|| {
-                if model.starts_with("gpt-image") {
-                    "openai-images"
-                } else {
-                    "openai-images"
-                }
-            })
-            .to_owned();
+            .ok_or_else(|| "The configured image model has no image API type. Choose it again in Settings > Models.".to_owned())
+            ?.to_owned();
         if api != "openai-images" {
             return Err(format!(
                 "Image API protocol {api} is not supported by the Koda desktop fallback."
@@ -180,13 +184,16 @@ mod native {
         let credentials = server
             .get("/api/credential")
             .map_err(|error| format!("Unable to read the image provider credential: {error}"))?;
-        let key = credentials["data"]
+        let items = credentials["data"]
             .as_array()
-            .and_then(|items| {
-                items.iter().rev().find(|item| {
-                    item["integrationID"].as_str() == Some(provider_id)
-                        && item["active"].as_bool().unwrap_or(true)
-                })
+            .or_else(|| credentials.as_array())
+            .ok_or_else(|| "Koda returned an invalid image provider credential response.".to_owned())?;
+        let key = items
+            .iter()
+            .rev()
+            .find(|item| {
+                item["integrationID"].as_str() == Some(provider_id)
+                    && item["active"].as_bool().unwrap_or(true)
             })
             .and_then(|item| item["value"]["key"].as_str())
             .filter(|value| !value.trim().is_empty())
@@ -196,41 +203,11 @@ mod native {
     }
 
     fn load_config(server: &Server) -> Result<Value, String> {
-        let entries = server
-            .get("/api/config")
-            .map_err(|error| format!("Unable to read Koda configuration: {error}"))?;
-        let documents = config_documents(&entries)
-            .ok_or_else(|| "Koda returned an invalid configuration directory.".to_owned())?;
+        if !server.is_local() {
+            return Err("Image generation requires the local Koda service.".to_owned());
+        }
         let config_dir = opencode_kit::local_service::koda_service_config_dir()
             .ok_or_else(|| "Koda profile configuration directory is unavailable.".to_owned())?;
-        let reported = documents
-            .iter()
-            .filter(|entry| entry["type"].as_str() == Some("document"))
-            .filter_map(|entry| entry["path"].as_str())
-            .map(std::path::PathBuf::from)
-            .find(|path| {
-                path.file_name()
-                    .and_then(|name| name.to_str())
-                    .is_some_and(|name| matches!(name, "opencode.json" | "opencode.jsonc"))
-            })
-            .or_else(|| {
-                // CLI 2.6.x may omit `path` from `/api/config` while still returning the
-                // document marker. The active profile resolver is the only safe fallback.
-                documents.iter().any(|entry| entry["type"].as_str() == Some("document")).then(|| config_dir.clone())
-            })
-            .ok_or_else(|| "Koda service returned no configuration document.".to_owned())?;
-        if reported != config_dir {
-            let parent = reported
-                .parent()
-                .ok_or_else(|| "Koda service returned an invalid configuration path.".to_owned())?;
-            if !same_path(parent, &config_dir) {
-                return Err(format!(
-                    "Koda configuration isolation failed. Service points to {}, expected {}.",
-                    parent.display(),
-                    config_dir.display()
-                ));
-            }
-        }
 
         let path = [config_dir.join("opencode.jsonc"), config_dir.join("opencode.json")]
             .into_iter()
@@ -239,42 +216,33 @@ mod native {
         let text = std::fs::read_to_string(&path)
             .map_err(|error| format!("Koda configuration could not be read: {error}"))?;
         let mut config = parse_jsonc(&text)?;
+        config
+            .as_object_mut()
+            .ok_or_else(|| "Koda configuration must be a JSON object.".to_owned())?
+            .remove("image_generation");
         let sidecar = config_dir.join("koda-image-generation.json");
-        if let Ok(sidecar_text) = std::fs::read_to_string(sidecar)
-            && let Ok(image) = serde_json::from_str::<Value>(&sidecar_text)
-            && image.is_object()
-        {
-            config["image_generation"] = image;
+        let sidecar_text = std::fs::read_to_string(&sidecar).map_err(|error| {
+            if error.kind() == std::io::ErrorKind::NotFound {
+                "Koda profile has no image-generation sidecar. Configure an image model in Settings > Models.".to_owned()
+            } else {
+                format!("Koda image-generation sidecar could not be read: {error}")
+            }
+        })?;
+        let image = serde_json::from_str::<Value>(&sidecar_text)
+            .map_err(|error| format!("Koda image-generation sidecar is invalid: {error}"))?;
+        if !image.is_object() {
+            return Err("Koda image-generation sidecar must contain a JSON object.".to_owned());
         }
-        if config.get("image_generation").is_some()
-            && (config.get("provider").is_some() || config.get("providers").is_some())
-        {
+        config["image_generation"] = image;
+        if config.get("provider").is_some() || config.get("providers").is_some() {
             return Ok(config);
         }
-        Err("Koda profile has no readable image configuration.".to_owned())
-    }
-
-    fn same_path(left: &std::path::Path, right: &std::path::Path) -> bool {
-        let left = std::fs::canonicalize(left).unwrap_or_else(|_| left.to_path_buf());
-        let right = std::fs::canonicalize(right).unwrap_or_else(|_| right.to_path_buf());
-        if cfg!(windows) {
-            left.to_string_lossy().eq_ignore_ascii_case(&right.to_string_lossy())
-        } else {
-            left == right
-        }
-    }
-
-    fn config_documents(value: &Value) -> Option<&Vec<Value>> {
-        value
-            .as_array()
-            .or_else(|| value.get("value").and_then(Value::as_array))
-            .or_else(|| value.get("data").and_then(Value::as_array))
+        Err("Koda profile has no readable provider configuration.".to_owned())
     }
 
     pub(crate) fn validate_image(data: &str) -> Result<(String, String), String> {
-        let bytes = base64::engine::general_purpose::STANDARD
-            .decode(data)
-            .map_err(|_| "Image provider returned invalid base64 image data.".to_owned())?;
+        let bytes = opencode_kit::model::base64_decode(data)
+            .ok_or_else(|| "Image provider returned invalid base64 image data.".to_owned())?;
         let mime = if bytes.starts_with(&[137, 80, 78, 71, 13, 10, 26, 10]) {
             "image/png"
         } else if bytes.starts_with(&[255, 216, 255]) {

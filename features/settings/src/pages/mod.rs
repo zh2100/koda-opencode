@@ -185,7 +185,7 @@ pub struct State {
     pub models_reveal: models::Reveal,
     /// Per-server cached global `agents.title.model` (`opencode#67747`).
     pub title_model: models_title::State,
-    /// Image generation settings from the global `image_generation` config.
+    /// Image generation settings from Koda's image-generation sidecar.
     pub image_generation: models_image::State,
     /// Active drag-to-toggle paint state on Settings > Models (`opencode#67754`).
     pub models_paint: opencode_ui::model_paint::PaintTracker,

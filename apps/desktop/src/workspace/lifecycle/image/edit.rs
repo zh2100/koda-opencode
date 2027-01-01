@@ -181,27 +181,32 @@ mod native {
                 format!("Image edit response could not be read: {error}"),
             )
         })?;
-        let value: Value = serde_json::from_str(&text).map_err(|error| {
-            fail(
-                &mut state,
-                format!("Image provider returned invalid JSON: {error}"),
-            )
-        })?;
         if !(200..300).contains(&status) {
-            let detail = value["error"]["message"]
-                .as_str()
-                .or_else(|| value["message"].as_str())
-                .map(str::trim)
-                .filter(|message| !message.is_empty())
+            let detail = serde_json::from_str::<Value>(&text)
+                .ok()
+                .and_then(|value| {
+                    value["error"]["message"]
+                        .as_str()
+                        .or_else(|| value["message"].as_str())
+                        .map(str::trim)
+                        .filter(|message| !message.is_empty())
+                        .map(str::to_owned)
+                })
                 .map(|message| format!(" {message}"))
                 .unwrap_or_default();
             return Err(fail(
                 &mut state,
                 format!(
-                    "Image editing failed (HTTP {status}). Check the configured provider.{detail}"
+                    "Image editing failed (HTTP {status}). Check the configured provider.{detail} No retry was attempted."
                 ),
             ));
         }
+        let value: Value = serde_json::from_str(&text).map_err(|error| {
+            fail(
+                &mut state,
+                format!("Image provider returned invalid JSON (HTTP {status}): {error}"),
+            )
+        })?;
         let encoded = value["data"]
             .as_array()
             .and_then(|items| items.first())

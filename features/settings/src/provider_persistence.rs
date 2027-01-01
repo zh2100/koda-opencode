@@ -74,77 +74,68 @@ pub fn save_custom_provider(
     }
 }
 
-/// Reads the global image-generation settings from the local service config.
+/// Reads Koda's local image-generation sidecar.
+///
+/// Image settings deliberately do not use the OpenCode HTTP configuration API. The bundled
+/// service versions used by Koda do not expose a stable image-settings route, while this sidecar
+/// is the app-owned durable source consumed by the desktop image tools.
 pub fn load_image_generation(srv: &Server) -> Result<Value, String> {
     if !srv.is_local() {
         return Err("当前服务不是 Koda 本地服务，无法读取作图配置".to_owned());
     }
-    let path = config_path(srv)?;
-    if let Some(config) = read_image_sidecar(&path) {
-        return Ok(config);
-    }
-    let text = fs::read_to_string(&path).map_err(|error| format!("读取 Koda 配置失败: {error}"))?;
-    let document = parse_jsonc(&text)?;
-    if let Some(config) = document["image_generation"].as_object() {
-        return Ok(Value::Object(config.clone()));
-    }
-    Ok(json!({}))
+    let path = image_generation_path()?;
+    read_image_sidecar(&path)
 }
 
-/// Writes the global image-generation settings and reloads the local service.
+/// Writes Koda's local image-generation sidecar.
+///
+/// The image tools read this file directly, so saving image settings does not need to patch the
+/// global OpenCode document or reload the service.
 pub fn save_image_generation(srv: &Server, config: &Value) -> Result<(), String> {
     if !srv.is_local() {
         return Err("当前服务不支持本地作图设置".to_owned());
     }
-    if config["enabled"].as_bool().unwrap_or(false)
-        && (config["model"].as_str().is_none_or(|value| value.trim().is_empty())
-            || config["api"].as_str().is_none_or(|value| value.trim().is_empty()))
-    {
-        return Err("启用作图前必须选择作图模型并填写图片 API 类型".to_owned());
+    if config["enabled"].as_bool().unwrap_or(false) {
+        if config["model"]
+            .as_str()
+            .is_none_or(|value| value.trim().split_once('/').is_none_or(|(provider, model)| provider.is_empty() || model.is_empty()))
+        {
+            return Err("启用作图前必须选择有效的作图模型".to_owned());
+        }
+        if config["api"].as_str().map(str::trim) != Some("openai-images") {
+            return Err("当前桌面端仅支持 openai-images 图片 API".to_owned());
+        }
     }
     let _guard = CONFIG_WRITE_LOCK.lock().unwrap_or_else(|poisoned| poisoned.into_inner());
-    let path = config_path(srv)?;
-    let original = fs::read_to_string(&path).unwrap_or_else(|_| "{}\n".to_owned());
-    let sidecar = read_sidecar_text(&path);
-    let mut document = parse_jsonc(&original)?;
-    let root = document
-        .as_object_mut()
-        .ok_or_else(|| "全局配置必须是 JSON 对象".to_owned())?;
-    root.insert("image_generation".to_owned(), config.clone());
-    write_document(&path, &document, &original)?;
+    let path = image_generation_path()?;
+    let original = fs::read_to_string(&path).ok();
     if let Err(error) = write_image_sidecar(&path, config) {
-        restore_document(&path, &original).ok();
-        restore_sidecar(&path, sidecar.as_deref()).ok();
-        return Err(error);
-    }
-    if let Err(error) = reload_location(srv) {
-        restore_document(&path, &original).ok();
-        restore_sidecar(&path, sidecar.as_deref()).ok();
-        reload_location(srv).ok();
+        restore_sidecar(&path, original.as_deref()).ok();
         return Err(error);
     }
     Ok(())
 }
 
-fn sidecar_path(config_path: &Path) -> Result<PathBuf, String> {
-    config_path
-        .parent()
-        .map(|parent| parent.join(IMAGE_GENERATION_SIDECAR))
-        .ok_or_else(|| "配置路径没有父目录".to_owned())
+fn image_generation_path() -> Result<PathBuf, String> {
+    opencode_kit::local_service::koda_service_config_dir()
+        .map(|directory| directory.join(IMAGE_GENERATION_SIDECAR))
+        .ok_or_else(|| "无法解析 Koda 当前 profile 的作图配置目录".to_owned())
 }
 
-fn read_sidecar_text(config_path: &Path) -> Option<String> {
-    sidecar_path(config_path).ok().and_then(|path| fs::read_to_string(path).ok())
+fn read_image_sidecar(path: &Path) -> Result<Value, String> {
+    let text = match fs::read_to_string(path) {
+        Ok(text) => text,
+        Err(error) if error.kind() == std::io::ErrorKind::NotFound => return Ok(json!({})),
+        Err(error) => return Err(format!("读取图片配置失败: {error}")),
+    };
+    let value: Value = serde_json::from_str(&text).map_err(|error| format!("图片配置格式无效: {error}"))?;
+    value
+        .is_object()
+        .then_some(value)
+        .ok_or_else(|| "图片配置必须是 JSON 对象".to_owned())
 }
 
-fn read_image_sidecar(config_path: &Path) -> Option<Value> {
-    let text = read_sidecar_text(config_path)?;
-    let value: Value = serde_json::from_str(&text).ok()?;
-    value.is_object().then_some(value)
-}
-
-fn write_image_sidecar(config_path: &Path, config: &Value) -> Result<(), String> {
-    let path = sidecar_path(config_path)?;
+fn write_image_sidecar(path: &Path, config: &Value) -> Result<(), String> {
     let parent = path.parent().ok_or_else(|| "图片配置路径没有父目录".to_owned())?;
     fs::create_dir_all(parent).map_err(|error| format!("创建图片配置目录失败: {error}"))?;
     let temporary = path.with_file_name(format!(".{}.koda.tmp", IMAGE_GENERATION_SIDECAR));
@@ -160,7 +151,7 @@ fn write_image_sidecar(config_path: &Path, config: &Value) -> Result<(), String>
 }
 
 fn restore_sidecar(config_path: &Path, original: Option<&str>) -> Result<(), String> {
-    let path = sidecar_path(config_path)?;
+    let path = config_path.to_path_buf();
     match original {
         Some(text) => fs::write(path, text).map_err(|error| format!("恢复图片配置失败: {error}")),
         None => {

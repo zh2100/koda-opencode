@@ -19,6 +19,13 @@ pub fn init() {
     });
 }
 
+// Only native builds have the desktop image tool dispatchers below.
+#[cfg(target_arch = "wasm32")]
+fn mcp_tools() -> Vec<opencode_kit::client_mcp::McpTool> {
+    crate::plugin_host::mcp_tools()
+}
+
+#[cfg(not(target_arch = "wasm32"))]
 fn mcp_tools() -> Vec<opencode_kit::client_mcp::McpTool> {
     let mut catalog = crate::plugin_host::mcp_tools();
     // The bundled service can still advertise its legacy `generate_image` tool. Keep one
@@ -128,6 +135,7 @@ impl RuneMcpHost for App {
     }
 
     fn dispatch_mcp_call(&mut self, session_id: &str, call: McpCall, tx: &mut Tx) -> Option<McpCall> {
+        #[cfg(not(target_arch = "wasm32"))]
         if crate::workspace::lifecycle::image_generation::handles(&call.name) {
             let server = match &*self.source {
                 Source::Live { server, .. } => Some(server.clone()),
@@ -136,6 +144,7 @@ impl RuneMcpHost for App {
             crate::workspace::lifecycle::image_generation::dispatch(server, call);
             return None;
         }
+        #[cfg(not(target_arch = "wasm32"))]
         if crate::workspace::lifecycle::image_edit::handles(&call.name) {
             let server = match &*self.source {
                 Source::Live { server, .. } => Some(server.clone()),
